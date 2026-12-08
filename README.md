@@ -9,7 +9,8 @@ settings as they change.
 
 Live: **https://9082.firstpvrobotics.com/scrum/** (preview: https://dev-9082.firstpvrobotics.com/scrum/, mentor
 password). It runs beside team 9082's website, from that team's repository, which builds this one at a tag; how to
-release a new version is in [server/README.md](server/README.md).
+release a new version is in [server/README.md](server/README.md), and how this app and the team
+website are deployed together in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 The server builds `Dockerfile` (`compose.yaml` and `robotics.yml` here would run it as a team of its own); `server/` is
 the app's own back end, which
