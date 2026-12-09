@@ -11,6 +11,28 @@
 
 export const CHANGELOG = [
   {
+    version: '1.5.0',
+    date: '2026-12-09',
+    items: [
+      '💬 Messages: send a teammate a direct message from Messages in the sidebar. They arrive instantly, the sidebar shows how many are unread, you can see when yours has been read, and it works on phones too.',
+      '🔒 Only account admins can change roles, their own included. Everyone else edits just their own profile.',
+      '🧑‍💻 Programming Leads can now manage accounts, roles and badges, like other leads.',
+      '👑 Co-Founder, Mentor, Coach and Team Lead can only be given or removed by a Co-Founder, Mentor, Coach or Team Lead.',
+      '📨 Only account admins can invite people, and only a Co-Founder, Mentor, Coach or Team Lead can invite someone as one.',
+      "📨 Inviting someone as a Member or Guest now gives exactly that: no stray 'teammate' role, and guests get guest access.",
+      '📊 Attendance opens as a spreadsheet: everyone down the side, meetings across the top, P, A, L or E in each square, with totals and an attendance % for each person and a count for each meeting. Pick dates or a subteam, and download it for Excel. Leads and mentors see the whole team; everyone else sees their own row.',
+      '📋 Only the Project Manager, the Business Lead, the Team Lead and their co-leads take attendance now: they start meetings, mark people and fix mistakes, right in the spreadsheet with the arrow keys and P, A, L or E. Everyone else can look but not change it.',
+      "📋 The attendance sheet's subteam filter matches the new roles: Media counts under Business, Pit Crew under Mechanical, and the Drive Team has its own group.",
+      '🤖 Roles are FRC roles now. Business gains Media/Photography; Mechanical (with Electrical, CAD and the new Pit Crew) and Software (Programming and Strategy/Scouting) each have their own lead. A new Drive Team (Driver, Operator, Drive Coach, Human Player, Technician) and a Safety Captain have their own boxes on the Org Chart.',
+      '🏷️ Nobody loses a role: Building now reads Mechanical, Wiring reads Electrical, Scouting reads Strategy/Scouting, and the Technical and Programming Leads read Mechanical Lead and Software Lead.',
+      '🧹 Teams no longer have a league, and the Leagues chat is gone; team and alliance chat are unchanged.',
+      "🧭 New Team Lead role for the student team captain. It sits at the top of the Org Chart, above Business, Mechanical and Software. Like Co-Founders, mentors and coaches, a Team Lead can give and take away senior roles and reset anyone's login. They can also take attendance.",
+      "✏️ Changing someone's name keeps everything that's theirs with them: attendance, absence notices, tasks they're on or lead, requests, suggestions and poll votes. User Management no longer lists anyone twice.",
+      '🏠 Signing in for the first time on a new device now opens Home, not the Main board.',
+      '🛡️ Behind the scenes, the server now checks every change against who you are and what your role allows, so the rules above hold no matter how a change is sent.',
+    ],
+  },
+  {
     version: '1.4.2',
     date: '2026-12-08',
     items: [
