@@ -16,7 +16,7 @@
     "release": "node scripts/release.mjs",
     "test:server": "node --experimental-test-module-mocks --test-force-exit --test server/realtime.test.mjs server/static.test.mjs",
     "update:scouting": "node scripts/update-scouting.mjs",
-    "test:server:db": "node --test server/dm.test.mjs"
+    "test:server:db": "node --test server/dm.test.mjs server/dm-security.test.mjs"
   },
   "dependencies": {
     "@capacitor/app": "^8.0.1",

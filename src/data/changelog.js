@@ -11,6 +11,16 @@
 
 export const CHANGELOG = [
   {
+    version: '1.5.0',
+    date: '2026-12-08',
+    items: [
+      '💬 Messages: send a teammate a direct message. Open Messages in the sidebar, tap New, and pick who to write to. Team Chat stays as it is.',
+      '⚡ Messages arrive straight away, with no refreshing. The sidebar shows how many are unread, and if you are somewhere else in the app a small "New message from…" pops up.',
+      '✅ You can see when your message has been read. Press Enter to send, or Shift+Enter for a new line.',
+      '🔒 In the app, a direct message is only ever seen by the two people in it. Nobody else can open it, leads and mentors included.',
+    ],
+  },
+  {
     version: '1.4.0',
     date: '2026-12-08',
     items: [
