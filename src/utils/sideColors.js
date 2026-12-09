@@ -22,6 +22,7 @@ const TAG_SIDE = {
   'Mentor': 'pink',
   'Coach': 'pink',
   'Co-Founder': 'pink',
+  'Team Lead': 'pink',
   'Project Manager': 'pink',
   'Co-Project Manager': 'pink',
   'Business': 'orange',

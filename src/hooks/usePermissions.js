@@ -2,7 +2,7 @@ import { useUser } from '../contexts/UserContext'
 import { isHomeTeamNumber } from '../data/team'
 import { hasRecordingRole } from '../lib/attendanceRoles'
 
-const LEAD_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
+const LEAD_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
   'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
 
 // Account administration: resetting a password, creating someone's login,
@@ -26,7 +26,8 @@ export function canAddEventsFromTags(functionTags = []) {
 
 // Roles only a senior lead (one of these) may give or take away, from anyone
 // including themselves. Must match SENIOR_TAGS in server/functions.js.
-export const SENIOR_TAGS = ['Co-Founder', 'Mentor', 'Coach']
+// Team Lead is the student team captain, senior like the adults.
+export const SENIOR_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead']
 
 export function usePermissions() {
   const { username, isLead, user, role, secondaryRoles, authorityTier, isAuthorityAdmin, functionTags, isTeam, isTeamController, teamFullAccess, teamNumber } = useUser()
@@ -89,7 +90,7 @@ export function usePermissions() {
   const onVisitingTeam = !!(teamNumber && !isHomeTeamNumber(teamNumber))
   const canManageOwnTeam = !!isTeamController || (onVisitingTeam && isTeamLead && !isTeam)
 
-  const isFullLead = isCofounder || !!(functionTags && ['Project Manager', 'Mentor', 'Coach'].some(t => functionTags.includes(t)))
+  const isFullLead = isCofounder || !!(functionTags && ['Team Lead', 'Project Manager', 'Mentor', 'Coach'].some(t => functionTags.includes(t)))
   // Timeline: leads, mentors and coaches pin the notes; anyone holding a
   // role can comment. Guest and Team aren't roles — they're account kinds.
   const roleTags = (functionTags || []).filter(t => t !== 'Guest' && t !== 'Team')

@@ -49,8 +49,8 @@ before(async () => {
   await person('mentorVictim', 'mentor@example.org', 'Mentor', 'Max Mentor')
   await person('signupVictim', 'victim2@example.org', 'Technical Lead', 'Vic Victim')
   await person('rec', 'rec@example.org', 'Business Lead', 'Rae Recorder')
-  await person('demoted', 'demoted@example.org', 'Team Lead', 'Dee Demoted')
-  await person('rtAdmin', 'rt@example.org', 'Team Lead', 'Rita Realtime')
+  await person('demoted', 'demoted@example.org', 'Project Manager', 'Dee Demoted')
+  await person('rtAdmin', 'rt@example.org', 'Project Manager', 'Rita Realtime')
   await person('coach', 'coach@example.org', undefined, 'Casey Coach')
   await person('selfCtl', 'selfctl@example.org', undefined, 'Sid Selfcontrol')
   // A visiting team's controller, set up the way User Management does it.

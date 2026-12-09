@@ -83,7 +83,7 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
   // (server/profiles-rule.js); other admins see them greyed out.
   const isSeniorLead = !effectiveIsTeam && seniorFromPermissions
   const seniorOnly = (r) => SENIOR_TAGS.includes(r) && !isSeniorLead
-  const SENIOR_ONLY_TIP = 'Only a Co-Founder, Mentor or Coach can give or remove this role'
+  const SENIOR_ONLY_TIP = 'Only a Co-Founder, Mentor, Coach or Team Lead can give or remove this role'
   const [viewedProfile, setViewedProfile] = useState(null)
   const [viewedLoading, setViewedLoading] = useState(false)
   const [editName, setEditName] = useState('')

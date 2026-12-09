@@ -4,7 +4,7 @@ import { X } from 'lucide-react'
 
 // Emoji per role — pick something that fits the job.
 const ROLE_EMOJI = {
-  'Co-Founder': '👑', 'Project Manager': '🚀', 'Mentor': '🎓', 'Coach': '🏆',
+  'Co-Founder': '👑', 'Team Lead': '🧭', 'Project Manager': '🚀', 'Mentor': '🎓', 'Coach': '🏆',
   'Business Lead': '💼', 'Technical Lead': '🛠️',
   'Co-Project Manager': '🚀', 'Co-Business Lead': '💼', 'Co-Technical Lead': '🛠️', 'Co-Programming Lead': '💻',
   'Communications': '📣', 'Finance': '💰', 'Outreach': '🌍',

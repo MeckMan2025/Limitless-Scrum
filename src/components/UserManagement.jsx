@@ -1488,7 +1488,7 @@ function UserManagement({ onViewProfile }) {
                                     type="button"
                                     onClick={() => toggleAddRole(role)}
                                     disabled={SENIOR_TAGS.includes(role) && !isSeniorLead}
-                                    title={SENIOR_TAGS.includes(role) && !isSeniorLead ? 'Only a Co-Founder, Mentor or Coach can give this role' : undefined}
+                                    title={SENIOR_TAGS.includes(role) && !isSeniorLead ? 'Only a Co-Founder, Mentor, Coach or Team Lead can give this role' : undefined}
                                     className={`text-xs px-2.5 py-1 rounded-full font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${addRoles.includes(role) ? getTagColor(role) : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}
                                   >
                                     {roleLabel(role)}

@@ -17,7 +17,7 @@ export const ADMIN_TAGS = [
   'Programming Lead', 'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead',
 ]
 // Must match SENIOR_TAGS in src/hooks/usePermissions.js.
-export const SENIOR_TAGS = ['Co-Founder', 'Mentor', 'Coach']
+export const SENIOR_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead']
 
 // NULL, '' and our own number all mean the home team.
 export const teamKey = (t) => {

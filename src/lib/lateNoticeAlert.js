@@ -17,7 +17,7 @@ const HEADERS = lazyHeadersWith({ 'Content-Type': 'application/json' })
 // permissions, but they aren't the ones re-planning a session around who
 // turned up, and a ping for every late notice would be noise to them.
 const NOTIFY_TAGS = [
-  'Co-Founder',
+  'Co-Founder', 'Team Lead',
   'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
   'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead',
 ]

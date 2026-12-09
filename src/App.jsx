@@ -298,7 +298,7 @@ const ROLE_EMOJI = {
   'Programming': '⌨️', 'Scouting': '🔍',
   'Driver': '🎮', 'Operator': '🕹️', 'Drive Coach': '📋', 'Human Player': '🙌', 'Technician': '🛠️',
   'Safety Captain': '🦺',
-  'Co-Founder': '👑', 'Mentor': '🎓', 'Coach': '🏆', 'Project Manager': '🚀',
+  'Co-Founder': '👑', 'Mentor': '🎓', 'Coach': '🏆', 'Team Lead': '🧭', 'Project Manager': '🚀',
   'Business Lead': '💼', 'Technical Lead': '⚙️', 'Programming Lead': '💻',
   'Co-Project Manager': '🚀', 'Co-Business Lead': '💼', 'Co-Technical Lead': '⚙️', 'Co-Programming Lead': '💻',
 }

@@ -80,6 +80,14 @@ export const DRIVE_TEAM_ROLES = [
 ]
 
 // For the whole team, not one department.
+// The student team captain, over all of it: Business, Mechanical, Software,
+// the Drive Team and Safety. A senior lead, like the Co-Founders, mentors and
+// coaches (SENIOR_TAGS in usePermissions.js and server/functions.js).
+export const TEAM_LEAD_ROLE = {
+  tag: 'Team Lead',
+  desc: 'The student team captain. Leads the whole team across Business, Mechanical and Software, speaks for the team at events and with mentors, and has the final student say on priorities.',
+}
+
 export const SAFETY_ROLES = [
   { tag: 'Safety Captain', desc: 'Leads the team\'s safety: safety glasses and tool rules in the shop and pits, battery handling, and the safety program.' },
 ]
@@ -89,6 +97,7 @@ export const LEAD_DESC = {
   'Business Lead': 'Leads the business department: communications, finance, outreach and media.',
   'Technical Lead': 'Leads the mechanical department: building, electrical, CAD and the pit crew.',
   'Programming Lead': 'Leads the software department: programming and strategy/scouting.',
+  'Team Lead': TEAM_LEAD_ROLE.desc,
   'Project Manager': 'Keeps the build season on schedule: tasks, deadlines and the whole team.',
   'Co-Business Lead': 'Shares the Business Lead job.',
   'Co-Technical Lead': 'Shares the Mechanical Lead job.',
@@ -121,7 +130,7 @@ export const ROLE_DESC = (() => {
 // The role pickers (User Management, profiles), grouped the way the Org
 // Chart is. Values are tags; show them with roleLabel().
 export const ROLE_PICKER_GROUPS = [
-  { label: 'Leadership', roles: ['Co-Founder', 'Mentor', 'Coach', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead'] },
+  { label: 'Leadership', roles: ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead'] },
   { label: 'Co-Leads', roles: ['Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead'] },
   ...DEPARTMENTS.map(d => ({ label: d.label, roles: d.roles.map(r => r.tag) })),
   { label: 'Drive Team', roles: DRIVE_TEAM_ROLES.map(r => r.tag) },

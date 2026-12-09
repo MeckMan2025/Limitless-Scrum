@@ -9,6 +9,22 @@ export const ROLE_GUIDE = [
     category: 'Leadership',
     roles: [
       {
+        name: 'Team Lead',
+        summary: 'The student team captain: leads the whole team, across Business, Mechanical and Software.',
+        objectives: [
+          'Set the team\'s student priorities with the leads, mentors and coaches.',
+          'Keep the departments working toward the same robot and the same season goals.',
+          'Speak for the team at competitions, with judges, and with sponsors and mentors.',
+          'Give and remove senior roles, and record attendance when needed.',
+          'Back up any lead who is out.',
+        ],
+        sources: [
+          'Mentors and coaches',
+          'The department leads and the Project Manager',
+          'The game manual and the season plan',
+        ],
+      },
+      {
         name: 'Project Manager',
         summary: 'Keeps the entire team organized and ensures projects move from ideas to completion on time. Coordinates people and deadlines but does not make every technical or business decision.',
         objectives: [

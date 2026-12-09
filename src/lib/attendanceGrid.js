@@ -41,7 +41,7 @@ export function patchForCode(code, record) {
 // the labels people see come from roleLabel().
 export const SUBTEAMS = [
   { key: 'all', label: 'Everyone', tags: null },
-  { key: 'leadership', label: 'Leadership', tags: ['Co-Founder', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
+  { key: 'leadership', label: 'Leadership', tags: ['Co-Founder', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
     'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead'] },
   ...DEPARTMENTS.map(d => ({ key: d.key, label: d.label, tags: [d.leadTag, d.coLeadTag, ...d.roles.map(r => r.tag)] })),
   { key: 'drive', label: 'Drive Team', tags: DRIVE_TEAM_ROLES.map(r => r.tag) },

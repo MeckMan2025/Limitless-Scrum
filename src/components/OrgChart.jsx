@@ -1,12 +1,12 @@
 import { useState, useEffect } from 'react'
 import { onlyMyTeam, storedTeamScope } from '../lib/teamScope'
 import { restHeaders } from '../lib/restHeaders'
-import { X, Users, CheckCircle, Lock, XCircle, Wrench, Clock, Briefcase, Cpu, ClipboardList, GraduationCap, Gamepad2, HardHat } from 'lucide-react'
+import { X, Users, CheckCircle, Lock, XCircle, Wrench, Clock, Briefcase, Cpu, ClipboardList, GraduationCap, Gamepad2, HardHat, Compass } from 'lucide-react'
 import { supabase } from '../supabase'
 import NotificationBell from './NotificationBell'
 import { usePresenceContext } from '../contexts/PresenceContext'
 import OnlineDot from './OnlineDot'
-import { DEPARTMENTS, DRIVE_TEAM_ROLES, SAFETY_ROLES, CATALOG_ROLES, LEADERSHIP_TAGS, ROLE_DESC, roleLabel } from '../data/orgRoles'
+import { DEPARTMENTS, DRIVE_TEAM_ROLES, SAFETY_ROLES, TEAM_LEAD_ROLE, CATALOG_ROLES, LEADERSHIP_TAGS, ROLE_DESC, roleLabel } from '../data/orgRoles'
 
 const STATUS_MAP = {
   'available': { label: 'Available', icon: CheckCircle, color: 'text-green-500', bg: 'bg-green-50' },
@@ -30,7 +30,7 @@ const hasTag = (p, tag) => (p.function_tags || []).some(t => t === tag)
 
 // Pink "top" border = leadership, derived from the actual role tags so every
 // leader is highlighted consistently (the authority_tier field is unreliable).
-const LEADERSHIP_TAGS_FOR_BORDER = ['Co-Founder', 'Mentor', 'Coach', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
+const LEADERSHIP_TAGS_FOR_BORDER = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
   'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
 function deriveTier(p) {
   const tags = p.function_tags || []
@@ -269,6 +269,32 @@ function LeaderSection({ title, icon: Icon, people, onClick, accent }) {
   )
 }
 
+// ── Team Lead: the student captain, at the top, over every department ──
+function TeamLeadBox({ people, onClick }) {
+  return (
+    <div className="flex justify-center mb-4">
+      <div
+        className="rounded-2xl shadow-sm border-2 border-pink-300 p-4 text-center w-full max-w-md"
+        style={{ background: 'linear-gradient(140deg, #fce7f3 0%, #fff7ed 100%)' }}
+        title={TEAM_LEAD_ROLE.desc}
+      >
+        <div className="flex items-center justify-center gap-2 mb-1">
+          <Compass size={20} className="text-pink-700" />
+          <h2 className="text-lg font-black text-pink-800">Team Lead</h2>
+        </div>
+        <p className="text-xs text-gray-700 mb-3">{TEAM_LEAD_ROLE.desc}</p>
+        {people.length > 0 ? (
+          <div className="flex flex-wrap justify-center gap-3">
+            {people.map(p => <PersonCard key={p.id} profile={p} onClick={onClick} />)}
+          </div>
+        ) : (
+          <p className="text-xs italic text-gray-600">Unassigned</p>
+        )}
+      </div>
+    </div>
+  )
+}
+
 // ── Project Managers — cute rounded box with the ombre gradient ──
 function ProjectManagerNote({ people, onClick }) {
   return (
@@ -357,7 +383,8 @@ function OrgChart({ onViewProfile }) {
       ? { ...d, roles: [...d.roles, ...extraTech] }
       : d
   )
-  const projectManagers = profiles.filter(p => hasTag(p, 'Project Manager') || hasTag(p, 'Team Lead') || hasTag(p, 'Co-Project Manager'))
+  const projectManagers = profiles.filter(p => hasTag(p, 'Project Manager') || hasTag(p, 'Co-Project Manager'))
+  const teamLeads = profiles.filter(p => hasTag(p, 'Team Lead'))
   const mentorsCoaches = profiles.filter(p => hasTag(p, 'Mentor') || hasTag(p, 'Coach'))
 
   // Straight to the full profile. The popup that used to open here was a
@@ -393,6 +420,9 @@ function OrgChart({ onViewProfile }) {
             </div>
           ) : (
             <>
+              {/* The student team captain, over all of it */}
+              <TeamLeadBox people={teamLeads} onClick={handleCardClick} />
+
               {/* Three equal departments: Business (orange) · Mechanical (blue) · Software (green) */}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
                 {departments.map(dept => (
