@@ -70,6 +70,7 @@ import ExpenseRequests from './components/ExpenseRequests'
 import { useFeatures, getFeatures, tabToOpen } from './lib/features'
 import { likeLiteral } from './lib/pgrstValue'
 import NotificationBell from './components/NotificationBell'
+import TaskTrash from './components/TaskTrash'
 import { useToast } from './components/ToastProvider'
 import { useNativePush } from './hooks/useNativePush'
 import { supabase, authLinkError } from './supabase'
@@ -104,13 +105,6 @@ const saveError = (err, fallback) =>
   MISSING_COLUMN.test(err?.message || '')
     ? 'Run supabase/tasks_sides.sql in Supabase first — the database is missing the columns for multiple people and sides.'
     : fallback
-
-async function restDelete(table, filter) {
-  const res = await fetch(`${REST_URL}/rest/v1/${table}?${filter}`, {
-    method: 'DELETE', headers: REST_HEADERS,
-  })
-  if (!res.ok) throw new Error(await res.text())
-}
 
 // Tab access requirements: which minimum tier is needed
 const TAB_ACCESS = {
@@ -484,6 +478,7 @@ function App() {
   }, [effectiveIsTeam])
   const [tasksByTab, setTasksByTab] = useState(() => cachedData.current?.tasksByTab || {})
   const [isModalOpen, setIsModalOpen] = useState(false)
+  const [trashOpen, setTrashOpen] = useState(false)
   const [showCompleted, setShowCompleted] = useState(false)
   const [isRequestModalOpen, setIsRequestModalOpen] = useState(false)
   const [editingTask, setEditingTask] = useState(null)
@@ -1022,18 +1017,20 @@ function App() {
     // so deleting one really means clearing it. Say that, rather than letting
     // someone discover it.
     const warning = board?.permanent
-      ? `"${board.name}" is one of the three default boards. Deleting it removes its ${count} `
-        + `task${count === 1 ? '' : 's'}, and the board itself will come back empty. Continue?`
-      : `Delete "${board?.name || 'this board'}"${count ? ` and its ${count} task${count === 1 ? '' : 's'}` : ''}? This cannot be undone.`
+      ? `"${board.name}" is one of the three default boards. Deleting it moves its ${count} `
+        + `task${count === 1 ? '' : 's'} to Trash, and the board itself will come back empty. Continue?`
+      : `Delete "${board?.name || 'this board'}"${count ? ` and move its ${count} task${count === 1 ? '' : 's'} to Trash` : ''}? `
+        + `${count ? 'You can restore the tasks for 30 days.' : ''}`
     if (!window.confirm(warning)) return
 
     const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
     const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
 
-    // Delete tasks for this board via REST
+    // Its tasks go to the Trash, restorable for 30 days (server/taskTrash.js).
     const tasksRes = await fetch(`${supabaseUrl}/rest/v1/tasks?board_id=eq.${tabId}`, {
-      method: 'DELETE',
-      headers: restHeaders(),
+      method: 'PATCH',
+      headers: restHeaders({ 'Content-Type': 'application/json', Prefer: 'return=minimal' }),
+      body: JSON.stringify({ deleted_at: new Date().toISOString() }),
     })
     if (!tasksRes.ok) {
       addToast('Failed to delete board tasks.', 'error')
@@ -1446,7 +1443,7 @@ function App() {
   }
 
   const handleDeleteTask = async (taskId) => {
-    if (!window.confirm('Are you sure you want to delete this task?')) return
+    if (!window.confirm('Move this task to Trash? You can restore it for 30 days.')) return
 
     // Save for rollback
     const prevTasks = tasksByTab[activeTab] || []
@@ -1462,7 +1459,10 @@ function App() {
     })
 
     try {
-      await restDelete('tasks', `id=eq.${taskId}`)
+      // Into the Trash, not gone: the server stamps who and when, and hides it
+      // from every board until someone restores it (server/taskTrash.js).
+      await restUpdate('tasks', `id=eq.${taskId}`, { deleted_at: new Date().toISOString() })
+      addToast('Moved to Trash. Restore it from Trash on the board for 30 days.', 'success')
     } catch (err) {
       console.error('Failed to delete task:', err.message)
       setTasksByTab(prev => {
@@ -1931,8 +1931,17 @@ function App() {
                 {/* Renaming and removing live with the board you're looking at,
                     rather than as a bin on every row of the sidebar where it's
                     easy to hit by accident. Leads and mentors only. */}
-                {isBoardTab && canEditContent && !tabs.find(t => t.id === activeTab)?.readOnly && (
-                  <div className="flex items-center gap-3 mt-0.5 text-gray-200">
+                {isBoardTab && canEditContent && (
+                  // Narrow enough to wrap under the title on a phone, never wider.
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5 max-w-[10rem] md:max-w-none text-gray-200">
+                    {/* Deleted tasks, restorable for 30 days. On every board and Main. */}
+                    <button
+                      onClick={() => setTrashOpen(true)}
+                      className="flex items-center gap-1 text-[11px] font-semibold text-gray-400 hover:text-gray-200"
+                    >
+                      <Trash2 size={11} /> Trash
+                    </button>
+                    {!tabs.find(t => t.id === activeTab)?.readOnly && (<>
                     <button
                       onClick={() => {
                         const name = window.prompt('Rename this board', currentTabName)
@@ -1948,6 +1957,7 @@ function App() {
                     >
                       Remove board
                     </button>
+                    </>)}
                   </div>
                 )}
               </div>
@@ -2112,6 +2122,19 @@ function App() {
       </div>
       )}
       </ScreenBoundary>
+
+      {trashOpen && (
+        <TaskTrash
+          scope={sessionTeam ? `owner_team=eq.${encodeURIComponent(sessionTeam)}` : 'owner_team=is.null'}
+          boards={tabs.filter(t => !t.type && !t.readOnly)}
+          fallbackBoardId={tabs.find(t => !t.type && !t.readOnly)?.id}
+          myId={user?.id}
+          isLead={hasLeadTag}
+          onClose={() => setTrashOpen(false)}
+          onRestored={(row) => setTasksByTab(prev => placeTask(prev, mapTask(row)))}
+          onToast={addToast}
+        />
+      )}
 
       {/* Add/Edit Task Modal */}
       {(isModalOpen || editingTask) && (

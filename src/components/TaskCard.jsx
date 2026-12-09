@@ -41,6 +41,7 @@ function TaskCard({ task, isDragging, onEdit, onDelete, canEdit, onOpen, onClaim
               onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => { e.stopPropagation(); onEdit() }}
+              aria-label="Edit task" title="Edit task"
               className="p-1 text-gray-500 hover:text-brand-blue-ink rounded"
             >
               <Pencil size={14} />
@@ -49,6 +50,7 @@ function TaskCard({ task, isDragging, onEdit, onDelete, canEdit, onOpen, onClaim
               onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => { e.stopPropagation(); onDelete() }}
+              aria-label="Move to Trash" title="Move to Trash"
               className="p-1 text-gray-500 hover:text-red-600 rounded"
             >
               <Trash2 size={14} />

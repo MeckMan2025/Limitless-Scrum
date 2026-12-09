@@ -27,6 +27,7 @@ import { pool, migrate, backfillProfileEmails } from './db.js'
 import { handleAuth, callerFrom } from './auth.js'
 import { handleRest } from './rest.js'
 import { seedPolls } from './pollRules.js'
+import { purgeTrash } from './taskTrash.js'
 import { handleStorage, openFile } from './storage.js'
 import { handleFunction } from './functions.js'
 import { attachRealtime } from './realtime.js'
@@ -175,6 +176,10 @@ await migrate()
 const stamped = await backfillProfileEmails()
 if (stamped) console.log(`Profiles: ${stamped} given their sign-in's email`)
 await seedPolls()
+// Tasks over 30 days in the Trash go for good: now, and every three hours.
+const purge = () => purgeTrash().then((n) => { if (n) console.log(`Trash: removed ${n} task(s) deleted over 30 days ago`) }, (e) => console.error('Trash purge failed:', e.message))
+await purge()
+setInterval(purge, 3 * 60 * 60 * 1000).unref()
 server.listen(PORT, () => console.log(`Limitless Scrum on :${PORT}${BASE}/`))
 
 for (const sig of ['SIGTERM', 'SIGINT']) {
