@@ -22,7 +22,7 @@ export const FEATURES = [
       'comms-announcements', 'content-studio', 'website-manager', 'marketing', 'hw-design', 'hw-fabrication', 'hw-assembly',
       'hw-electrical', 'testing', 'design-matrix', 'sw-design', 'sw-programming', 'sw-io', 'bug-tracker'] },
   { key: 'aiManual', label: 'AI manual', desc: 'Ask questions about the game manual.', tabs: ['ai-manual'] },
-  { key: 'chat', label: 'Chat', desc: 'Team, alliance and league chat.', tabs: ['chat-all', 'chat-alliances', 'chat-leagues'] },
+  { key: 'chat', label: 'Chat', desc: 'Team and alliance chat.', tabs: ['chat-all', 'chat-alliances'] },
   { key: 'orgChart', label: 'Org chart', desc: 'Who does what on the team.', tabs: ['org-chart'] },
   { key: 'suggestions', label: 'Suggestions', desc: 'Ideas for the app.', tabs: ['suggestions'] },
   { key: 'notifications', label: 'Notifications', desc: 'The bell, requests and notification reminders.', tabs: ['requests'] },

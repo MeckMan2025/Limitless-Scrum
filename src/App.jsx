@@ -392,7 +392,7 @@ function App() {
   const effectiveFullAccess = teamFullAccess || loadedFullAccess
 
   const blockedTabs = []
-  if (!isCofounder) blockedTabs.push('chat-all', 'chat-alliances', 'chat-leagues')
+  if (!isCofounder) blockedTabs.push('chat-all', 'chat-alliances')
   if (!canViewSpecialControls) blockedTabs.push('special-controls')
   // Unfinished role pages are lead-only while they're parked in Special
   // Controls — role holders shouldn't stumble into half-built screens.
@@ -433,7 +433,9 @@ function App() {
     const removed = ['announcements', 'quick-chat',
       // Removed in 1.3.0 and 1.3.2; unknown tabs would otherwise open as an empty board.
       'notebook', 'scouting', 'pit-scouting', 'team-scouting-data', 'schedule', 'comp-day',
-      'data', 'team-growth', 'workshops', 'logs-mentor']
+      'data', 'team-growth', 'workshops', 'logs-mentor',
+      // FRC has no leagues: the Leagues chat went with them. Its messages stay stored.
+      'chat-leagues']
     if (saved && removed.includes(saved)) {
       localStorage.removeItem('scrum-active-tab')
       return 'home'
@@ -1780,8 +1782,6 @@ function App() {
         <QuickChat channel="all" />
       ) : activeTab === 'chat-alliances' ? (
         <AllianceHubs />
-      ) : activeTab === 'chat-leagues' ? (
-        <QuickChat channel="leagues" />
       ) : activeTab === 'special-controls' ? (
         <div className="flex-1 flex flex-col min-w-0">
           <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
