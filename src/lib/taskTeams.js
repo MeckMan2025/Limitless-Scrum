@@ -16,10 +16,15 @@ const EMOJI = { business: '💼', hardware: '🔧', software: '💻' }
 // instead of renamed — the boards are permanent and already carry every task.
 const BOARD_OF = { business: 'business', hardware: 'technical', software: 'programming' }
 
+// What a side is called on a task. The hardware side works out of the
+// Technical board, so tasks call it the Technical team, whatever the org
+// chart names the department.
+const TASK_LABEL = { hardware: 'Technical' }
+
 export const TEAM_ASSIGNEES = DEPARTMENTS.map(d => ({
   value: `__team_${d.key}__`,
   key: d.key,
-  label: `${d.label} team`,
+  label: `${TASK_LABEL[d.key] || d.label} team`,
   emoji: EMOJI[d.key] || '👥',
   board: BOARD_OF[d.key] || null,
   // Anyone holding one of these tags is on that side.
