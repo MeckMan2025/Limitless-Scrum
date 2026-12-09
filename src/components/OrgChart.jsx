@@ -1,12 +1,12 @@
 import { useState, useEffect } from 'react'
 import { onlyMyTeam, storedTeamScope } from '../lib/teamScope'
 import { restHeaders } from '../lib/restHeaders'
-import { X, Users, CheckCircle, Lock, XCircle, Wrench, Clock, Briefcase, Cpu, ClipboardList, GraduationCap } from 'lucide-react'
+import { X, Users, CheckCircle, Lock, XCircle, Wrench, Clock, Briefcase, Cpu, ClipboardList, GraduationCap, Gamepad2, HardHat } from 'lucide-react'
 import { supabase } from '../supabase'
 import NotificationBell from './NotificationBell'
 import { usePresenceContext } from '../contexts/PresenceContext'
 import OnlineDot from './OnlineDot'
-import { BUSINESS_ROLES, TECHNICAL_ROLES, DEPARTMENTS, LEADERSHIP_TAGS, ROLE_DESC } from '../data/orgRoles'
+import { DEPARTMENTS, DRIVE_TEAM_ROLES, SAFETY_ROLES, CATALOG_ROLES, LEADERSHIP_TAGS, ROLE_DESC, roleLabel } from '../data/orgRoles'
 
 const STATUS_MAP = {
   'available': { label: 'Available', icon: CheckCircle, color: 'text-green-500', bg: 'bg-green-50' },
@@ -39,7 +39,8 @@ function deriveTier(p) {
   return 'teammate'
 }
 
-// ── Color themes: orange = Business, blue = Hardware, green = Software ──
+// ── Color themes: orange = Business, blue = Mechanical, green = Software,
+// purple = Drive Team, red = Safety ──
 const THEME = {
   orange: {
     box: 'bg-orange-50 border-orange-300', title: 'text-orange-700',
@@ -67,6 +68,24 @@ const THEME = {
     tile: 'bg-white border-2 border-green-200 text-green-900 shadow-sm hover:border-green-400 hover:shadow-md',
     leadTile: 'bg-green-100 border-2 border-green-500 text-green-900 shadow-sm hover:bg-green-200 hover:shadow-md',
     photoRing: 'ring-2 ring-green-200',
+  },
+  purple: {
+    box: 'bg-purple-50 border-purple-300', title: 'text-purple-700',
+    mini: 'border-purple-300 bg-white/70', miniLabel: 'text-purple-700',
+    chip: 'bg-purple-100 text-purple-800 hover:bg-purple-200',
+    leadChip: 'bg-purple-500 text-white hover:bg-purple-600',
+    tile: 'bg-white border-2 border-purple-200 text-purple-900 shadow-sm hover:border-purple-400 hover:shadow-md',
+    leadTile: 'bg-purple-100 border-2 border-purple-500 text-purple-900 shadow-sm hover:bg-purple-200 hover:shadow-md',
+    photoRing: 'ring-2 ring-purple-200',
+  },
+  red: {
+    box: 'bg-red-50 border-red-300', title: 'text-red-700',
+    mini: 'border-red-300 bg-white/70', miniLabel: 'text-red-700',
+    chip: 'bg-red-100 text-red-800 hover:bg-red-200',
+    leadChip: 'bg-red-500 text-white hover:bg-red-600',
+    tile: 'bg-white border-2 border-red-200 text-red-900 shadow-sm hover:border-red-400 hover:shadow-md',
+    leadTile: 'bg-red-100 border-2 border-red-500 text-red-900 shadow-sm hover:bg-red-200 hover:shadow-md',
+    photoRing: 'ring-2 ring-red-200',
   },
 }
 
@@ -131,7 +150,7 @@ function PersonTile({ profile, onClick, theme, lead = false }) {
 function RoleBox({ role, people, theme, onClick }) {
   return (
     <div className={`group relative rounded-lg border-2 p-2.5 ${theme.mini}`}>
-      <p className={`text-xs font-bold uppercase tracking-wide mb-1.5 text-center ${theme.miniLabel}`}>{role.tag}</p>
+      <p className={`text-xs font-bold uppercase tracking-wide mb-1.5 text-center ${theme.miniLabel}`}>{roleLabel(role.tag)}</p>
       {people.length > 0 ? (
         <div
           className="grid gap-1.5 justify-items-center"
@@ -157,7 +176,7 @@ function RoleBox({ role, people, theme, onClick }) {
 // ── Business department (single orange box, flat roles) ──
 const DEPT_ICON = { business: Briefcase, hardware: Wrench, software: Cpu }
 
-// ── One department box. Business, Hardware and Software are peers: each owns
+// ── One department box. Business, Mechanical and Software are peers: each owns
 // its own lead, and none of them sits under another. ──
 function Department({ dept, leads, coLeads, membersByTag, onClick }) {
   const theme = THEME[dept.color] || THEME.blue
@@ -171,6 +190,25 @@ function Department({ dept, leads, coLeads, membersByTag, onClick }) {
       <LeadLine label={dept.label} leads={leads} coLeads={coLeads} theme={theme} onClick={onClick} />
       <div className="grid grid-cols-1 gap-2.5 flex-1">
         {dept.roles.map(role => (
+          <RoleBox key={role.tag} role={role} people={membersByTag(role.tag)} theme={theme} onClick={onClick} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// ── A group with no lead of its own: the Drive Team, and Safety. Same boxes
+// as a department, laid out across instead of down. ──
+function RoleGroup({ title, icon: Icon, color, roles, membersByTag, onClick, cols }) {
+  const theme = THEME[color]
+  return (
+    <div className={`rounded-2xl border-2 shadow-sm p-4 mt-4 ${theme.box}`}>
+      <div className="flex items-center justify-center gap-2 mb-3">
+        <Icon size={20} className={theme.title} />
+        <h2 className={`text-lg font-black ${theme.title}`}>{title}</h2>
+      </div>
+      <div className={`grid gap-2.5 ${cols}`}>
+        {roles.map(role => (
           <RoleBox key={role.tag} role={role} people={membersByTag(role.tag)} theme={theme} onClick={onClick} />
         ))}
       </div>
@@ -303,7 +341,7 @@ function OrgChart({ onViewProfile }) {
   const membersByTag = (tag) => profiles.filter(p => hasTag(p, tag))
 
   // Include any custom role tags that aren't in the catalog or leadership set
-  const catalogTags = new Set([...BUSINESS_ROLES, ...TECHNICAL_ROLES].map(r => r.tag))
+  const catalogTags = new Set(CATALOG_ROLES.map(r => r.tag))
   // Tags that are settings, not jobs. FullAccess marks a team that runs the
   // whole app and Team marks a shared login; neither is something a person
   // does, and the org chart showing "FullAccess" as a department was just this
@@ -355,7 +393,7 @@ function OrgChart({ onViewProfile }) {
             </div>
           ) : (
             <>
-              {/* Three equal departments: Business (orange) · Hardware (blue) · Software (green) */}
+              {/* Three equal departments: Business (orange) · Mechanical (blue) · Software (green) */}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
                 {departments.map(dept => (
                   <Department
@@ -367,6 +405,14 @@ function OrgChart({ onViewProfile }) {
                     onClick={handleCardClick}
                   />
                 ))}
+              </div>
+
+              {/* The drive team, then safety, which is the whole team's */}
+              <RoleGroup title="Drive Team" icon={Gamepad2} color="purple" roles={DRIVE_TEAM_ROLES}
+                membersByTag={membersByTag} onClick={handleCardClick} cols="grid-cols-1 sm:grid-cols-2 lg:grid-cols-5" />
+              <div className="max-w-sm mx-auto">
+                <RoleGroup title="Safety" icon={HardHat} color="red" roles={SAFETY_ROLES}
+                  membersByTag={membersByTag} onClick={handleCardClick} cols="grid-cols-1" />
               </div>
 
               {/* Project Managers — ombre sticky note, its own box */}

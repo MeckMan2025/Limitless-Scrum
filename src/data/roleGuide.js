@@ -1,6 +1,8 @@
 // Role reference shown in the User Management "Roles" popup.
 // Grouped by side; each role has a short summary, common objectives, and where
 // those objectives come from. Edit here to update the in-app role guide.
+// name is the role's stored tag; the popup shows it through roleLabel()
+// (data/orgRoles.js), so 'Wiring' reads as Electrical and so on.
 
 export const ROLE_GUIDE = [
   {
@@ -109,10 +111,25 @@ export const ROLE_GUIDE = [
           'Team branding and safety policies',
         ],
       },
+      {
+        name: 'Media',
+        summary: 'Captures the season in photos and video, for social media, sponsors and the Impact award.',
+        objectives: [
+          'Photograph and film build sessions, outreach and competitions.',
+          'Keep an organized library of photos and video for the team.',
+          'Supply Communications with images for posts, the website and sponsor updates.',
+          'Help make the Impact award video and other award submissions.',
+        ],
+        sources: [
+          'The season calendar and competition schedule',
+          'Communications and Outreach plans',
+          'Award requirements',
+        ],
+      },
     ],
   },
   {
-    category: 'Technical Side',
+    category: 'Mechanical & Software',
     roles: [
       {
         name: 'Technical Lead',
@@ -204,6 +221,23 @@ export const ROLE_GUIDE = [
           'Technical lead and hardware documentation',
         ],
       },
+      {
+        name: 'Pit Crew',
+        summary: 'Keeps the robot ready to play between matches at competitions.',
+        objectives: [
+          'Repair and adjust the robot between matches.',
+          'Swap and charge batteries, and track which are ready.',
+          'Run the pre-match checklist and get the robot to the queue on time.',
+          'Help the robot through inspection.',
+          'Keep the pit organized, safe and ready for judges.',
+        ],
+        sources: [
+          'Match schedule and queueing',
+          'The robot inspection checklist',
+          'Notes from the drive team after each match',
+          'The Safety Captain and pit rules',
+        ],
+      },
     ],
   },
   {
@@ -232,6 +266,57 @@ export const ROLE_GUIDE = [
         summary: 'Undecided — new role. Details coming soon.',
         objectives: [],
         sources: [],
+      },
+    ],
+  },
+  {
+    category: 'Drive Team',
+    roles: [
+      {
+        name: 'Driver',
+        summary: 'Drives the robot in matches.',
+        objectives: ['Practice driving until the robot is quick and safe to control.', 'Run the match plan with the alliance.', 'Report anything wrong with the robot after each match.'],
+        sources: ['Practice time and match video', 'The drive coach and match strategy'],
+      },
+      {
+        name: 'Operator',
+        summary: "Runs the robot's mechanisms in matches, beside the driver.",
+        objectives: ['Learn every mechanism control and its limits.', 'Work in step with the driver through each match.', 'Report mechanism problems after each match.'],
+        sources: ['Practice time and match video', 'The drive coach and match strategy'],
+      },
+      {
+        name: 'Drive Coach',
+        summary: 'Calls strategy during the match and works with the alliance partners.',
+        objectives: ['Plan each match with the alliance before it starts.', 'Watch the whole field and call the plays.', 'Keep the drive team calm and focused.'],
+        sources: ['Scouting data and the match schedule', 'The game manual', 'Alliance partners'],
+      },
+      {
+        name: 'Human Player',
+        summary: 'Handles game pieces at the field during matches, as the game allows.',
+        objectives: ['Learn the human player rules for this game.', 'Practice getting game pieces in quickly and accurately.', 'Stay in step with the driver and operator.'],
+        sources: ['The game manual', 'The drive coach'],
+      },
+      {
+        name: 'Technician',
+        summary: "Sets up the robot, radio and driver station at the field, and is the robot's troubleshooter there.",
+        objectives: ['Connect and check the robot and driver station before each match.', 'Fix connection and robot problems quickly at the field.', 'Pass robot issues to the pit crew.'],
+        sources: ['The driver station and radio setup', 'Field staff (FTAs and CSAs)', 'The pit crew'],
+      },
+    ],
+  },
+  {
+    category: 'Safety',
+    roles: [
+      {
+        name: 'Safety Captain',
+        summary: "Leads the team's safety program, in the shop, the pits and at events.",
+        objectives: [
+          'Make sure everyone wears safety glasses and follows the tool rules.',
+          'Run safety training for new members.',
+          'Keep the pit safe: batteries, cords, tools and walkways.',
+          'Lead the safety program and any safety award entries.',
+        ],
+        sources: ['FIRST safety rules', 'Shop rules and mentors', 'Event safety staff'],
       },
     ],
   },

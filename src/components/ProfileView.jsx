@@ -15,6 +15,7 @@ import { taskLabel } from '../lib/taskProject'
 import { getSideStyle, getSideLabel, getSides, SIDE_HEX, SIDE_LABEL } from '../utils/sideColors'
 import { triggerPush } from '../utils/pushHelper'
 import { presencePct } from '../lib/attendanceTiming'
+import { PICKER_ROLES, roleLabel } from '../data/orgRoles'
 
 const STATUS_OPTIONS = [
   { value: 'available', label: 'Available', icon: CheckCircle, color: 'text-green-700', bg: 'bg-green-50' },
@@ -30,12 +31,8 @@ const DISCIPLINE_OPTIONS = [
 ]
 
 
-const ROLE_OPTIONS = [
-  'Co-Founder', 'Mentor', 'Coach', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
-  'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead',
-  'Communications', 'Finance', 'Outreach',
-  'CAD', 'Assembly/Building', 'Wiring', 'Programming', 'Scouting', 'Guest',
-]
+// The role catalog the Org Chart and User Management use (data/orgRoles.js).
+const ROLE_OPTIONS = PICKER_ROLES
 
 const DEFAULT_PROFILE_DATA = {
   discipline: '',
@@ -74,7 +71,7 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
   const { username, nickname: savedNickname, useNickname: savedUseNickname, user, authorityTier, primaryRoleLabel, functionTags, shortBio, isTeam, teamNumber } = useUser()
   const { isOnline } = usePresenceContext()
   const effectiveIsTeam = isTeam || !!(user?.email && /^team\d+@teams\.radical$/.test(user.email.toLowerCase())) || (functionTags && functionTags.includes('Team'))
-  const { role, secondaryRoles, isElevated, tier, isAuthorityAdmin, canAdminAccounts, myTeamNumber } = usePermissions()
+  const { role, secondaryRoles, isElevated, tier, isAuthorityAdmin, canAdminAccounts, myTeamNumber, isSeniorLead: seniorFromPermissions } = usePermissions()
   // One rule for whose rows these are — see lib/teamScope.js.
   const SCOPE = teamScope(myTeamNumber)
   // An account admin who opens their own card (User Management, Org Chart)
@@ -84,7 +81,7 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
   const isMe = viewingProfileId === user?.id
   // Co-Founder, Mentor and Coach are given and taken away by senior leads only
   // (server/profiles-rule.js); other admins see them greyed out.
-  const isSeniorLead = !effectiveIsTeam && (role === 'lead' || (functionTags || []).some(t => SENIOR_TAGS.includes(t)))
+  const isSeniorLead = !effectiveIsTeam && seniorFromPermissions
   const seniorOnly = (r) => SENIOR_TAGS.includes(r) && !isSeniorLead
   const SENIOR_ONLY_TIP = 'Only a Co-Founder, Mentor or Coach can give or remove this role'
   const [viewedProfile, setViewedProfile] = useState(null)
@@ -711,7 +708,7 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
                   {vpTags.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 mt-1.5">
                       {vpTags.map(tag => (
-                        <span key={tag} className="text-xs px-2 py-0.5 rounded-full font-medium bg-brand-yellow/30 text-brand-gold-ink">{tag}</span>
+                        <span key={tag} className="text-xs px-2 py-0.5 rounded-full font-medium bg-brand-yellow/30 text-brand-gold-ink">{roleLabel(tag)}</span>
                       ))}
                     </div>
                   )}
@@ -745,13 +742,13 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
                   ) : (
                     (vpTags || []).map(r => (
                       <span key={r} className="text-xs px-2.5 py-1 rounded-full font-medium bg-brand-yellow text-gray-800 inline-flex items-center gap-1">
-                        {r}
+                        {roleLabel(r)}
                         <button
                           type="button"
                           disabled={roleSaving === r || seniorOnly(r)}
                           onClick={() => toggleViewedRole(r)}
                           className="hover:opacity-70 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
-                          title={seniorOnly(r) ? SENIOR_ONLY_TIP : `Remove ${r}`}
+                          title={seniorOnly(r) ? SENIOR_ONLY_TIP : `Remove ${roleLabel(r)}`}
                         >
                           <XCircle size={12} />
                         </button>
@@ -769,7 +766,7 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
                   <option value="">+ Add a role…</option>
                   {ROLE_OPTIONS.filter(r => !(vpTags || []).includes(r)).map(r => (
                     <option key={r} value={r} disabled={seniorOnly(r)} title={seniorOnly(r) ? SENIOR_ONLY_TIP : undefined}>
-                      {r}{seniorOnly(r) ? ' (senior leads only)' : ''}
+                      {roleLabel(r)}{seniorOnly(r) ? ' (senior leads only)' : ''}
                     </option>
                   ))}
                 </select>
@@ -878,7 +875,7 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
                 <div className="flex items-center gap-2 mt-1 flex-wrap">
                   {functionTags.length > 0 && functionTags.map(tag => (
                     <span key={tag} className="text-xs px-2 py-0.5 rounded-full font-medium bg-brand-yellow/30 text-brand-gold-ink">
-                      {tag}
+                      {roleLabel(tag)}
                     </span>
                   ))}
                   {profile.discipline && (

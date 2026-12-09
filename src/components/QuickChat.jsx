@@ -43,7 +43,7 @@ function getSenderColor(sender) {
   return SENDER_COLORS[Math.abs(hash) % SENDER_COLORS.length]
 }
 
-const CHANNEL_LABELS = { all: 'All', alliances: 'Alliances', leagues: 'Leagues' }
+const CHANNEL_LABELS = { all: 'All', alliances: 'Alliances' }
 
 function QuickChat({ channel = 'all' }) {
   const { username, chatName, nickname, user, isTeam, teamNumber } = useUser()
@@ -297,7 +297,7 @@ function QuickChat({ channel = 'all' }) {
     )
   }
 
-  if (channel === 'alliances' || channel === 'leagues') {
+  if (channel === 'alliances') {
     return (
       <div className="flex-1 flex flex-col min-w-0">
         <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
@@ -305,7 +305,7 @@ function QuickChat({ channel = 'all' }) {
             <div className="w-10 shrink-0 text-gray-200" />
             <div className="flex-1 text-center">
               <h1 className="text-xl md:text-2xl font-bold bg-gradient-to-r from-brand-blue-dark via-brand-silver-dark to-brand-yellow-dark bg-clip-text text-transparent">
-                {channel === 'alliances' ? 'Alliances' : 'Leagues'}
+                Alliances
               </h1>
             </div>
             <NotificationBell />

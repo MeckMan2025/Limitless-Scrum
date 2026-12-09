@@ -63,6 +63,7 @@ import WorkingOnIt from './components/WorkingOnIt'
 import LogsView from './components/LogsView'
 import AbsenceNotice from './components/AbsenceNotice'
 import AIManual from './components/AIManual'
+import { roleLabel } from './data/orgRoles'
 import ExpenseRequests from './components/ExpenseRequests'
 import { useFeatures, getFeatures, tabOn } from './lib/features'
 import NotificationBell from './components/NotificationBell'
@@ -284,26 +285,19 @@ function getCachedData() {
   return null
 }
 
-const ROLE_EMOJIS = {
-  'Communications': { emoji: '📣', label: 'Communications' },
-  'Finance': { emoji: '💰', label: 'Finance' },
-  'Outreach': { emoji: '🌍', label: 'Outreach' },
-  'CAD': { emoji: '📐', label: 'CAD Designer' },
-  'Assembly/Building': { emoji: '🔧', label: 'Assembly / Building' },
-  'Wiring': { emoji: '🔌', label: 'Wiring' },
-  'Programming': { emoji: '⌨️', label: 'Programmer' },
-  'Scouting': { emoji: '🔍', label: 'Scout' },
-  'Co-Founder': { emoji: '👑', label: 'Co-Founder' },
-  'Mentor': { emoji: '🎓', label: 'Mentor' },
-  'Coach': { emoji: '🏆', label: 'Coach' },
-  'Project Manager': { emoji: '🚀', label: 'Project Manager' },
-  'Business Lead': { emoji: '💼', label: 'Business Lead' },
-  'Technical Lead': { emoji: '⚙️', label: 'Technical Lead' },
-  'Co-Project Manager': { emoji: '🚀', label: 'Co-Project Manager' },
-  'Co-Business Lead': { emoji: '💼', label: 'Co-Business Lead' },
-  'Co-Technical Lead': { emoji: '⚙️', label: 'Co-Technical Lead' },
-  'Co-Programming Lead': { emoji: '💻', label: 'Co-Programming Lead' },
+// The role-change popup: an emoji for each role. Its words are the role's
+// label (data/orgRoles.js), so 'Wiring' announces itself as Electrical.
+const ROLE_EMOJI = {
+  'Communications': '📣', 'Finance': '💰', 'Outreach': '🌍', 'Media': '📸',
+  'CAD': '📐', 'Assembly/Building': '🔧', 'Wiring': '🔌', 'Pit Crew': '🧰',
+  'Programming': '⌨️', 'Scouting': '🔍',
+  'Driver': '🎮', 'Operator': '🕹️', 'Drive Coach': '📋', 'Human Player': '🙌', 'Technician': '🛠️',
+  'Safety Captain': '🦺',
+  'Co-Founder': '👑', 'Mentor': '🎓', 'Coach': '🏆', 'Project Manager': '🚀',
+  'Business Lead': '💼', 'Technical Lead': '⚙️', 'Programming Lead': '💻',
+  'Co-Project Manager': '🚀', 'Co-Business Lead': '💼', 'Co-Technical Lead': '⚙️', 'Co-Programming Lead': '💻',
 }
+const ROLE_EMOJIS = Object.fromEntries(Object.entries(ROLE_EMOJI).map(([tag, emoji]) => [tag, { emoji, label: roleLabel(tag) }]))
 
 function RoleChangeModal({ alert, onDismiss }) {
   if (!alert) return null
@@ -314,15 +308,15 @@ function RoleChangeModal({ alert, onDismiss }) {
 
   if (alert.type === 'added') {
     const role = alert.roles[0]
-    const info = ROLE_EMOJIS[role] || { emoji: '🎉', label: role }
+    const info = ROLE_EMOJIS[role] || { emoji: '🎉', label: roleLabel(role) }
     emoji = info.emoji
     title = `You're now: ${role}!`
     subtitle = alert.roles.length > 1
-      ? `Also added: ${alert.roles.slice(1).join(', ')}`
+      ? `Also added: ${alert.roles.slice(1).map(roleLabel).join(', ')}`
       : 'Your permissions have been updated.'
   } else if (alert.type === 'removed') {
     emoji = '📋'
-    title = `Role removed: ${alert.roles.join(', ')}`
+    title = `Role removed: ${alert.roles.map(roleLabel).join(', ')}`
     subtitle = 'Your permissions have been updated.'
   } else if (alert.type === 'tier') {
     const tierLabels = { top: 'Admin', teammate: 'Teammate', guest: 'Guest' }
@@ -398,7 +392,7 @@ function App() {
   const effectiveFullAccess = teamFullAccess || loadedFullAccess
 
   const blockedTabs = []
-  if (!isCofounder) blockedTabs.push('chat-all', 'chat-alliances', 'chat-leagues')
+  if (!isCofounder) blockedTabs.push('chat-all', 'chat-alliances')
   if (!canViewSpecialControls) blockedTabs.push('special-controls')
   // Unfinished role pages are lead-only while they're parked in Special
   // Controls — role holders shouldn't stumble into half-built screens.
@@ -439,7 +433,9 @@ function App() {
     const removed = ['announcements', 'quick-chat',
       // Removed in 1.3.0 and 1.3.2; unknown tabs would otherwise open as an empty board.
       'notebook', 'scouting', 'pit-scouting', 'team-scouting-data', 'schedule', 'comp-day',
-      'data', 'team-growth', 'workshops', 'logs-mentor']
+      'data', 'team-growth', 'workshops', 'logs-mentor',
+      // FRC has no leagues: the Leagues chat went with them. Its messages stay stored.
+      'chat-leagues']
     if (saved && removed.includes(saved)) {
       localStorage.removeItem('scrum-active-tab')
       return 'home'
@@ -1786,8 +1782,6 @@ function App() {
         <QuickChat channel="all" />
       ) : activeTab === 'chat-alliances' ? (
         <AllianceHubs />
-      ) : activeTab === 'chat-leagues' ? (
-        <QuickChat channel="leagues" />
       ) : activeTab === 'special-controls' ? (
         <div className="flex-1 flex flex-col min-w-0">
           <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
