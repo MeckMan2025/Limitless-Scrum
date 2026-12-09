@@ -54,7 +54,19 @@ export function PresenceProvider({ children }) {
       const ts = lastSeen[name]
       return !!ts && (Date.now() - ts) < ONLINE_WINDOW_MS
     }
-    return { onlineUsers, presenceState, isOnline }
+    // The sidebar's Online Now list, by the same rule as the dots: on the live
+    // channel, or a heartbeat in the last 90s. Sorted so it doesn't jump about.
+    const list = new Map()
+    for (const u of onlineUsers || []) {
+      if (u.username && u.username !== '_anonymous') list.set(u.username, u)
+    }
+    for (const [name, ts] of Object.entries(lastSeen)) {
+      if (!list.has(name) && (Date.now() - ts) < ONLINE_WINDOW_MS) {
+        list.set(name, { username: name, online_at: new Date(ts).toISOString() })
+      }
+    }
+    const everyoneOnline = [...list.values()].sort((a, b) => a.username.localeCompare(b.username))
+    return { onlineUsers: everyoneOnline, presenceState, isOnline }
   }, [onlineUsers, presenceState, lastSeen])
 
   return <PresenceContext.Provider value={value}>{children}</PresenceContext.Provider>

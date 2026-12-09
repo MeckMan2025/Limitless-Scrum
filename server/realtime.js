@@ -65,10 +65,25 @@ function send(s, joinRef, ref, topic, event, payload) {
 const reply = (s, joinRef, ref, topic, response = {}, status = 'ok') =>
   send(s, joinRef, ref, topic, 'phx_reply', { status, response })
 
+// supabase-js often joins a channel before it has the sign-in token and sends
+// the token a moment later (access_token). Presence that was held back for want
+// of a token is caught up then: the browser gets the list of who is here (it
+// shows nobody until it has had one), and a track it sent early is applied.
 async function authenticate(s, token) {
   if (!token) return
   const claims = await verifyJwt(token)
-  if (claims) s.claims = claims
+  if (!claims) return
+  const wasSignedIn = !!s.claims
+  s.claims = claims
+  if (wasSignedIn) return
+  for (const [topic, ch] of s.channels) {
+    if (ch.presenceOn) sendPresenceState(s, topic)
+    if (ch.pendingTrack) {
+      const meta = ch.pendingTrack
+      ch.pendingTrack = null
+      trackPresence(s, topic, ch, meta)
+    }
+  }
 }
 
 async function onMessage(s, text) {
@@ -112,8 +127,12 @@ async function onMessage(s, text) {
   }
 
   if (event === 'presence' && ch) {
-    if (payload?.event === 'track' && s.claims) trackPresence(s, topic, ch, payload.payload || {})
-    if (payload?.event === 'untrack') leavePresence(s, topic)
+    if (payload?.event === 'track') {
+      // Not signed in yet: keep it until the token comes (see authenticate).
+      if (s.claims) trackPresence(s, topic, ch, payload.payload || {})
+      else ch.pendingTrack = payload.payload || {}
+    }
+    if (payload?.event === 'untrack') { ch.pendingTrack = null; leavePresence(s, topic) }
     return reply(s, joinRef, ref, topic)
   }
 

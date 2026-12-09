@@ -13,7 +13,8 @@
     "cap:sync": "npx cap sync",
     "cap:ios": "node scripts/bump-ios-build.mjs && vite build && npx cap sync ios && npx cap open ios",
     "ship:ios": "node scripts/ship-ios.mjs",
-    "release": "node scripts/release.mjs"
+    "release": "node scripts/release.mjs",
+    "test:server": "node --experimental-test-module-mocks --test server/realtime.test.mjs"
   },
   "dependencies": {
     "@capacitor/app": "^8.0.1",
