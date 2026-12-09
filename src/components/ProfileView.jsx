@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { restHeaders, ensureUserToken, AUTH_STORAGE_KEY } from '../lib/restHeaders'
 import { notifyLeadOfCoLeadAction } from '../lib/coLeadNotice'
 import { fetchMyTasks } from '../lib/taskTeams'
+import { likeLiteral } from '../lib/pgrstValue'
 import { User, ChevronDown, AlertTriangle, CheckCircle, Clock, Lock, XCircle, Wrench, Shield, MessageCircle, Camera } from 'lucide-react'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
@@ -355,7 +356,8 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
       return Promise.all([
         fetch(`${supabaseUrl}/rest/v1/attendance_sessions?${SCOPE}&select=id,session_date,duration_min&order=session_date.desc`, { headers: h }).then(r => r.ok ? r.json() : []),
         fetch(`${supabaseUrl}/rest/v1/attendance_records?${SCOPE}&username=eq.${name}&select=session_id,status,reason,late_min,early_min,late_excused,early_excused`, { headers: h }).then(r => r.ok ? r.json() : []),
-        fetch(`${supabaseUrl}/rest/v1/tasks?assignee=ilike.${name}&select=*`, { headers: h }).then(r => r.ok ? r.json() : []),
+        // ilike: a % or _ in the name must mean itself (pgrstValue.js).
+        fetch(`${supabaseUrl}/rest/v1/tasks?assignee=ilike.${encodeURIComponent(likeLiteral(shownName))}&select=*`, { headers: h }).then(r => r.ok ? r.json() : []),
       ])
     }).then(([sessions, records, tasks]) => {
       if (active) setOtherWork({ sessions, records, tasks, loading: false })
