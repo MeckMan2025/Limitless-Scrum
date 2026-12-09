@@ -4,7 +4,8 @@
 #
 # On every push to main, and every v* release tag (which also has to have its
 # What's New entry, scripts/check-changelog.mjs), this workflow:
-#   1. checks that the app builds and the server starts its code cleanly;
+#   1. checks that the app builds, the server's code loads and its tests pass
+#      (npm run test:server, including that the Docker image has every file);
 #   2. publishes, at the old GitHub Pages address, a page that forwards to the
 #      live app, so old bookmarks and home-screen icons still get there.
 name: Build, and point GitHub Pages at the server
@@ -48,6 +49,10 @@ jobs:
         run: |
           cd server && npm ci
           for f in *.js; do node --check "$f"; done
+      # No database needed. Includes image.test.mjs: every file the server
+      # imports is in the Docker image (v1.4.1 crash-looped without two).
+      - name: Server tests
+        run: npm run test:server
 
   redirect:
     if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
