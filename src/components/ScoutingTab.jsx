@@ -24,7 +24,7 @@ export default function ScoutingTab() {
           <ClipboardList size={18} className="text-gray-700" />
         </div>
         <div className="min-w-0">
-          <h2 className="text-lg font-bold text-gray-700 leading-tight">Scouting</h2>
+          <h2 className="text-lg font-bold text-gray-100 leading-tight">Scouting</h2>
           <p className="text-xs text-gray-400 truncate">
             Match, pit and pre-event scouting. Entries stay on this device until you sync them.
           </p>
