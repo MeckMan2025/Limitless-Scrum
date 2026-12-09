@@ -15,7 +15,8 @@
     "ship:ios": "node scripts/ship-ios.mjs",
     "release": "node scripts/release.mjs",
     "test:server": "node --experimental-test-module-mocks --test server/realtime.test.mjs",
-    "test:server:db": "node --test server/agent.test.mjs"
+    "test:server:db": "node --test server/agent.test.mjs",
+    "test:auth-listeners": "node scripts/check-auth-listeners.mjs"
   },
   "dependencies": {
     "@capacitor/app": "^8.0.1",
