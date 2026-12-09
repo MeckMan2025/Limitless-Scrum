@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../supabase'
 import { restHeaders } from './restHeaders'
-import { writeTeamDoc } from './teamDocWrite'
+import { mergePatch } from './mergePatch'
 
 // A small settings document that belongs to the whole team: one row in
 // scouting_schedule (the same place the team-wide app settings live), read by
@@ -11,11 +11,13 @@ import { writeTeamDoc } from './teamDocWrite'
 //
 //   const doc = teamDoc('feature_switches', 'scrum-features')
 //   doc.get()            the current value (an object; {} until known)
-//   doc.set(change)      change it, here and for everyone: an object of the
-//                        keys to set, or a function from the current value to
-//                        the next. Only that change is written, onto the
-//                        server's copy (teamDocWrite.js), never this device's
-//                        cache, so nothing anyone else set is lost.
+//   doc.set(change)      change it, here and for everyone: an object of only
+//                        the keys to change ({ whatsNew: false }; nested
+//                        objects merge, null removes: mergePatch.js). Only
+//                        the change is sent, and the server merges it into its
+//                        copy (server/teamDocs.js), never this device's cache,
+//                        so nothing anyone else set is lost. Rejects if it
+//                        couldn't be saved.
 //   doc.use()            the value, in a component, kept current
 //   doc.useStatus()      { loaded, error, retry }: loaded once the server has
 //                        answered on this device; error if it couldn't
@@ -86,14 +88,24 @@ export function teamDoc(docId, cacheKey) {
   const set = async (change) => {
     // Shown here at once; then replaced by what the server ends up holding.
     const mine = get()
-    apply(typeof change === 'function' ? change(mine) : { ...mine, ...change })
+    apply(mergePatch(mine, change))
     try {
-      const written = await writeTeamDoc({ url, headers: restHeaders, docId, change })
-      apply(written)
+      const res = await fetch(`${url}/rest/v1/scouting_schedule`, {
+        method: 'POST',
+        headers: restHeaders({ 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates, return=representation' }),
+        body: JSON.stringify({ id: docId, data: change }),
+      })
+      if (!res.ok) {
+        const why = await res.json().then((b) => b?.message, () => null)
+        throw new Error(why || `Could not save the team settings (${res.status})`)
+      }
+      const written = (await res.json())[0]?.data
+      if (written) apply(written)
       setStatus({ loaded: true, error: null })
       return written
     } catch (err) {
-      // Put back what the server really has, and let the screen say so.
+      // Put back what this device had, look again at the server's copy, and
+      // let the screen say so.
       apply(mine)
       retry()
       throw err

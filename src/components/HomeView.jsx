@@ -70,7 +70,7 @@ function Widget({ id, hidden, editing, className = '', children }) {
     <div className={`relative rounded-xl border-2 border-dashed p-1 ${isHidden ? 'border-gray-300' : 'border-brand-blue/60'} ${className}`}>
       <div className={`w-full flex flex-col pointer-events-none select-none ${isHidden ? 'opacity-30' : ''}`}>{children}</div>
       <button
-        onClick={() => setWidgetHidden(id, !isHidden)}
+        onClick={() => setWidgetHidden(id, !isHidden).catch(() => { /* not saved: teamDoc puts it back */ })}
         className={`absolute top-2 right-2 z-[1] flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold shadow ${
           isHidden ? 'bg-white text-gray-600 border border-gray-300' : 'bg-brand-blue-dark text-white'
         }`}
@@ -113,7 +113,7 @@ function BackgroundEditor({ background, onDone }) {
         <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5">Background</p>
         <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
           {BACKGROUND_PRESETS.map(p => (
-            <button key={p.key} onClick={() => setBackground({ kind: 'preset', preset: p.key })} title={p.label} className="flex flex-col items-center gap-1">
+            <button key={p.key} onClick={() => setBackground({ kind: 'preset', preset: p.key }).catch(() => setError("That didn't save. Try again."))} title={p.label} className="flex flex-col items-center gap-1">
               <span className={`w-full ${swatch(current === p.key)}`} style={p.css} />
               <span className="text-[11px] text-gray-600">{p.label}</span>
             </button>
@@ -125,7 +125,7 @@ function BackgroundEditor({ background, onDone }) {
               <input
                 type="color"
                 value={background?.kind === 'color' ? background.color : '#ffe27a'}
-                onChange={(e) => setBackground({ kind: 'color', color: e.target.value })}
+                onChange={(e) => setBackground({ kind: 'color', color: e.target.value }).catch(() => setError("That didn't save. Try again."))}
                 className="opacity-0 w-full h-full cursor-pointer"
               />
             </span>
@@ -150,7 +150,7 @@ function BackgroundEditor({ background, onDone }) {
 
 function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
   const { username, user, functionTags } = useUser()
-  const { isGuest, hasLeadTag, myTeamNumber } = usePermissions()
+  const { isGuest, hasLeadTag, canEditTeamSettings, myTeamNumber } = usePermissions()
 
   const SCOPE = teamScope(myTeamNumber)
   // Our Goals is Radical's own season goals, hard-coded in lib/seasonGoals.
@@ -408,7 +408,7 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {hasLeadTag && !editing && (
+            {canEditTeamSettings && !editing && (
               <button
                 onClick={() => setEditing(true)}
                 title="Edit home screen"

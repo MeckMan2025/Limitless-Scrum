@@ -49,8 +49,9 @@ const withDefaults = (saved) => ({ ...DEFAULTS, ...saved, boards: true })
 export const getFeatures = () => withDefaults(doc.get())
 
 // For the whole team. Settings only offers the switches to leads.
-// Writes only this one switch, onto the server's copy (teamDoc.js), so a
-// browser that hasn't loaded the switches yet can't switch the others off.
+// Sends only this one switch; the server merges it into its copy
+// (server/teamDocs.js), so a browser that hasn't loaded the switches yet can't
+// switch the others off.
 export function setFeature(key, on) {
   if (key === 'boards') return
   return doc.set({ [key]: !!on })
