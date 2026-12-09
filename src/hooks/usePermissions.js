@@ -103,6 +103,9 @@ export function usePermissions() {
     isCofounder,
     isPermanentCofounder,
     hasLeadTag,
+    // The team's own settings (feature switches, the home screen): a lead on
+    // our team, not a visiting team's login. Same rule as server/teamDocs.js.
+    canEditTeamSettings: hasLeadTag && !isTeam && !onVisitingTeam,
 
     // View permissions (all tiers including guest)
     canViewBoards: true,
