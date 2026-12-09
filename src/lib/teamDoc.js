@@ -121,6 +121,9 @@ export function teamDoc(docId, cacheKey) {
       listeners.add(update)
       const onStorage = (e) => { if (e.key === cacheKey || e.key === null) update() }
       window.addEventListener('storage', onStorage)
+      // The answer may have come between the first render and now, with no
+      // one listening yet: take it.
+      update()
       startSync()
       return () => { listeners.delete(update); window.removeEventListener('storage', onStorage) }
     }, [])

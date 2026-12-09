@@ -73,6 +73,18 @@ export function useFeatures() {
 }
 
 // Is this tab open with these switches? Any tab no feature claims is a board.
+// Where to go instead of this tab, or null to stay: a tab whose feature is
+// off goes to Home, or the Main board without Home. Read at the moment of
+// asking, not from a render's copy: the team's answer can land while a
+// render still holds the defaults (Home off), and a fresh browser would be
+// sent to Main. Nothing moves before the team's switches are known.
+export function tabToOpen(tabId) {
+  if (!featuresKnown()) return null
+  const features = getFeatures()
+  if (tabOn(features, tabId)) return null
+  return features.home ? 'home' : 'main'
+}
+
 export function tabOn(features, tabId) {
   if (!tabId || ALWAYS_TABS.includes(tabId)) return true
   const key = TAB_TO_FEATURE[tabId]

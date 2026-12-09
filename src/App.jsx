@@ -67,7 +67,7 @@ import { roleLabel } from './data/orgRoles'
 import ScoutingTab from './components/ScoutingTab'
 import MessagesView from './components/MessagesView'
 import ExpenseRequests from './components/ExpenseRequests'
-import { useFeatures, getFeatures, featuresKnown, tabOn } from './lib/features'
+import { useFeatures, getFeatures, tabToOpen } from './lib/features'
 import { likeLiteral } from './lib/pgrstValue'
 import NotificationBell from './components/NotificationBell'
 import { useToast } from './components/ToastProvider'
@@ -456,9 +456,11 @@ function App() {
   // Not before the team's switches have arrived: on a fresh browser every
   // switch reads as its default until then, Home included, and the first
   // sign-in would land on the Main board.
+  // tabToOpen reads the switches as they are now (features.js); `features`
+  // here only makes this run again when they change.
   useEffect(() => {
-    if (!featuresKnown()) return
-    if (!tabOn(features, activeTab)) setActiveTab(features.home ? 'home' : 'main')
+    const go = tabToOpen(activeTab)
+    if (go) setActiveTab(go)
   }, [activeTab, features]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // A visiting team opens on their own dashboard, not on a board. Anything
