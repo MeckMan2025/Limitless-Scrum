@@ -258,14 +258,41 @@ test('saving the reply empty clears reply, replied_by and replied_at', async () 
   }
 })
 
-// KNOWN BUG (todo until fixed): rest.js:100, the merge-duplicates upsert path,
-// skips stampReply, so any signed-in person can set reply/replied_by/replied_at.
-test('an upsert onto an existing suggestion cannot forge replied_by either', { todo: 'rest.js:100 upsert skips stampReply' }, async () => {
-  const r = await rest('POST', '/suggestions', {
-    headers: { Prefer: 'return=representation,resolution=merge-duplicates' },
-    body: { id: 's-forged', text: 'Hi', reply: 'Forged reply', replied_by: 'Head Coach', replied_at: '2020-01-01T00:00:00Z' },
+test('an upsert onto an existing suggestion stamps the reply like PATCH; a forged replied_by is ignored', async () => {
+  const upsert = (body, prefer = 'merge-duplicates') => rest('POST', '/suggestions', {
+    headers: { Prefer: `return=representation,resolution=${prefer}` }, body,
   })
+  const r = await upsert({ id: 's-forged', text: 'Hi', reply: 'Upserted reply', replied_by: 'Head Coach', replied_at: '2020-01-01T00:00:00Z' })
   assert.equal(r.status, 201)
-  const stored = (await rest('GET', '/suggestions?id=eq.s-forged')).body[0]
-  assert.notEqual(stored.replied_by, 'Head Coach', 'replied_by must come from the sign-in, not the request')
+  let stored = (await rest('GET', '/suggestions?id=eq.s-forged')).body[0]
+  assert.equal(stored.reply, 'Upserted reply')
+  assert.equal(stored.replied_by, 'Pat Lead', 'replied_by comes from the sign-in, not the request')
+  assert.notEqual(stored.replied_at, '2020-01-01T00:00:00Z')
+  const stamp = stored.replied_at
+
+  await upsert({ id: 's-forged', reply: 'Upserted reply', replied_by: 'Head Coach', replied_at: '2020-01-01T00:00:00Z', status: 'done' })
+  stored = (await rest('GET', '/suggestions?id=eq.s-forged')).body[0]
+  assert.equal(stored.status, 'done')
+  assert.equal(stored.replied_by, 'Pat Lead', 'unchanged reply keeps its stamp')
+  assert.equal(stored.replied_at, stamp)
+
+  await upsert({ id: 's-forged', reply: '', replied_by: 'Head Coach' })
+  stored = (await rest('GET', '/suggestions?id=eq.s-forged')).body[0]
+  assert.deepEqual([stored.reply, stored.replied_by, stored.replied_at], [null, null, null], 'empty reply clears the stamp')
+
+  const fresh = await upsert({ id: 's-upsert-new', text: 'New via upsert', reply: 'x', replied_by: 'Head Coach' })
+  assert.equal(fresh.body[0].replied_by, null, 'a new suggestion made by upsert carries no reply')
+  assert.equal(fresh.body[0].reply, null)
+
+  await upsert({ id: 's-forged', reply: 'Ignored', replied_by: 'Head Coach' }, 'ignore-duplicates')
+  stored = (await rest('GET', '/suggestions?id=eq.s-forged')).body[0]
+  assert.equal(stored.reply, null, 'ignore-duplicates changes nothing')
+})
+
+test('upserts on other tables are untouched by reply stamping', async () => {
+  const body = { id: 'n-1', user_id: userId, title: 'T', reply: 'kept', replied_by: 'kept' }
+  await rest('POST', '/notifications', { headers: { Prefer: 'return=representation,resolution=merge-duplicates' }, body })
+  const r = await rest('POST', '/notifications', { headers: { Prefer: 'return=representation,resolution=merge-duplicates' }, body: { ...body, title: 'T2' } })
+  assert.equal(r.body[0].title, 'T2')
+  assert.equal(r.body[0].replied_by, 'kept')
 })

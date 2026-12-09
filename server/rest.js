@@ -87,6 +87,9 @@ export async function handleRest(method, path, query, body, req, claims) {
     const conflictCols = (query.get('on_conflict') || 'id').split(',').map((c) => c.trim())
     const now = new Date().toISOString()
     const changes = []
+    // An upsert onto an existing suggestion is an edit like PATCH, so its reply
+    // is stamped the same way (a forged replied_by is ignored).
+    const name = table === 'suggestions' && upsert ? await callerName(claims) : null
     const written = await transaction(async (db) => {
       await lockTable(db, table)
       const rows = upsert || UNIQUE[table] ? await readTable(db, table) : []
@@ -97,7 +100,7 @@ export async function handleRest(method, path, query, body, req, claims) {
         if (idx >= 0) {
           if (ignore) { out.push(rows[idx]); continue }
           // The row keeps its own id whatever the conflict was matched on.
-          const merged = { ...rows[idx], ...row, id: rows[idx].id, updated_at: now }
+          const merged = stampReply(table, { ...rows[idx], ...row, id: rows[idx].id, updated_at: now }, rows[idx], name, now)
           await putRow(db, table, merged)
           changes.push({ table, type: 'UPDATE', record: merged, old_record: rows[idx] })
           rows[idx] = merged
