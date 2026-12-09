@@ -31,7 +31,8 @@ before(async () => {
   finance = await make('finance@example.org', 'Fin Finance', 'Finance')
   cad = await make('cad@example.org', 'Cass CAD', 'CAD')
   cf2 = await make('cf2@example.org', 'Cora Cofounder', 'Co-Founder')
-  guest = await make('guest@example.org', 'Gil Guest', null, { authority_tier: 'guest' })
+  // Invited as a Guest: a plain invitation makes a member (inviteRoles.js).
+  guest = await make('guest@example.org', 'Gil Guest', 'Guest', { authority_tier: 'guest' })
   // A visiting team's lead: on main their profile says team 1234 directly.
   await h.rest(lead.token, 'PATCH', `/profiles?id=eq.${visitor.id}`, { body: { team_number: '1234' } })
 })
