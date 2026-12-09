@@ -12,23 +12,12 @@ import NotificationBell from './NotificationBell'
 import { triggerPush } from '../utils/pushHelper'
 import { getSideStyle } from '../utils/sideColors'
 import { ROLE_GUIDE } from '../data/roleGuide'
+import { PICKER_ROLES, ROLE_PICKER_GROUPS, ROLE_DESC, roleLabel } from '../data/orgRoles'
 
-const ALL_ROLES = [
-  'Co-Founder', 'Mentor', 'Coach', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
-  'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead',
-  'Communications', 'Finance', 'Outreach',
-  'CAD', 'Assembly/Building', 'Wiring', 'Programming', 'Scouting', 'Guest',
-]
-
-// Roles grouped by department (mirrors the Org Chart) for the role pickers.
-const ROLE_GROUPS = [
-  { label: 'Leadership', roles: ['Co-Founder', 'Mentor', 'Coach', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead'] },
-  { label: 'Co-Leads', roles: ['Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead'] },
-  { label: 'Business', roles: ['Communications', 'Finance', 'Outreach'] },
-  { label: 'Technical · Hardware', roles: ['CAD', 'Assembly/Building', 'Wiring'] },
-  { label: 'Technical · Software', roles: ['Programming', 'Scouting'] },
-  { label: 'Access', roles: ['Guest'] },
-]
+// Every role, its group and its description come from the one catalog the
+// Org Chart uses (data/orgRoles.js). Values are stored tags; show roleLabel().
+const ALL_ROLES = PICKER_ROLES
+const ROLE_GROUPS = ROLE_PICKER_GROUPS
 
 const PERMANENT_COFOUNDER_NAMES = ['yukti', 'kayden']
 
@@ -41,39 +30,7 @@ const isPermanentMember = (m) => !!m && (
   PROTECTED_MEMBER_NAMES.includes((m.display_name || '').trim().toLowerCase())
 )
 
-const LEAGUES = [
-  'Machu Picchu League',
-  'Acropolis League',
-  'Giza League',
-  'Pompeii League',
-  'Stonehenge League',
-  'Western Iowa League',
-  'Easter Island League',
-  'Chichen Itza League',
-]
-
-const ROLE_DESCRIPTIONS = {
-  'Co-Founder': 'Team co-founder with full administrative access',
-  'Mentor': 'Adult mentor providing guidance and oversight',
-  'Coach': 'Team coach supervising strategy and development',
-  'Project Manager': 'Coordinates timelines, tasks, and all sub-teams',
-  'Business Lead': 'Leads business plan, outreach, and fundraising',
-  'Technical Lead': 'Leads robot design, build, and programming',
-  'Programming Lead': 'Leads the software subteam and its members',
-  'Co-Project Manager': 'Shares the Project Manager job',
-  'Co-Business Lead': 'Shares the Business Lead job',
-  'Co-Technical Lead': 'Shares the Hardware lead job',
-  'Co-Programming Lead': 'Shares the Software lead job',
-  'Communications': 'Team communications, the team website, and social media',
-  'Finance': 'Manages the budget, fundraising, and reimbursements',
-  'Outreach': 'Runs community events and STEM outreach',
-  'CAD': 'Creates 3D models and technical drawings',
-  'Assembly/Building': 'Builds and assembles the physical robot',
-  'Wiring': 'Wires motors, sensors, and manages the electronics',
-  'Programming': 'Writes and maintains robot control software',
-  'Scouting': 'Collects and analyzes match data at competitions',
-  'Guest': 'Limited access — can view boards, tasks, and calendar only',
-}
+const ROLE_DESCRIPTIONS = ROLE_DESC
 
 
 // Approved-email display names.
@@ -260,7 +217,6 @@ function UserManagement({ onViewProfile }) {
   const [newTeamNumber, setNewTeamNumber] = useState('')
   const [newTeamName, setNewTeamName] = useState('')
   const [newTeamPassword, setNewTeamPassword] = useState('')
-  const [newTeamLeague, setNewTeamLeague] = useState('')
   const [newCoachName, setNewCoachName] = useState('')
   // A real address for the team. Accounts used to be created as
   // team<number>@teams.radical, which is not a real address: the team could
@@ -272,9 +228,9 @@ function UserManagement({ onViewProfile }) {
   const [whitelistSubSection, setWhitelistSubSection] = useState('members')
   const [invitePickerOpen, setInvitePickerOpen] = useState(null) // whitelist id
   // Team password edit
-  // Editing a team's details — name, league, and who coaches it.
+  // Editing a team's details — name, and who coaches it.
   const [editTeam, setEditTeam] = useState(null)
-  const [editTeamForm, setEditTeamForm] = useState({ team_name: '', league: '', email: '' })
+  const [editTeamForm, setEditTeamForm] = useState({ team_name: '', email: '' })
   const [editTeamError, setEditTeamError] = useState('')
   const [editTeamSaving, setEditTeamSaving] = useState(false)
 
@@ -357,8 +313,8 @@ function UserManagement({ onViewProfile }) {
         fetchTable('approved_emails', 'id,email,role,created_at', headers),
         fetchTable('profiles', 'id,display_name,email,team_number,function_tags,authority_tier,is_authority_admin,avatar_url', headers)
           .catch(() => fetchTable('profiles', 'id,display_name,function_tags,authority_tier,is_authority_admin,avatar_url', headers)),
-        fetchTable('team_accounts', 'team_number,team_name,league,email,user_id,created_at', headers)
-          .catch(() => fetchTable('team_accounts', 'team_number,team_name,league,user_id,created_at', headers)),
+        fetchTable('team_accounts', 'team_number,team_name,email,user_id,created_at', headers)
+          .catch(() => fetchTable('team_accounts', 'team_number,team_name,user_id,created_at', headers)),
       ])
 
       if (emailsRes.status === 'fulfilled') {
@@ -559,7 +515,7 @@ function UserManagement({ onViewProfile }) {
 
   const handleAddTeam = async (e) => {
     e.preventDefault()
-    if (!newTeamNumber.trim() || !newTeamName.trim() || !newTeamPassword.trim() || !newTeamLeague) return
+    if (!newTeamNumber.trim() || !newTeamName.trim() || !newTeamPassword.trim()) return
     if (isHomeTeamNumber(newTeamNumber)) {
       setTeamError(`${HOME_TEAM_NUMBER} is us. Team accounts are for visiting teams — add a ${HOME_TEAM_NUMBER} member from the Members tab instead.`)
       return
@@ -623,7 +579,6 @@ function UserManagement({ onViewProfile }) {
         body: JSON.stringify({
           team_number: newTeamNumber.trim(),
           team_name: newTeamName.trim(),
-          league: newTeamLeague,
           email: contactEmail,
           user_id: data.userId,
         }),
@@ -643,7 +598,7 @@ function UserManagement({ onViewProfile }) {
       setNewTeamNumber('')
       setNewTeamName('')
       setNewTeamPassword('')
-      setNewTeamLeague(''); setNewCoachName('')
+      setNewCoachName('')
       setNewTeamEmail('')
       setShowAddTeam(false)
     } catch (err) {
@@ -657,7 +612,6 @@ function UserManagement({ onViewProfile }) {
     setEditTeam(team)
     setEditTeamForm({
       team_name: team.team_name || '',
-      league: team.league || '',
       email: team.email || '',
     })
     setEditTeamError('')
@@ -691,7 +645,7 @@ function UserManagement({ onViewProfile }) {
         if (!res.ok || data?.error) {
           throw new Error(
             (data?.error || res.statusText) +
-            ' — the name and league were not saved either. The sign-in address can only be changed once admin-reset-password accepts newEmail.'
+            ' — the name was not saved either. The sign-in address can only be changed once admin-reset-password accepts newEmail.'
           )
         }
       }
@@ -699,7 +653,7 @@ function UserManagement({ onViewProfile }) {
       await fetch(`${supabaseUrl}/rest/v1/team_accounts?team_number=eq.${encodeURIComponent(num)}`, {
         method: 'PATCH',
         headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-        body: JSON.stringify({ team_name: name, league: editTeamForm.league, email: mail || null }),
+        body: JSON.stringify({ team_name: name, email: mail || null }),
       })
 
       // The profile carries the display name and the address people read.
@@ -710,7 +664,7 @@ function UserManagement({ onViewProfile }) {
       }).catch(err => console.error('Could not update the team profile:', err))
 
       setTeams(prev => prev.map(t => t.team_number === num
-        ? { ...t, team_name: name, league: editTeamForm.league, email: mail || null }
+        ? { ...t, team_name: name, email: mail || null }
         : t))
       setEditTeam(null)
     } catch (err) {
@@ -827,8 +781,8 @@ function UserManagement({ onViewProfile }) {
         type: 'role_change',
         title: wasAdded ? 'New Role Assigned!' : 'Role Removed',
         body: wasAdded
-          ? `You're now a ${role}!`
-          : `You're no longer a ${role}.`,
+          ? `You're now a ${roleLabel(role)}!`
+          : `You're no longer a ${roleLabel(role)}.`,
         data: JSON.stringify({ role, action: wasAdded ? 'added' : 'removed' }),
       }
       getAuthHeaders().then(h =>
@@ -863,7 +817,7 @@ function UserManagement({ onViewProfile }) {
       const { error } = await supabase.from('requests').insert(stampStored(request))
       if (error) throw error
       notifyRequestReviewers(request)
-      setRoleRequestSuccess(`Requested "${role}" — a lead will review it.`)
+      setRoleRequestSuccess(`Requested "${roleLabel(role)}" — a lead will review it.`)
       setRoleRequestOpen(false)
     } catch (err) {
       alert('Failed to submit role request: ' + err.message)
@@ -1183,11 +1137,11 @@ function UserManagement({ onViewProfile }) {
         {(canManageUsers || canManageOwnTeam) && (
           <div className="flex border-t text-gray-200">
             {[
-              { id: 'radmems', label: canManageOwnTeam ? 'Members' : 'RadMems', icon: Users, count: rosterRows.filter(r => !isAdultRow(r)).length },
+              { id: 'radmems', label: 'Members', icon: Users, count: rosterRows.filter(r => !isAdultRow(r)).length },
               { id: 'mentors', label: 'Mentors', icon: GraduationCap, count: rosterRows.filter(isAdultRow).length },
               // Lists and creates other teams — ours to run, never theirs.
               ...(canManageOwnTeam ? [] : [
-                { id: 'teamro', label: 'TeamRo', icon: Shield, count: teams.length },
+                { id: 'teamro', label: 'Teams', icon: Shield, count: teams.length },
               ]),
             ].map(t => {
               const TabIcon = t.icon
@@ -1416,15 +1370,6 @@ function UserManagement({ onViewProfile }) {
                         className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-brand-blue focus:border-transparent text-sm"
                         required
                       />
-                      <select
-                        value={newTeamLeague}
-                        onChange={(e) => setNewTeamLeague(e.target.value)}
-                        className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-brand-blue focus:border-transparent text-sm bg-white"
-                        required
-                      >
-                        <option value="" disabled>Select league...</option>
-                        {LEAGUES.map(l => <option key={l} value={l}>{l}</option>)}
-                      </select>
                       <input
                         type="email"
                         value={newTeamEmail}
@@ -1458,14 +1403,14 @@ function UserManagement({ onViewProfile }) {
                       <div className="flex gap-2">
                         <button
                           type="button"
-                          onClick={() => { setShowAddTeam(false); setTeamError(''); setNewTeamNumber(''); setNewTeamName(''); setNewTeamLeague(''); setNewTeamEmail(''); setNewTeamPassword('') }}
+                          onClick={() => { setShowAddTeam(false); setTeamError(''); setNewTeamNumber(''); setNewTeamName(''); setNewTeamEmail(''); setNewTeamPassword('') }}
                           className="flex-1 px-3 py-2 text-sm border rounded-lg hover:bg-gray-50"
                         >
                           Cancel
                         </button>
                         <button
                           type="submit"
-                          disabled={teamSubmitting || !newTeamNumber || !newTeamName || !newTeamLeague || !newTeamEmail || !newTeamPassword}
+                          disabled={teamSubmitting || !newTeamNumber || !newTeamName || !newTeamEmail || !newTeamPassword}
                           className="flex-1 px-3 py-2 text-sm bg-brand-yellow hover:bg-brand-yellow-dark disabled:opacity-50 rounded-lg font-medium text-gray-700"
                         >
                           {teamSubmitting ? 'Creating...' : 'Add Team'}
@@ -1485,7 +1430,6 @@ function UserManagement({ onViewProfile }) {
                           <div className="flex-1 min-w-0">
                             <span className="text-sm font-medium text-gray-700 block">Team {team.team_number}</span>
                             <span className="text-xs text-gray-500 block truncate">{team.team_name}</span>
-                            {team.league && <span className="text-xs text-gray-400 block truncate">{team.league}</span>}
                             {team.email && <span className="text-xs text-gray-400 block truncate">{team.email}</span>}
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
@@ -1549,7 +1493,7 @@ function UserManagement({ onViewProfile }) {
                                     onClick={() => toggleAddRole(role)}
                                     className={`text-xs px-2.5 py-1 rounded-full font-medium transition-colors ${addRoles.includes(role) ? getTagColor(role) : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}
                                   >
-                                    {role}
+                                    {roleLabel(role)}
                                   </button>
                                 ))}
                               </div>
@@ -1684,7 +1628,7 @@ function UserManagement({ onViewProfile }) {
                               key={role}
                               className={`text-xs px-2.5 py-1 rounded-full font-medium ${getTagColor(role)}`}
                             >
-                              {role}
+                              {roleLabel(role)}
                             </span>
                           ))}
                           {memberRoles.length === 0 && !memberIsCofounder && (
@@ -1771,7 +1715,7 @@ function UserManagement({ onViewProfile }) {
                             }}
                             className="w-full text-left px-4 py-3 text-sm hover:bg-brand-blue/20 active:bg-brand-blue/30 transition-colors text-gray-600 border-b border-gray-50"
                           >
-                            {role}
+                            {roleLabel(role)}
                           </button>
                         ))}
                       </div>
@@ -1813,7 +1757,7 @@ function UserManagement({ onViewProfile }) {
                             onClick={() => handleRequestRole(role)}
                             className="w-full text-left px-4 py-3 text-sm hover:bg-brand-blue/20 active:bg-brand-blue/30 transition-colors text-gray-600 border-b border-gray-50 disabled:opacity-50"
                           >
-                            {role}
+                            {roleLabel(role)}
                             <span className="block text-xs text-gray-400 mt-0.5">{ROLE_DESCRIPTIONS[role]}</span>
                           </button>
                         ))}
@@ -1986,15 +1930,6 @@ function UserManagement({ onViewProfile }) {
               className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-brand-blue focus:border-transparent text-sm"
             />
 
-            <select
-              value={editTeamForm.league}
-              onChange={e => setEditTeamForm(f => ({ ...f, league: e.target.value }))}
-              className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-brand-blue focus:border-transparent text-sm bg-white"
-            >
-              <option value="">No league</option>
-              {LEAGUES.map(l => <option key={l} value={l}>{l}</option>)}
-            </select>
-
             <input
               type="email"
               value={editTeamForm.email}
@@ -2099,7 +2034,7 @@ function UserManagement({ onViewProfile }) {
                             className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-gray-50 transition-colors"
                           >
                             <ChevronRight size={14} className={`text-gray-400 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
-                            <span className={`text-xs px-2 py-0.5 rounded-full font-medium shrink-0 ${getTagColor(r.name)}`}>{r.name}</span>
+                            <span className={`text-xs px-2 py-0.5 rounded-full font-medium shrink-0 ${getTagColor(r.name)}`}>{roleLabel(r.name)}</span>
                             <span className="text-xs text-gray-500 truncate">{r.summary}</span>
                           </button>
                           {open && (

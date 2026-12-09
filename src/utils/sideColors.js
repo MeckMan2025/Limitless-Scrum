@@ -38,6 +38,14 @@ const TAG_SIDE = {
   'Wiring': 'blue',
   'Programming': 'blue',
   'Scouting': 'blue',
+  'Programming Lead': 'blue',
+  'Pit Crew': 'blue',
+  'Media': 'orange',
+  'Driver': 'blue',
+  'Operator': 'blue',
+  'Drive Coach': 'blue',
+  'Human Player': 'blue',
+  'Technician': 'blue',
 }
 
 // Fixed order so the same person always renders the same swirl.

@@ -42,7 +42,9 @@ export function usePermissions() {
   const hasOutreachRole = !!(functionTags && functionTags.includes('Outreach'))
   const hasFinanceRole = !!(functionTags && functionTags.includes('Finance'))
   const hasCommsRole = !!(functionTags && functionTags.includes('Communications'))
-  const hasHardwareRole = !!(functionTags && ['CAD', 'Assembly/Building', 'Wiring'].some(r => functionTags.includes(r)))
+  // Mechanical department: Mechanical ('Assembly/Building'), Electrical
+  // ('Wiring'), CAD and Pit Crew. The tags are the stored ones (orgRoles.js).
+  const hasHardwareRole = !!(functionTags && ['CAD', 'Assembly/Building', 'Wiring', 'Pit Crew'].some(r => functionTags.includes(r)))
   const hasProgrammingRole = !!(functionTags && functionTags.includes('Programming'))
   const hasScoutingRole = !!(functionTags && functionTags.includes('Scouting'))
 
