@@ -12,6 +12,7 @@ import NotebookGallery from './NotebookGallery'
 import { uploadImageFile } from '../lib/photos'
 import { HOME_TEAM_NUMBER } from '../data/team'
 import { HOME_WIDGETS, BACKGROUND_PRESETS, useHomeScreen, setWidgetHidden, setBackground, backgroundStyle } from '../lib/homeScreen'
+import { taskLabel } from '../lib/taskProject'
 
 const STATUS_STYLES = {
   pending: 'bg-yellow-100 text-yellow-700',
@@ -661,7 +662,7 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
                     <span
                       className={`flex-1 text-sm font-medium truncate ${isOverdue ? 'text-amber-900' : 'text-gray-700'}`}
                     >
-                      {task.title}
+                      {taskLabel(task)}
                     </span>
                     {(() => {
                       const PCT = { todo: 0, '25': 25, '50': 50, '75': 75, done: 100, completed: 100 }

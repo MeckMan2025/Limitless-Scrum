@@ -5,6 +5,7 @@ import { usePermissions } from '../hooks/usePermissions'
 import { useUser } from '../contexts/UserContext'
 import RequestsBadge from './RequestsBadge'
 import NotificationBell from './NotificationBell'
+import { taskLabel } from '../lib/taskProject'
 
 function TasksView({ tasksByTab, tabs }) {
   const { canReviewRequests, isGuest } = usePermissions()
@@ -109,7 +110,7 @@ function TasksView({ tasksByTab, tabs }) {
                             className={`bg-white rounded-lg p-3 shadow-sm border-l-4 shrink-0 w-[220px] snap-center ${borderColor}`}
                           >
                             <div className="flex items-center justify-between mb-1">
-                              <h3 className="font-medium text-gray-800 text-sm truncate">{task.title}</h3>
+                              <h3 className="font-medium text-gray-800 text-sm truncate">{taskLabel(task)}</h3>
                             </div>
                             <span className="text-[10px] text-gray-400 capitalize">{task.status === 'todo' ? 'To Do' : (task.status === 'done' || task.status === 'completed') ? 'Done' : task.status + '%'}</span>
 

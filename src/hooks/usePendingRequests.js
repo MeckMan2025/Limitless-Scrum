@@ -69,6 +69,7 @@ export function usePendingRequests({ type, boardId } = {}) {
           id: String(Date.now()),
           board_id: request.board_id || 'business',
           title: d.title,
+          project: d.project || '',
           description: d.description || '',
           assignee: d.assignee || '',
           due_date: d.dueDate || '',

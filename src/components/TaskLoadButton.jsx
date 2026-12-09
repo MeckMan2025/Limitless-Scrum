@@ -5,6 +5,7 @@ import { assigneeLabel } from '../lib/taskTeams'
 import { createPortal } from 'react-dom'
 import { Users, AlertTriangle, X, Plus, Clock } from 'lucide-react'
 import { supabase } from '../supabase'
+import { taskLabel } from '../lib/taskProject'
 
 // Small lead-only button: who's carrying fewer than three tasks. Kept as a
 // button rather than a list so the dashboard stays quiet — names only appear
@@ -29,7 +30,7 @@ export default function TaskLoadButton() {
       try {
         const [pRes, tRes] = await Promise.all([
           fetch(`${supabaseUrl}/rest/v1/profiles?${storedTeamScope()}&select=display_name,function_tags,authority_tier`, { headers }),
-          fetch(`${supabaseUrl}/rest/v1/tasks?select=id,title,assignee,status,due_date`, { headers }),
+          fetch(`${supabaseUrl}/rest/v1/tasks?select=id,title,project,assignee,status,due_date`, { headers }),
         ])
         if (!active || !pRes.ok || !tRes.ok) return
         const profiles = await pRes.json()
@@ -70,7 +71,7 @@ export default function TaskLoadButton() {
           if (due > weekOut) continue
           soon.push({
             id: t.id,
-            title: t.title,
+            title: taskLabel(t),
             assignee: assigneeLabel(t.assignee),
             due,
             overdue: due < midnight,

@@ -16,6 +16,7 @@ import { usePushNotifications } from '../hooks/usePushNotifications'
 import NotificationBell from './NotificationBell'
 import { useToast } from './ToastProvider'
 import RequestsBadge from './RequestsBadge'
+import { taskLabel } from '../lib/taskProject'
 
 // ---------------------------------------------------------------------------
 // Categories, departments, priorities
@@ -264,7 +265,7 @@ function CalendarView({ tabs = [], tasksByTab = {}, onOpenTask } = {}) {
           isTask: true,
           task: { ...t, board_id: t.board_id || boardId },
           date_key: t.due_date,
-          name: t.title,
+          name: taskLabel(t),
           category: 'task',
           priority: t.priority || 'medium',
           assignee: t.assignee,

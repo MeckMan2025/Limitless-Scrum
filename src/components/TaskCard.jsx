@@ -1,5 +1,6 @@
 import { Calendar, User, Pencil, Trash2, Zap, LogOut, Hand, CheckCircle, LifeBuoy } from 'lucide-react'
 import { isTeamAssignee, teamLabel, SIDES } from '../lib/taskTeams'
+import { taskLabel } from '../lib/taskProject'
 
 const UP_FOR_GRABS = '__up_for_grabs__'
 const EVERYONE = '__everyone__'
@@ -33,7 +34,7 @@ function TaskCard({ task, isDragging, onEdit, onDelete, canEdit, onOpen, onClaim
       } ${borderColor}`}
     >
       <div className="flex justify-between items-start mb-2">
-        <h3 className="font-medium text-gray-800 flex-1">{task.title}</h3>
+        <h3 className="font-medium text-gray-800 flex-1">{taskLabel(task)}</h3>
         {canEdit && (
           <div className="flex gap-1 ml-2">
             <button

@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
+import { taskLabel, activeProjects } from './lib/taskProject'
 import { completionFields, daysLate, latenessLabel, prettyDone } from './lib/taskDone'
 import { onlyMyTeam, scopeQuery, stampStored, storedTeamScope, teamScope } from './lib/teamScope'
 import { lazyHeadersWith, lazyRestHeaders, restHeaders } from './lib/restHeaders'
@@ -242,6 +243,8 @@ const mapTask = (t) => ({
   sides: t.sides || [],
   boardIds: (t.sides?.length ? boardsForSides(t.sides) : [t.board_id]).filter(Boolean),
   title: t.title,
+  // Optional; shown as "[Project] Title" (lib/taskProject.js).
+  project: t.project || '',
   description: t.description,
   assignee: t.assignee,
   // Everyone on the task. Rows written before the column existed (and rows
@@ -1000,6 +1003,10 @@ function App() {
         .filter((t, i, all) => all.findIndex(x => x.id === t.id) === i)
     : (tasksByTab[activeTab] || [])
 
+  // Projects with unfinished tasks on any board this account can see, for the
+  // task form's Project picker.
+  const projectList = useMemo(() => activeProjects(Object.values(tasksByTab).flat()), [tasksByTab])
+
   // Home opens the read-only task details (everyone can read; editing stays
   // with leads inside that popup) rather than jumping to the board editor.
   const openTaskDetail = (boardId, taskId) => {
@@ -1142,7 +1149,7 @@ function App() {
     // Find the task title before updating state
     const allTasks = tasksByTab[activeTab] || []
     const doneTask = allTasks.find(t => t.id === taskId)
-    const taskTitle = doneTask?.title || 'a task'
+    const taskTitle = doneTask ? taskLabel(doneTask) : 'a task'
 
     setTasksByTab(prev => {
       const updated = patchEveryBoard(prev, taskId, { status: 'completed', completedAt: new Date().toISOString() })
@@ -1235,6 +1242,7 @@ function App() {
       board_id: homeBoard,
       sides,
       title: newTask.title,
+      project: newTask.project || '',
       description: newTask.description || '',
       assignee: newTask.assignee || '',
       assignees: newTask.assignees || [],
@@ -1265,8 +1273,8 @@ function App() {
       await restInsert('tasks', task)
       // Everyone put on it hears about it, not just the first name.
       const told = task.assignees?.length ? task.assignees : [task.assignee]
-      told.filter(Boolean).forEach(who => notifyAssignee(who, task.title))
-      notifyLeadOfCoLeadAction({ actor: username, tags: functionTags, type: 'task', detail: task.title })
+      told.filter(Boolean).forEach(who => notifyAssignee(who, taskLabel(task)))
+      notifyLeadOfCoLeadAction({ actor: username, tags: functionTags, type: 'task', detail: taskLabel(task) })
     } catch (err) {
       console.error('Failed to save task:', err.message)
       const msg = saveError(err, 'Failed to save task.')
@@ -1391,7 +1399,7 @@ function App() {
       type: 'leave_task',
       data: {
         task_id: task.id,
-        title: task.title,
+        title: taskLabel(task),
         assignee: task.assignee,
       },
       requested_by: username,
@@ -1415,6 +1423,7 @@ function App() {
       type: 'task',
       data: {
         title: newTask.title,
+        project: newTask.project || '',
         description: newTask.description || '',
         assignee: newTask.assignee || '',
         dueDate: newTask.dueDate || '',
@@ -1450,6 +1459,7 @@ function App() {
     try {
       await restUpdate('tasks', `id=eq.${updatedTask.id}`, {
         title: updatedTask.title,
+        project: updatedTask.project || '',
         description: updatedTask.description || '',
         assignee: updatedTask.assignee || '',
         assignees: updatedTask.assignees || [],
@@ -1474,7 +1484,7 @@ function App() {
         ? updatedTask.assignees
         : [updatedTask.assignee].filter(Boolean)
       after.filter(who => who && !before.has(who))
-        .forEach(who => notifyAssignee(who, updatedTask.title))
+        .forEach(who => notifyAssignee(who, taskLabel(updatedTask)))
     } catch (err) {
       console.error('Failed to update task:', err.message)
       const msg = saveError(err, 'Failed to update task.')
@@ -1526,6 +1536,7 @@ function App() {
     }
     const rows = tasks.map(t => ({
       Title: t.title || '',
+      Project: t.project || '',
       Description: t.description || '',
       Assignee: (t.assignees?.length ? t.assignees : [t.assignee])
         .filter(Boolean).map(assigneeLabel).join(', '),
@@ -1556,7 +1567,8 @@ function App() {
       const importedTasks = result.data.map(task => ({
         id: String(Date.now()) + Math.random().toString(36).slice(2),
         board_id: activeTab,
-        title: task.title || '',
+        title: task.title || task.Title || '',
+        project: task.project || task.Project || '',
         description: task.description || '',
         assignee: task.assignee || '',
         due_date: task.dueDate || '',
@@ -1760,6 +1772,7 @@ function App() {
               id: t.id,
               board_id: t.board_id,
               title: t.title,
+              project: t.project || '',
               description: t.description,
               assignee: t.assignee,
               dueDate: t.due_date,
@@ -2236,7 +2249,7 @@ function App() {
                       className="bg-white rounded-lg p-3 shadow-sm border-l-4 border-l-green-400"
                     >
                       <div className="flex items-start justify-between gap-2 mb-1">
-                        <h3 className="font-medium text-gray-800 text-sm">{task.title}</h3>
+                        <h3 className="font-medium text-gray-800 text-sm">{taskLabel(task)}</h3>
                         {canEditContent && (
                           <button
                             onClick={() => handleDeleteTask(task.id)}
@@ -2298,6 +2311,7 @@ function App() {
           }}
           isLead={canEditContent}
           isTeam={effectiveIsTeam}
+          projects={projectList}
           backToPerson={cameFromPerson}
           onBackToPerson={() => {
             setIsModalOpen(false)
@@ -2315,6 +2329,7 @@ function App() {
           task={null}
           onSave={handleRequestTask}
           onClose={() => setIsRequestModalOpen(false)}
+          projects={projectList}
           requestMode
         />
       )}

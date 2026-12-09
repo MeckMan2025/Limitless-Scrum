@@ -2,6 +2,8 @@ import { useMemberNames, useMentorNames } from '../hooks/useMemberNames'
 import { SIDES, boardsForSides, UP_FOR_GRABS, EVERYONE } from '../lib/taskTeams'
 import { useState } from 'react'
 import { X, ArrowLeft } from 'lucide-react'
+import ProjectPicker from './ProjectPicker'
+import { cleanProject, taskLabel } from '../lib/taskProject'
 
 // These two answer "who's on it" by themselves, so picking one clears the names.
 const SPECIALS = [
@@ -16,11 +18,12 @@ const SKILL_OPTIONS = [
 ]
 
 
-function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToPerson, onBackToPerson }) {
+function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToPerson, onBackToPerson, projects = [] }) {
   const memberNames = useMemberNames()
   const mentorNames = useMentorNames()
   const [formData, setFormData] = useState({
     title: task?.title || '',
+    project: task?.project || '',
     description: task?.description || '',
     status: task?.status || 'todo',
     // One list for everyone on the task. Older tasks carry a single name.
@@ -58,9 +61,15 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
       new Audio(`${import.meta.env.BASE_URL}sounds/click.mp3`).play().catch(() => {})
     }
 
+    // Optional. A name that matches an active project in all but capitals
+    // takes that project's spelling, so the list doesn't split in two.
+    const project = cleanProject(formData.project)
+    const known = projects.find(p => p.toLowerCase() === project.toLowerCase())
+
     onSave({
       ...task,
       ...formData,
+      project: known || project,
       // assignee stays the first name on the list, so everything that still
       // reads a single assignee keeps working.
       assignee: formData.assignees[0] || '',
@@ -155,6 +164,22 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
               placeholder="Enter task title"
               required
             />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Project <span className="text-xs font-normal text-gray-600">(optional — shown in [brackets] before the title)</span>
+            </label>
+            <ProjectPicker
+              value={formData.project}
+              onChange={(project) => setFormData(prev => ({ ...prev, project }))}
+              projects={projects}
+            />
+            {cleanProject(formData.project) && formData.title.trim() && (
+              <p className="text-xs text-gray-600 mt-1">
+                Shows as <span className="font-medium text-gray-800">{taskLabel({ ...formData, title: formData.title.trim() })}</span>
+              </p>
+            )}
           </div>
 
           <div>

@@ -4,6 +4,7 @@ import { fetchMyTasks } from '../lib/taskTeams'
 import { ArrowLeft, AlertTriangle, Calendar, LifeBuoy, Plus, UserPlus } from 'lucide-react'
 import NotificationBell from './NotificationBell'
 import { supabase } from '../supabase'
+import { taskLabel } from '../lib/taskProject'
 
 // A page showing one person's tasks — where the lead task-load popup sends you
 // when you tap a name.
@@ -81,7 +82,7 @@ export default function PersonTasksView({ name, onBack, onOpenTask, onAddTask })
           <div className="flex-1 min-w-0">
             <p className={`text-sm font-semibold truncate ${muted ? 'text-gray-400 line-through' : 'text-gray-700'}`}>
               {overdue && <AlertTriangle size={12} className="inline mr-1 text-red-500" />}
-              {t.title}
+              {taskLabel(t)}
             </p>
             <div className="flex items-center gap-2 flex-wrap mt-1">
               <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${PRIORITY_CHIP[t.priority] || PRIORITY_CHIP.medium}`}>

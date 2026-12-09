@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom'
 import { assigneeLabel } from '../lib/taskTeams'
 import { X, Calendar, User, Pencil, Zap, LifeBuoy, UserPlus } from 'lucide-react'
+import { taskLabel } from '../lib/taskProject'
 
 // Read-only task details — anyone can open a task and read everything; the
 // Edit button appears only for people who can actually edit.
@@ -24,7 +25,7 @@ export default function TaskDetailModal({ task, onClose, onEdit, onMove }) {
       <div className="fixed inset-0 z-[91] flex items-center justify-center pointer-events-none p-4">
         <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md pointer-events-auto overflow-hidden">
           <div className="px-4 py-3 flex items-start gap-2 border-b border-gray-100">
-            <h3 className="text-base font-bold text-gray-800 flex-1">{task.title}</h3>
+            <h3 className="text-base font-bold text-gray-800 flex-1">{taskLabel(task)}</h3>
             <button onClick={onClose} className="p-1 rounded hover:bg-gray-100 shrink-0">
               <X size={16} className="text-gray-500" />
             </button>
