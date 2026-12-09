@@ -14,6 +14,7 @@ import { pool, validTable, readTable, lockTable, putRow, deleteRow, transaction 
 import { approvedRole } from './auth.js'
 import { publish } from './realtime.js'
 import { guardProfiles } from './profiles-rule.js'
+import { guardInvites } from './invites-rule.js'
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 
@@ -53,6 +54,7 @@ export async function handleRest(method, path, query, body, req, claims) {
   const table = decodeURIComponent(path.replace(/^\//, '').split('/')[0])
   if (!validTable(table)) return pgError(404, 'PGRST205', `Could not find the table 'public.${table}'`)
   const refused = table === 'profiles' && await guardProfiles(method, query, body, req, claims); if (refused) return refused
+  const refusedInvite = table === 'approved_emails' && await guardInvites(method, query, body, req, claims); if (refusedInvite) return refusedInvite
 
   const prefer = String(req.headers.prefer || '')
   const accept = String(req.headers.accept || '')

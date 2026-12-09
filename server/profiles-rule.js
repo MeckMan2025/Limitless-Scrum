@@ -42,11 +42,14 @@ const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 const tagsOf = (row) => (Array.isArray(row?.function_tags) ? row.function_tags : [])
 const normName = (s) => String(s ?? '').trim().toLowerCase()
 
-// Roles an invitation gave this address: [role string, tags].
+// What an invitation gave this address: its role string, the tags in it, and
+// the team it invites them to (a visiting team's controller sets one).
 async function invited(email) {
   const role = await approvedRole(email)
   const tags = String(role || '').split(',').map((r) => r.trim()).filter((r) => r && r.toLowerCase() !== 'member')
-  return { role: role || 'member', tags }
+  const addr = String(email || '').trim().toLowerCase()
+  const row = (await readTable(pool, 'approved_emails')).find((r) => String(r.email || '').trim().toLowerCase() === addr)
+  return { role: role || 'member', tags, team: teamKey(row?.team_number) }
 }
 
 async function emailsById() {
@@ -139,6 +142,7 @@ export async function guardProfiles(method, query, body, req, claims) {
       const inv = await invited(claims.email)
       for (const f of POWER) delete next[f]
       Object.assign(next, { function_tags: inv.tags, role: inv.role, authority_tier: inv.tags.length ? 'teammate' : 'guest' })
+      if (inv.team) next.team_number = inv.team
     } else if (id === me && !asAdmin) {
       const r = await selfMay(row, next, claims.email)
       if (r) return r
