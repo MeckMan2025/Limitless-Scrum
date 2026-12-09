@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react'
 import { lazyRestHeaders } from '../lib/restHeaders'
 import { fetchMyTasks } from '../lib/taskTeams'
+import { storedTeamScope } from '../lib/teamScope'
+import { likeLiteral } from '../lib/pgrstValue'
 import { ArrowLeft, AlertTriangle, Calendar, LifeBuoy, Plus, UserPlus, Star } from 'lucide-react'
 import NotificationBell from './NotificationBell'
 import { supabase } from '../supabase'
@@ -34,7 +36,9 @@ export default function PersonTasksView({ name, onBack, onOpenTask, onAddTask })
 
   useEffect(() => {
     let active = true
-    fetch(`${supabaseUrl}/rest/v1/profiles?display_name=eq.${encodeURIComponent(name)}&select=function_tags`, { headers })
+    // The name comes from a task, typed by hand: any case, this team only, and
+    // a % or _ in it means itself (pgrstValue.js).
+    fetch(`${supabaseUrl}/rest/v1/profiles?${storedTeamScope()}&display_name=ilike.${encodeURIComponent(likeLiteral(name))}&select=function_tags&limit=1`, { headers })
       .then(r => (r.ok ? r.json() : []))
       .then(rows => {
         if (!active) return

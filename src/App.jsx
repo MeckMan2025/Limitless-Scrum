@@ -551,9 +551,10 @@ function App() {
   // beats). Every write also fans out over realtime to everyone listening on
   // profiles, so it stays slow and stops while the tab is hidden; coming back
   // pings straight away.
+  // By account id, not name: two people can share a display name.
   useEffect(() => {
-    if (!username) return
-    const filter = `display_name=eq.${encodeURIComponent(username)}`
+    if (!username || !user?.id) return
+    const filter = `id=eq.${encodeURIComponent(user.id)}`
     const ping = () => {
       if (document.visibilityState !== 'visible') return
       restUpdate('profiles', filter, { last_seen_at: new Date().toISOString() }).catch(() => {})
@@ -562,7 +563,7 @@ function App() {
     const interval = setInterval(ping, 30000)
     document.addEventListener('visibilitychange', ping)
     return () => { clearInterval(interval); document.removeEventListener('visibilitychange', ping) }
-  }, [username])
+  }, [username, user?.id])
 
   // Scheduled-notification processor: leads poll every 60s to fire due notifications
   useEffect(() => {
@@ -600,7 +601,8 @@ function App() {
     try {
       // Look up the assignee's user ID by display_name
       const res = await fetch(
-        `${supabaseUrl}/rest/v1/profiles?display_name=ilike.${encodeURIComponent(likeLiteral(assigneeName))}&select=id`,
+        // This team's people only: another team's "Pat" isn't ours (teamScope.js).
+        `${supabaseUrl}/rest/v1/profiles?${storedTeamScope()}&display_name=ilike.${encodeURIComponent(likeLiteral(assigneeName))}&select=id`,
         { headers }
       )
       if (!res.ok) return
@@ -631,7 +633,7 @@ function App() {
     try {
       const headers = restHeaders()
       const res = await fetch(
-        `${import.meta.env.VITE_SUPABASE_URL}/rest/v1/profiles?display_name=ilike.${encodeURIComponent(likeLiteral(leadName))}&select=id`,
+        `${import.meta.env.VITE_SUPABASE_URL}/rest/v1/profiles?${storedTeamScope()}&display_name=ilike.${encodeURIComponent(likeLiteral(leadName))}&select=id`,
         { headers }
       )
       if (!res.ok) return
