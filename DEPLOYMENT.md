@@ -47,12 +47,21 @@ keeps running.
 
 ## Updating Limitless Scrum
 
-One extra hop, because its code is in another repository:
+One extra hop, because its code is in another repository, and every release has a
+**What's New** entry: the popup the team sees once after each new version.
 
-1. Commit to Limitless-Scrum's `main` and push. **Nothing changes on the server yet.**
-2. Tag it: `git tag v1.3.0 && git push origin v1.3.0`.
+1. Add the new version's entry at the **top** of Limitless-Scrum's `src/data/changelog.js`
+   (version, date, and a few sentences for the team about what they'll notice). Commit it
+   to `main` with the changes it describes and push. **Nothing changes on the server yet.**
+2. `npm run release` in Limitless-Scrum. It tags the commit `v<version>` from that entry,
+   pushes the tag and makes the GitHub release. It refuses if the newest entry is already
+   released, so there is no release without a new entry.
 3. In team-website-9082, a pull request changing `#v1.2.0` to `#v1.3.0` in `compose.yaml`.
+   Its check refuses a Limitless-Scrum tag whose newest What's New entry isn't that version.
 4. Merge it (preview), then a release tag in team-website-9082 (live).
+
+The same check runs on every Limitless-Scrum build (`npm run build`, the container the server
+builds, GitHub) and on every `v*` tag pushed there (`scripts/check-changelog.mjs`).
 
 Scrum's version (`v1.2.0`) and the website repository's version (`v3.4.0`) are separate
 numbers. Every Scrum update is also a website release, even when the website itself didn't

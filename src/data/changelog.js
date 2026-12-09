@@ -1,0 +1,58 @@
+// What's New: one entry per release, newest first.
+//
+// Every release needs an entry here, at the TOP, before it is tagged. The
+// version must be newer than the one below it, and package.json's "version"
+// must match the top entry: `npm run build` refuses otherwise
+// (scripts/check-changelog.mjs). `npm run release` does the rest: it sets
+// package.json, tags v<version> and makes the GitHub release from these items.
+//
+// Write the items for the team, not for programmers: what they will notice.
+// The popup shows each person the entries newer than the last one they closed.
+
+export const CHANGELOG = [
+  {
+    version: '1.3.0',
+    date: '2026-12-08',
+    items: [
+      '🏷️ Tasks can have a Project. Type any name or pick one that still has unfinished tasks, and it shows in [brackets] before the task title everywhere.',
+      "✨ What's New is back, and shows what changed in each new version of Limitless Scrum.",
+      '🧹 Removed the engineering notebook, scouting, competition day, workshops, Team Growth, music and sound effects.',
+    ],
+  },
+  {
+    version: '1.2.0',
+    date: '2026-10-31',
+    items: [
+      '🌗 Easier to read on the dark theme: buttons, column headings, task cards, the sidebar, forms and sign-in all have stronger contrast.',
+    ],
+  },
+  {
+    version: '1.1.0',
+    date: '2026-10-29',
+    items: [
+      '🏠 Leads can choose which widgets show on the Home screen, and its background, for the whole team.',
+    ],
+  },
+  {
+    version: '1.0.0',
+    date: '2026-10-29',
+    items: [
+      '🚀 Limitless Scrum is live for team 9082, with its own sign-in.',
+      '🔄 Boards, the calendar and settings are the same on every computer and update as people change them.',
+      '🎛️ The Scrum boards are always on. Leads switch every other feature on in Settings.',
+    ],
+  },
+]
+
+export const LATEST_VERSION = CHANGELOG[0].version
+
+// -1, 0 or 1, comparing "1.10.0" with "1.9.2" by number, not by letter.
+export function compareVersions(a, b) {
+  const pa = String(a || '0').split('.').map(Number)
+  const pb = String(b || '0').split('.').map(Number)
+  for (let i = 0; i < 3; i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0)
+    if (d) return d > 0 ? 1 : -1
+  }
+  return 0
+}

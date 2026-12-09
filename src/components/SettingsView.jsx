@@ -6,6 +6,7 @@ import { useUser } from '../contexts/UserContext'
 import { usePushNotifications } from '../hooks/usePushNotifications'
 import PasswordInput from './PasswordInput'
 import { ChangelogModal } from './ChangelogPopup'
+import { LATEST_VERSION } from '../data/changelog'
 import { FEATURES, useFeatures, setFeature } from '../lib/features'
 import { usePermissions } from '../hooks/usePermissions'
 
@@ -225,7 +226,7 @@ export default function SettingsView() {
           What's New
         </h3>
         <p className="text-sm text-gray-500 mb-3">
-          The popup only shows updates since you last dismissed it. Read the full history here.
+          You're on version {LATEST_VERSION}. The popup shows each new version once; read every one here.
         </p>
         <button
           onClick={() => setShowChangelog(true)}

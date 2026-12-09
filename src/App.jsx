@@ -1583,7 +1583,8 @@ function App() {
         </div>
       )}
       {/* Guests and kiosk accounts aren't people we send notifications to. */}
-      {features.popups && !isLoading && !effectiveIsTeam && (<><ChangelogPopup /><MeetingRecapPopup /><BirthdayConfetti />{!isGuest && features.notifications && <NotificationNudge />}</>)}
+      {features.whatsNew && !isLoading && !effectiveIsTeam && <ChangelogPopup />}
+      {features.popups && !isLoading && !effectiveIsTeam && (<><MeetingRecapPopup /><BirthdayConfetti />{!isGuest && features.notifications && <NotificationNudge />}</>)}
       {viewTask && (
         <TaskDetailModal
           task={viewTask}

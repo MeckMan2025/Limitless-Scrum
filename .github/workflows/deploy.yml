@@ -2,7 +2,8 @@
 # server pulls this repository by itself, main to the preview and v* tags to
 # live. Nothing here deploys it.
 #
-# This workflow does two things on every push to main:
+# On every push to main, and every v* release tag (which also has to have its
+# What's New entry, scripts/check-changelog.mjs), this workflow:
 #   1. checks that the app builds and the server starts its code cleanly;
 #   2. publishes, at the old GitHub Pages address, a page that forwards to the
 #      live app, so old bookmarks and home-screen icons still get there.
@@ -11,6 +12,8 @@ name: Build, and point GitHub Pages at the server
 on:
   push:
     branches: [main]
+    # A release tag: its What's New entry must be the newest one (check-changelog).
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -37,6 +40,9 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: What's New has an entry for this release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node scripts/check-changelog.mjs "${GITHUB_REF_NAME}"
       - run: npm run build
       - name: Server code loads
         run: |
@@ -44,7 +50,7 @@ jobs:
           for f in *.js; do node --check "$f"; done
 
   redirect:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -73,7 +79,7 @@ jobs:
           path: ./site
 
   deploy:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

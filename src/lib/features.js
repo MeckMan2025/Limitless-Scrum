@@ -4,7 +4,7 @@ import { teamDoc } from './teamDoc'
 // What the app is made of, and which parts are switched on.
 //
 // The Scrum boards are the app. Everything else is an optional feature with a
-// switch in Settings, and every feature starts switched off. A page whose
+// switch in Settings, and nearly every feature starts switched off. A page whose
 // feature is off has no link in the sidebar, and opening it any other way
 // (a saved tab, a notification) lands on the boards instead.
 //
@@ -26,7 +26,8 @@ export const FEATURES = [
   { key: 'orgChart', label: 'Org chart', desc: 'Who does what on the team.', tabs: ['org-chart'] },
   { key: 'suggestions', label: 'Suggestions', desc: 'Ideas for the app.', tabs: ['suggestions'] },
   { key: 'notifications', label: 'Notifications', desc: 'The bell, requests and notification reminders.', tabs: ['requests'] },
-  { key: 'popups', label: 'Pop-ups', desc: "What's New, meeting recaps, birthdays, the Daily Pulse and rating reminders." },
+  { key: 'whatsNew', label: "What's New", desc: 'A popup with what changed, once after each new version.', on: true },
+  { key: 'popups', label: 'Pop-ups', desc: 'Meeting recaps, birthdays, the Daily Pulse and rating reminders.' },
   { key: 'onlineNow', label: 'Online now', desc: 'Who else has the app open, at the bottom of the sidebar.' },
   { key: 'intro', label: 'Intro screen', desc: 'The "Tap to enter" screen when the app opens.' },
 ]
@@ -35,7 +36,8 @@ export const FEATURES = [
 // and the account itself.
 const ALWAYS_TABS = ['settings', 'profile', 'user-management']
 
-const DEFAULTS = Object.fromEntries(FEATURES.map(f => [f.key, f.key === 'boards']))
+// Off unless a feature says otherwise: the boards, and What's New, start on.
+const DEFAULTS = Object.fromEntries(FEATURES.map(f => [f.key, !!(f.locked || f.on)]))
 const TAB_TO_FEATURE = Object.fromEntries(FEATURES.flatMap(f => (f.tabs || []).map(t => [t, f.key])))
 
 const doc = teamDoc('feature_switches', 'scrum-features')

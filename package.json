@@ -6,12 +6,14 @@
   "scripts": {
     "dev": "vite",
     "demo": "vite --mode demo --port 5299 --strictPort",
+    "prebuild": "node scripts/check-changelog.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "server": "node server/index.js",
     "cap:sync": "npx cap sync",
     "cap:ios": "node scripts/bump-ios-build.mjs && vite build && npx cap sync ios && npx cap open ios",
-    "ship:ios": "node scripts/ship-ios.mjs"
+    "ship:ios": "node scripts/ship-ios.mjs",
+    "release": "node scripts/release.mjs"
   },
   "dependencies": {
     "@capacitor/app": "^8.0.1",

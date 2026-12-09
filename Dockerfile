@@ -6,7 +6,8 @@ WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY . .
-RUN npx vite build
+# What's New has to be in order before anything is built (scripts/check-changelog.mjs).
+RUN node scripts/check-changelog.mjs && npx vite build
 
 # Step 2: the server and the built app, nothing else.
 FROM node:22-bookworm-slim

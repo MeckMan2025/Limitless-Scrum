@@ -47,8 +47,10 @@ On the robotics server this app runs as part of team 9082's repository,
 [team-website-9082](https://github.com/Pleasant-Valley-Robotics/team-website-9082),
 whose `compose.yaml` builds it from this repository at a tag. To release:
 
-1. Push to `main` here, then tag it: `git tag v1.0.1 && git push origin v1.0.1`.
-2. In team-website-9082, a pull request changing `#v1.0.0` to `#v1.0.1` in
+1. Add the version's What's New entry at the top of `src/data/changelog.js`,
+   commit and push to `main` here, then `npm run release` (it tags and pushes
+   `v<version>`; [DEPLOYMENT.md](../DEPLOYMENT.md) has the details).
+2. In team-website-9082, a pull request changing the tag after `#` in
    `compose.yaml`. Merging it updates the preview
    (https://dev-9082.firstpvrobotics.com/scrum/, mentor password).
 3. A new release tag there (`v3.2.1`, ...) puts it live at
