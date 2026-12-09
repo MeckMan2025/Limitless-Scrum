@@ -1121,9 +1121,12 @@ function App() {
     // Main holds nothing of its own, so a task made while looking at it has to
     // land on a real board.
     const boardIds = new Set(tabs.filter(t => !t.type && t.id !== MAIN_BOARD.id).map(t => t.id))
+    // Main is the first untyped tab, so the fallback has to skip it too:
+    // a task made on Main with no side picked was filed under 'main', which
+    // shows nothing of its own, and the task was never seen again.
     const targetBoard = boardIds.has(activeTab)
       ? activeTab
-      : (tabs.find(t => !t.type)?.id || 'business')
+      : (tabs.find(t => !t.type && t.id !== MAIN_BOARD.id)?.id || 'business')
 
     // The sides picked in the modal decide which boards the task lands on.
     // With none picked it just lives on the board it was made from, as before.
