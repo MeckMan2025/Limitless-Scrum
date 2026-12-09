@@ -36,7 +36,7 @@ export async function start(prefix = 'scrum-test-') {
   const env = {
     PATH: process.env.PATH, HOME: process.env.HOME,
     PGHOST: '127.0.0.1', PGPORT: String(pgPort), PGUSER: 'scrum', PGDATABASE: 'postgres',
-    PORT: String(appPort), BASE_PATH_1: '/scrum', UPLOAD_DIR: join(dir, 'uploads'), STORAGE_DIR: join(dir, 'uploads'),
+    PORT: String(appPort), BASE_PATH_1: '/scrum', ALLOW_SIGNUP: '1', UPLOAD_DIR: join(dir, 'uploads'), STORAGE_DIR: join(dir, 'uploads'),
   }
   const base = `http://127.0.0.1:${appPort}/scrum`
   const server = spawn(process.execPath, [join(SERVER_DIR, 'index.js')], { env, stdio: ['ignore', 'ignore', 'pipe'] })

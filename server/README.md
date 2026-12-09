@@ -43,7 +43,10 @@ User Management.
     sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js create-user someone@example.org "Pat Lead" Co-Founder
 
 Roles are comma-separated, as in User Management (`Co-Founder`, `Mentor`,
-`Coach`, ...): any lead role lets them manage accounts. Use `dev-scrum-1` for
+`Coach`, ...): any lead role lets them manage accounts. They are read the way
+an invitation's are (`src/lib/inviteRoles.js`): the account is a teammate with
+those roles, `member` or none gives a teammate with no roles, and `guest`
+alone gives guest access. Use `dev-scrum-1` for
 the preview, which has its own database and accounts.
 
 Getting a lead back in, and seeing who has an account:
@@ -57,7 +60,8 @@ Only if the app gets a Create account screen again: run the server with
 `ALLOW_SIGNUP=1` (in team-website-9082's `compose.yaml`, under the scrum
 service's `environment`). Then an address invited with
 `node server/cli.js approve <email> [roles]` (or in User Management) may sign
-up, the old rule. Without it, an invitation lets nobody in.
+up, the old rule, and gets the same access create-user would give those
+roles. Without it, an invitation lets nobody in.
 
 ## Suggestions and the suggestion agent
 

@@ -133,6 +133,16 @@ test('create-user refuses an address that already has an account, and prints no 
   assert.doesNotMatch(out, /shown once/)
 })
 
+test('create-user reads roles the way an invitation does', async () => {
+  const profile = async (email) => (await rest('GET', `/profiles?email=eq.${email}&select=function_tags,authority_tier`)).body[0]
+  runCli('create-user', 'mem@example.org', 'Mo Member', 'teammate')
+  assert.deepStrictEqual(await profile('mem@example.org'), { function_tags: [], authority_tier: 'teammate' }, 'an access level is not a tag')
+  runCli('create-user', 'two@example.org', 'Tia Two', 'Programming, CAD')
+  assert.deepStrictEqual(await profile('two@example.org'), { function_tags: ['Programming', 'CAD'], authority_tier: 'teammate' })
+  runCli('create-user', 'gus@example.org', 'Gus Guest', 'guest')
+  assert.deepStrictEqual(await profile('gus@example.org'), { function_tags: ['Guest'], authority_tier: 'guest' })
+})
+
 test('create-user needs an email and a name', () => {
   for (const args of [['create-user'], ['create-user', 'nobody@example.org'], ['create-user', 'not-an-email', 'Name']]) {
     assert.throws(() => runCli(...args), undefined, args.join(' '))
