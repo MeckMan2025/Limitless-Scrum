@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.4.2',
+    date: '2026-12-08',
+    items: [
+      '🧰 Gets 1.4.1 running on the team server: no changes you will see beyond 1.4.1.',
+    ],
+  },
+  {
     version: '1.4.1',
     date: '2026-12-08',
     items: [
