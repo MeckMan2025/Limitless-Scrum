@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ExternalLink, RefreshCw, Bot, Loader2, BookOpen, CalendarClock } from 'lucide-react'
-import { currentGame, nextGame } from '../data/season'
+import { currentGame, nextGame, kickoffWhen } from '../data/season'
 
 // FIRST's own chatbot for the FRC Competition Manual. It answers rules
 // questions out of the current manual, which is the thing people were opening a second
@@ -43,13 +43,13 @@ function SeasonNote({ now }) {
   const sinceKickoff = now - new Date(game.kickoff)
 
   if (next) {
-    const days = Math.ceil((new Date(next.kickoff) - now) / DAY)
+    const when = kickoffWhen(next, now)
     return (
       <div className="flex items-start gap-2 px-3 py-2 rounded-xl bg-brand-yellow/15 border border-brand-yellow/40 text-xs text-gray-600">
         <CalendarClock size={14} className="shrink-0 mt-0.5 text-brand-yellow-dark" />
         <p>
           The <b>{next.year} {next.name}</b> manual comes out at kickoff, {kickoffLabel(next)}
-          {days > 0 && <> ({days === 1 ? 'tomorrow' : `in ${days} days`})</>}. Until then the
+          {when && <> ({when})</>}. Until then the
           chatbot answers from the {game.year} {game.name} manual.
         </p>
       </div>
