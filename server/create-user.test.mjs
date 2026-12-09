@@ -1,0 +1,56 @@
+// admin-create-user and senior roles (server/functions.js).
+//
+// A senior role (Co-Founder, Mentor, Coach...) or 'lead' is only a senior
+// lead's to give. Making an account with one, from anyone else, is refused
+// with 403, as inviting with it is; it used to answer 200 and drop the role.
+//
+// Needs Postgres (see test-harness.mjs): npm run test:server:db
+
+import { test, before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { start } from './test-harness.mjs'
+
+let h
+const P = {}
+
+async function person(key, email, roles, name, tags) {
+  const who = await h.signup(email, roles)
+  const r = await h.rest(who.token, 'POST', '/profiles', { body: { id: who.id, display_name: name, function_tags: tags, authority_tier: 'teammate' } })
+  assert.equal(r.status, 201, `profile ${key}`)
+  P[key] = who
+}
+const create = (who, email, role) => h.api('POST', '/functions/v1/admin-create-user', {
+  auth: who.token, body: { email, password: 'test-password-1', displayName: email.split('@')[0], ...(role !== undefined ? { role } : {}) },
+})
+const exists = async (email) => (await h.api('POST', '/auth/v1/token?grant_type=password', { body: { email, password: 'test-password-1' } })).status === 200
+
+before(async () => {
+  h = await start('scrum-create-user-test-')
+  await person('mentor', 'mentor@example.org', 'Mentor', 'Max Mentor', ['Mentor'])
+  await person('pm', 'pm@example.org', 'Project Manager', 'Paula PM', ['Project Manager'])
+})
+after(async () => { await h?.stop() })
+
+test('a Project Manager making an account with a senior role is refused, and no account is made', async () => {
+  for (const [email, role] of [['c1@example.org', 'Coach'], ['c2@example.org', 'Co-Founder'], ['c3@example.org', 'Programming, Mentor'], ['c4@example.org', 'lead']]) {
+    const r = await create(P.pm, email, role)
+    assert.equal(r.status, 403, `${role}: ${JSON.stringify(r.body)}`)
+    assert.match(r.body?.error || '', /mentor, coach or co-founder/i)
+    assert.equal(await exists(email), false, `${role}: no account`)
+  }
+})
+
+test('a Project Manager can still make ordinary accounts', async () => {
+  for (const [email, role] of [['m1@example.org', 'member'], ['m2@example.org', 'guest'], ['m3@example.org', 'Programming'], ['m4@example.org', undefined]]) {
+    const r = await create(P.pm, email, role)
+    assert.equal(r.status, 200, `${role}: ${JSON.stringify(r.body)}`)
+  }
+})
+
+test('a senior lead can make an account with a senior role', async () => {
+  const r = await create(P.mentor, 's1@example.org', 'lead')
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  const p = (await h.rest(P.mentor.token, 'GET', `/profiles?id=eq.${r.body.userId}`)).body[0]
+  assert.equal(p.role, 'lead', 'kept, not quietly lowered')
+  assert.equal((await create(P.mentor, 's2@example.org', 'Coach')).status, 200)
+})

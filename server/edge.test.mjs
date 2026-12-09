@@ -246,7 +246,9 @@ test('functions: a member is refused admin-create-user and admin-reset-password'
 test("functions: a visiting team's controller cannot touch a home-team user; creates land on their team", async () => {
   assert.equal((await fn(P.coach, 'admin-reset-password', { userId: P.member2.id, newPassword: 'secret123' })).status, 403)
   assert.equal((await fn(P.coach, 'admin-reset-password', { userId: P.lead.id, newEmail: 'evil@example.org' })).status, 403)
-  const c = await fn(P.coach, 'admin-create-user', { email: 'v1@example.org', password: 'secret123', displayName: 'V1', role: 'lead' })
+  // 'lead' is a senior lead's to give: refused, not quietly lowered.
+  assert.equal((await fn(P.coach, 'admin-create-user', { email: 'v0@example.org', password: 'secret123', displayName: 'V0', role: 'lead' })).status, 403)
+  const c = await fn(P.coach, 'admin-create-user', { email: 'v1@example.org', password: 'secret123', displayName: 'V1' })
   assert.equal(c.status, 200)
   const p = await get(c.body.userId)
   assert.equal(p.team_number, '1234')
