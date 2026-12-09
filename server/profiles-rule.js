@@ -26,6 +26,7 @@
 import { pool, readTable } from './db.js'
 import { approvedRole } from './auth.js'
 import { filterRows } from '../src/lib/restQuery.js'
+import { parsePrefer, conflictColumns, upsertTarget, insertClash } from './restWrite.js'
 import { inviteRoles } from '../src/lib/inviteRoles.js'
 import { ADMIN_TAGS, SENIOR_TAGS, teamKey, isTeamLogin, authorizeAdmin } from './functions.js'
 
@@ -161,13 +162,18 @@ export async function guardProfiles(method, query, body, req, claims) {
 
   if (method === 'POST') {
     const incoming = Array.isArray(body) ? body : (body && typeof body === 'object' ? [body] : [])
-    const prefer = String(req.headers.prefer || '')
-    const upsert = /resolution=(merge|ignore)-duplicates/.test(prefer)
+    // The row each one lands on, found exactly as rest.js finds it
+    // (restWrite.js), so what is checked is what gets written.
+    const { upsert, ignore } = parsePrefer(req.headers.prefer)
+    const cols = conflictColumns(query)
     for (const next of incoming) {
-      const row = next?.id != null ? byId.get(String(next.id)) || null : null
-      if (row && !upsert) continue // rest.js answers 409
-      if (row && prefer.includes('ignore-duplicates')) continue
-      const r = await check(row, next)
+      if (!next || typeof next !== 'object') continue
+      const at = upsert ? upsertTarget('profiles', all, next, cols) : -1
+      const row = at >= 0 ? all[at] : null
+      if (row && ignore) continue // left as it is
+      if (!row && insertClash('profiles', all, next)) continue // rest.js answers 409
+      // An upsert keeps the stored row's id, whatever the body says.
+      const r = await check(row, row ? { ...next, id: row.id } : next)
       if (r) return r
     }
   } else if (method === 'PATCH' || method === 'PUT') {

@@ -17,6 +17,7 @@
 
 import { pool, readTable } from './db.js'
 import { filterRows } from '../src/lib/restQuery.js'
+import { parsePrefer, conflictColumns, upsertTarget, insertClash } from './restWrite.js'
 import { SENIOR_TAGS, teamKey, authorizeAdmin } from './functions.js'
 
 const SENIOR = [...SENIOR_TAGS, 'lead']
@@ -26,7 +27,6 @@ const seniorMoved = (before, after) => {
   const a = rolesOf(before), b = rolesOf(after)
   return SENIOR.filter((t) => a.includes(t) !== b.includes(t))
 }
-const sameEmail = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase()
 
 // null to go ahead, or a response to send instead.
 export async function guardInvites(method, query, body, req, claims) {
@@ -53,12 +53,16 @@ export async function guardInvites(method, query, body, req, claims) {
   const all = await readTable(pool, 'approved_emails')
   if (method === 'POST') {
     const incoming = Array.isArray(body) ? body : (body && typeof body === 'object' ? [body] : [])
-    const prefer = String(req.headers.prefer || '')
-    const upsert = /resolution=(merge|ignore)-duplicates/.test(prefer)
-    const cols = (query.get('on_conflict') || 'id').split(',').map((c) => c.trim())
+    // The row each one lands on, found exactly as rest.js finds it
+    // (restWrite.js), so what is checked is what gets written.
+    const { upsert, ignore } = parsePrefer(req.headers.prefer)
+    const cols = conflictColumns(query)
     for (const next of incoming) {
-      const row = all.find((r) => cols.every((c) => next?.[c] !== undefined && (c === 'email' ? sameEmail(r.email, next.email) : String(r[c]) === String(next[c])))) || null
-      if (row && (!upsert || prefer.includes('ignore-duplicates'))) continue // 409, or left as it is
+      if (!next || typeof next !== 'object') continue
+      const at = upsert ? upsertTarget('approved_emails', all, next, cols) : -1
+      const row = at >= 0 ? all[at] : null
+      if (row && ignore) continue // left as it is
+      if (!row && insertClash('approved_emails', all, next)) continue // rest.js answers 409
       const r = may(row, { ...(row || {}), ...next })
       if (r) return r
     }

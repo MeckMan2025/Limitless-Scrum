@@ -10,8 +10,10 @@
 //
 // publish() is synchronous and runs for every socket, so admin status is not
 // read from the database there. It is looked up when a socket signs in and
-// kept for a short while, refreshed in the background, and refreshed at once
-// when that person's own profile or team_accounts row changes.
+// kept for a short while, refreshed in the background. When that person's own
+// profile or team_accounts row changes, the old answer is dropped at once:
+// until the new one is in, they are sent nothing from these tables (an event
+// published in the same instant as a demotion can't slip through).
 
 const TTL_MS = 30_000
 const cache = new Map() // sub -> { who, at, pending }
@@ -27,10 +29,11 @@ function refresh(claims) {
   if (!sub) return
   const entry = cache.get(sub) || { who: null, at: 0, known: false }
   if (entry.pending) return entry.pending
+  const gen = entry.gen = (entry.gen || 0) + 1
   entry.pending = load()
     .then((f) => f.authorizeAdmin(claims))
-    .then((who) => { entry.who = who; entry.known = true }, () => { /* keep the last answer */ })
-    .finally(() => { entry.at = Date.now(); entry.pending = null })
+    .then((who) => { if (gen === entry.gen) { entry.who = who; entry.known = true } }, () => { /* keep the last answer */ })
+    .finally(() => { if (gen === entry.gen) { entry.at = Date.now(); entry.pending = null } })
   cache.set(sub, entry)
   return entry.pending
 }
@@ -43,7 +46,13 @@ export function readAllowed(table, row, claims) {
   if (!sub) return false
   // This person's standing may just have changed: look again.
   if ((table === 'profiles' && String(row?.id) === String(sub))
-    || (table === 'team_accounts' && String(row?.user_id) === String(sub))) refresh(claims)
+    || (table === 'team_accounts' && String(row?.user_id) === String(sub))) {
+    const entry = cache.get(sub)
+    // Forget the old answer now, and any lookup already under way (it may
+    // have read the old profile); ask again.
+    if (entry) { entry.known = false; entry.who = null; entry.gen = (entry.gen || 0) + 1; entry.pending = null }
+    refresh(claims)
+  }
 
   const rule = tableRules[table]
   if (!rule) return true

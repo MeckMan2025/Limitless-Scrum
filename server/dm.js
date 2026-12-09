@@ -24,6 +24,7 @@
 // auth user ids, the same as profiles.id.
 
 import { readTable } from './db.js'
+import { parsePrefer } from './restWrite.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 
 export const DM_TABLE = 'direct_messages'
@@ -65,8 +66,9 @@ export async function visibleRows(db, claims) {
 }
 
 // Refuse what a write can never do on this table, before any row is touched.
+// Prefer is read the way rest.js reads it (restWrite.js).
 export function checkWrite(method, prefer) {
-  if (method === 'POST' && /resolution=(ignore|merge)-duplicates/.test(prefer)) {
+  if (method === 'POST' && parsePrefer(prefer).upsert) {
     throw forbidden('Direct messages cannot be upserted')
   }
 }

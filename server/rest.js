@@ -16,6 +16,8 @@ import { looseEq, filterRows, orderRows, project } from '../src/lib/restQuery.js
 import { pool, validTable, readTable, lockTable, putRow, deleteRow, transaction } from './db.js'
 import { approvedRole } from './auth.js'
 import { publish } from './realtime.js'
+import { UNIQUE, parsePrefer, conflictColumns, upsertTarget, insertClash, normalizeBody } from './restWrite.js'
+import { guardTeamAccounts } from './teamAccountsRule.js'
 import { guardProfiles } from './profiles-rule.js'
 import { guardInvites } from './invites-rule.js'
 import { attendanceWriteRefusal } from './attendanceRules.js'
@@ -23,9 +25,8 @@ import * as dm from './dm.js'
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 
-// Columns that were UNIQUE in the Supabase schema, where the app relies on it.
-const UNIQUE = { approved_emails: ['email'] }
-const sameText = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase()
+// Prefer, upsert targets, clashes and UNIQUE columns: restWrite.js, shared
+// with every rule that checks a write, so they all mean the same row.
 const pgError = (status, code, message) => json(status, { code, message, details: null, hint: null })
 
 // A reviewer's reply to a suggestion (one per suggestion; saving it empty
@@ -58,15 +59,18 @@ export async function handleRest(method, path, query, body, req, claims) {
 
   const table = decodeURIComponent(path.replace(/^\//, '').split('/')[0])
   if (!validTable(table)) return pgError(404, 'PGRST205', `Could not find the table 'public.${table}'`)
+  normalizeBody(table, body)
+  const pref = parsePrefer(req.headers.prefer)
+  if (pref.invalid) return pgError(400, 'PGRST102', 'Prefer: resolution must be merge-duplicates or ignore-duplicates, once')
   const refusedProfile = table === 'profiles' && await guardProfiles(method, query, body, req, claims); if (refusedProfile) return refusedProfile
   const refusedInvite = table === 'approved_emails' && await guardInvites(method, query, body, req, claims); if (refusedInvite) return refusedInvite
   const attendanceRefusal = await attendanceWriteRefusal(method, table, claims); if (attendanceRefusal) return attendanceRefusal
+  const refusedTeamAccount = table === 'team_accounts' && await guardTeamAccounts(method, query, body, req, claims); if (refusedTeamAccount) return refusedTeamAccount
 
   const prefer = String(req.headers.prefer || '')
   const accept = String(req.headers.accept || '')
   const single = accept.includes('vnd.pgrst.object')
-  const wantRows = prefer.includes('return=representation')
-  const wantCount = /count=(exact|planned|estimated)/.test(prefer)
+  const { wantRows, wantCount } = pref
   const select = query.get('select')
 
   const finish = (result, status = 200) => {
@@ -98,9 +102,8 @@ export async function handleRest(method, path, query, body, req, claims) {
   if (method === 'POST') {
     if (priv) { try { dm.checkWrite('POST', prefer) } catch (e) { return refused(e).pgrst } }
     const incoming = Array.isArray(body) ? body : (body && typeof body === 'object' ? [body] : [])
-    const ignore = prefer.includes('resolution=ignore-duplicates')
-    const upsert = ignore || prefer.includes('resolution=merge-duplicates')
-    const conflictCols = (query.get('on_conflict') || 'id').split(',').map((c) => c.trim())
+    const { ignore, upsert } = pref
+    const conflictCols = conflictColumns(query)
     const now = new Date().toISOString()
     const changes = []
     // An upsert onto an existing suggestion is an edit like PATCH, so its reply
@@ -112,7 +115,7 @@ export async function handleRest(method, path, query, body, req, claims) {
       const out = []
       for (const r of incoming) {
         const row = priv ? await dm.newMessage(db, r, claims, now) : { ...r }
-        const idx = upsert ? rows.findIndex((x) => conflictCols.every((c) => row[c] !== undefined && looseEq(x[c], row[c]))) : -1
+        const idx = upsert ? upsertTarget(table, rows, row, conflictCols) : -1
         if (idx >= 0) {
           if (ignore) { out.push(rows[idx]); continue }
           // The row keeps its own id whatever the conflict was matched on.
@@ -126,10 +129,11 @@ export async function handleRest(method, path, query, body, req, claims) {
         if (row.id == null) row.id = randomUUID()  // direct_messages too: newMessage leaves it null unless the sender chose one
         if (!('created_at' in row)) row.created_at = now
         if (table === 'suggestions') Object.assign(row, stampReply(table, row, null))
-        if (!upsert) {
+        // A new row, upsert or not: it may not take another row's id (that
+        // would replace it whole) or a UNIQUE value another row holds.
+        {
           const clash = await db.query('select 1 from rows where tbl = $1 and id = $2', [table, String(row.id)])
-          const uniqueClash = (UNIQUE[table] || []).some((c) => row[c] != null && rows.some((x) => sameText(x[c], row[c])))
-          if (clash.rowCount || uniqueClash) {
+          if (clash.rowCount || insertClash(table, rows, { ...row, id: null })) {
             const e = new Error(`duplicate key value violates unique constraint "${table}_pkey"`)
             e.pgrst = pgError(409, '23505', e.message)
             throw e
