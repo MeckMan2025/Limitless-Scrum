@@ -21,7 +21,6 @@ import ForcePasswordChange from './components/ForcePasswordChange'
 import LoginScreen from './components/LoginScreen'
 import LandingScreen from './components/LandingScreen'
 import TeamInfoPage from './components/TeamInfoPage'
-import ScoutingForm from './components/ScoutingForm'
 import TasksView from './components/TasksView'
 
 import OrgChart from './components/OrgChart'
@@ -31,14 +30,8 @@ import UserManagement from './components/UserManagement'
 import RequestsView from './components/RequestsView'
 import RequestsBadge from './components/RequestsBadge'
 import ProfileView from './components/ProfileView'
-import ScoutingData from './components/ScoutingData'
 import RoleSpec from './components/RoleSpec'
-import TeamScoutingData from './components/TeamScoutingData'
 import TeamHomeView from './components/TeamHomeView'
-import EngineeringNotebook from './components/EngineeringNotebook'
-import ScoutingSchedule from './components/ScoutingSchedule'
-import CompDayBoard from './components/CompDayBoard'
-import { useLiveCompDay } from './hooks/useLiveCompDay'
 import HomeView from './components/HomeView'
 import QuickChat from './components/QuickChat'
 import AllianceHubs from './components/AllianceHubs'
@@ -47,7 +40,6 @@ import AttendanceManager from './components/AttendanceManager'
 import AttendanceView from './components/AttendanceView'
 import InterestedTeams from './components/InterestedTeams'
 import TeamSurveyResponses from './components/TeamSurveyResponses'
-import WorkshopIdeas from './components/WorkshopIdeas'
 import DesignMatrix from './components/DesignMatrix'
 import ChangelogPopup from './components/ChangelogPopup'
 import BirthdayConfetti from './components/BirthdayConfetti'
@@ -56,8 +48,6 @@ import DailyPulsePopup from './components/DailyPulsePopup'
 import TeamPulseDashboard from './components/TeamPulseDashboard'
 import { useAppSettings } from './hooks/useAppSettings'
 import SettingsView from './components/SettingsView'
-import CompDayView from './components/CompDayView'
-import PitScoutingForm from './components/PitScoutingForm'
 import TestingDashboard from './components/TestingDashboard'
 import MeetingRecapPopup from './components/MeetingRecapPopup'
 import { MeetingStatsView } from './components/MeetingRecorder'
@@ -70,7 +60,6 @@ import ScreenBoundary from './components/ScreenBoundary'
 import NotificationNudge from './components/NotificationNudge'
 import RestrictedAccess from './components/RestrictedAccess'
 import WorkingOnIt from './components/WorkingOnIt'
-import TeamGrowthView from './components/TeamGrowthView'
 import LogsView from './components/LogsView'
 import AbsenceNotice from './components/AbsenceNotice'
 import AIManual from './components/AIManual'
@@ -123,15 +112,15 @@ async function restDelete(table, filter) {
 const TAB_ACCESS = {
   // All tiers (including guest)
   'home': 'guest', 'boards': 'guest', 'tasks': 'guest', 'calendar': 'guest',
-  'profile': 'guest', 'ai-manual': 'guest', 'data': 'guest', 'team-growth': 'teammate', 'suggestions': 'teammate',
+  'profile': 'guest', 'ai-manual': 'guest', 'suggestions': 'teammate',
   // Teammate+ (restricted from guests)
-  'org-chart': 'teammate', 'scouting': 'teammate', 'schedule': 'teammate',
+  'org-chart': 'teammate',
   'log-reach': 'teammate', 'portfolio': 'teammate',
   'budget-tracker': 'teammate', 'fundraising': 'teammate', 'financial-history': 'teammate', 'expense-requests': 'teammate',
   'comms-announcements': 'teammate', 'content-studio': 'teammate', 'website-manager': 'teammate', 'marketing': 'teammate',
   'hw-design': 'teammate', 'hw-fabrication': 'teammate', 'hw-assembly': 'teammate', 'hw-electrical': 'teammate', 'testing': 'teammate', 'design-matrix': 'teammate', 'unfinished-tabs': 'teammate',
   'sw-design': 'teammate', 'sw-programming': 'teammate', 'sw-io': 'teammate', 'bug-tracker': 'teammate',
-  'notebook': 'teammate', 'workshops': 'teammate', 'special-controls': 'teammate', 'team-scouting-data': 'teammate',
+  'special-controls': 'teammate',
   'attendance': 'teammate', 'user-management': 'teammate', 'requests': 'teammate',
   'logs-outreach': 'teammate', 'logs-expenses': 'teammate', 'logs-mentor': 'teammate',
 }
@@ -190,17 +179,12 @@ const COLUMNS = [
 ]
 
 const HOME_TAB = { id: 'home', name: 'Home', type: 'home' }
-const SCOUTING_TAB = { id: 'scouting', name: 'Scouting', type: 'scouting' }
 const BOARDS_TAB = { id: 'boards', name: 'Boards', type: 'boards' }
-const DATA_TAB = { id: 'data', name: 'Data', type: 'data' }
 const AI_TAB = { id: 'ai-manual', name: 'AI Manual', type: 'ai-manual' }
 const TASKS_TAB = { id: 'tasks', name: 'Tasks', type: 'tasks' }
-const NOTEBOOK_TAB = { id: 'notebook', name: 'Engineering Notebook', type: 'notebook' }
 const ORG_TAB = { id: 'org-chart', name: 'Org Chart', type: 'org-chart' }
 const SUGGESTIONS_TAB = { id: 'suggestions', name: 'Suggestions', type: 'suggestions' }
 const CALENDAR_TAB = { id: 'calendar', name: 'Calendar', type: 'calendar' }
-const SCHEDULE_TAB = { id: 'schedule', name: 'Schedule', type: 'schedule' }
-const WORKSHOPS_TAB = { id: 'workshops', name: 'Workshops', type: 'workshops' }
 const ATTENDANCE_TAB = { id: 'attendance', name: 'Attendance', type: 'attendance' }
 const LOG_TABS = [
   { id: 'logs-outreach', name: 'Outreach', type: 'logs' },
@@ -228,11 +212,7 @@ const DEFAULT_BOARDS = [
 // their own features. The tab check is skipped when one of these is open.
 const OPEN_SPECIAL_VIEWS = ['quotes', 'absence']
 
-// While a Competition Day is live the sidebar shows only these. Special
-// Controls stays for whoever already has it; nobody gains it.
-const LIVE_DAY_TABS = ['home', 'scouting', 'special-controls']
-
-const SYSTEM_TABS = [HOME_TAB, SCOUTING_TAB, BOARDS_TAB, DATA_TAB, AI_TAB, TASKS_TAB, WORKSHOPS_TAB, NOTEBOOK_TAB, ORG_TAB, SUGGESTIONS_TAB, CALENDAR_TAB, SCHEDULE_TAB, ATTENDANCE_TAB, ...LOG_TABS, USER_MGMT_TAB, SPECIAL_TAB]
+const SYSTEM_TABS = [HOME_TAB, BOARDS_TAB, AI_TAB, TASKS_TAB, ORG_TAB, SUGGESTIONS_TAB, CALENDAR_TAB, ATTENDANCE_TAB, ...LOG_TABS, USER_MGMT_TAB, SPECIAL_TAB]
 
 const mapTask = (t) => ({
   id: t.id,
@@ -384,17 +364,9 @@ function App() {
   const { canEditContent, canRequestContent, canReviewRequests, canImport, canDragAnyTask, canDragOwnTask, canManageUsers, tier, isGuest, hasLeadTag, isCofounder, canViewSpecialControls, canViewOutreachTabs, canViewFinanceTabs, canViewCommsTabs, canViewHardwareTabs, canViewSoftwareTabs, myTeamNumber} = usePermissions()
 
   const SCOPE = teamScope(myTeamNumber)
-  // The Competition Day that is live, if any. When one starts, everyone is
-  // taken to its scouting screen (the Schedule tab shows it while it is live).
   // Optional features, switched on and off in Settings. Only the Scrum boards
-  // are always there; a live Competition Day needs Scouting switched on.
+  // are always there.
   const features = useFeatures()
-  const liveDayRaw = useLiveCompDay(SCOPE)
-  const liveDay = features.scouting ? liveDayRaw : null
-  const liveDayId = liveDay?.id || null
-  useEffect(() => {
-    if (liveDayId && username) setActiveTab('home')
-  }, [liveDayId, username]) // eslint-disable-line react-hooks/exhaustive-deps
   // The task-load popup renders in several places, so it asks for navigation
   // by event instead of a threaded callback.
   useEffect(() => {
@@ -522,23 +494,11 @@ function App() {
   const [landingChoice, setLandingChoice] = useState(authLinkError ? 'login' : null)
   const [viewingProfileId, setViewingProfileId] = useState(null)
   const [profileReturnTab, setProfileReturnTab] = useState(null)
-  const [isPlaying, setIsPlaying] = useState(false)
-  const [musicStarted, setMusicStarted] = useState(false)
-  const audioRef = useRef(null)
-  const [compDayLock, setCompDayLock] = useState(null) // { role: 'scouting' | 'drive-team' | ... } or null
-  // Scouting is parked with the unfinished tabs until it's ready. The kiosk
-  // accounts and Comp Day scouts still need the form, so they keep it.
-  // Scouting is open to the team: scouts fill it in, and the only link to it
-  // used to live inside the Competition Day block, so outside a comp-day
-  // lockdown there was no way in at all. Schedule stays where it was.
-  if (!isCofounder && !effectiveIsTeam && !compDayLock && !liveDay) blockedTabs.push('schedule')
   const [showPulse, setShowPulse] = useState(false)
 
   // Default sounds off for team accounts on first login
   useEffect(() => {
     if (effectiveIsTeam && !localStorage.getItem('scrum-team-defaults-set')) {
-      localStorage.setItem('scrum-sfx-enabled', 'false')
-      localStorage.setItem('scrum-music-pref', 'off')
       localStorage.setItem('scrum-team-defaults-set', 'true')
     }
   }, [effectiveIsTeam])
@@ -573,74 +533,6 @@ function App() {
     })()
     return () => { cancelled = true }
   }, [user?.id, effectiveIsTeam, isLoading, appSettings.teamPulseEnabled])
-
-  // Comp Day screen captivation — check if there's a live session with an active block and user has a role
-  useEffect(() => {
-    if (!username || hasLeadTag || effectiveIsTeam || !features.scouting) { setCompDayLock(null); return }
-    let cancelled = false
-    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
-    const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
-    const headers = restHeaders()
-
-    const check = async () => {
-      if (document.visibilityState !== 'visible') return
-      try {
-        // Find active session
-        const sessRes = await fetch(`${supabaseUrl}/rest/v1/comp_day_sessions?${SCOPE}&is_active=eq.true&limit=1&select=id`, { headers })
-        const sessions = await sessRes.json()
-        if (!Array.isArray(sessions) || sessions.length === 0) { if (!cancelled) setCompDayLock(null); return }
-        const sessionId = sessions[0].id
-        // Find active block
-        const blockRes = await fetch(`${supabaseUrl}/rest/v1/comp_day_blocks?${SCOPE}&session_id=eq.${sessionId}&is_active=eq.true&limit=1&select=id`, { headers })
-        const blocks = await blockRes.json()
-        if (!Array.isArray(blocks) || blocks.length === 0) { if (!cancelled) setCompDayLock(null); return }
-        // Find my assignment
-        const assignRes = await fetch(`${supabaseUrl}/rest/v1/comp_day_assignments?${SCOPE}&block_id=eq.${blocks[0].id}&username=eq.${encodeURIComponent(username)}&limit=1&select=role`, { headers })
-        const assigns = await assignRes.json()
-        if (!cancelled) {
-          if (Array.isArray(assigns) && assigns.length > 0) {
-            setCompDayLock({ role: assigns[0].role })
-          } else {
-            setCompDayLock(null)
-          }
-        }
-      } catch { if (!cancelled) setCompDayLock(null) }
-    }
-    check()
-    // Realtime below is the fast path; this is the safety net, and it sits
-    // out while the tab is hidden. Coming back re-checks at once.
-    const interval = setInterval(check, 30000)
-    document.addEventListener('visibilitychange', check)
-
-    // Also listen for realtime changes
-    const channel = supabase
-      .channel('comp-day-lock')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'comp_day_sessions' }, check)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'comp_day_blocks' }, check)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'comp_day_assignments' }, check)
-      .subscribe()
-
-    return () => { cancelled = true; clearInterval(interval); document.removeEventListener('visibilitychange', check); supabase.removeChannel(channel) }
-  }, [username, hasLeadTag, effectiveIsTeam, features.scouting])
-
-  // Force tab when comp day lock is active
-  useEffect(() => {
-    if (!compDayLock) return
-    const roleTabMap = {
-      'scouting': ['comp-day', 'scouting', 'schedule', 'data'],
-      'drive-team': ['comp-day', 'chat-all', 'chat-alliances', 'chat-leagues', 'schedule'],
-      'pit-crew': ['comp-day', 'schedule'],
-      'spirit': ['comp-day', 'schedule'],
-      'bag-watch': ['comp-day', 'schedule'],
-      'break': ['comp-day', 'schedule'],
-      'strategy': ['comp-day', 'data', 'chat-all', 'chat-alliances', 'chat-leagues', 'schedule'],
-      'safety': ['comp-day', 'schedule'],
-    }
-    const allowedTabs = roleTabMap[compDayLock.role] || ['comp-day']
-    if (!allowedTabs.includes(activeTab)) {
-      setActiveTab(allowedTabs[0])
-    }
-  }, [compDayLock, activeTab])
 
   // Heartbeat: update last_seen_at every 30s while the app is on screen, so
   // presence dots and attendance know who's online (both allow a few missed
@@ -1077,7 +969,7 @@ function App() {
     // to delete, and removing it would only take away the one place that shows
     // everything at once.
     if (tabId === 'main' || tabs.find(t => t.id === tabId)?.readOnly) return
-    if (tabId === 'home' || tabId === 'scouting' || tabId === 'boards' || tabId === 'data' || tabId === 'ai-manual' || tabId === 'tasks' || tabId === 'workshops' || tabId === 'notebook' || tabId === 'org-chart' || tabId === 'calendar' || tabId === 'attendance' || tabId.startsWith('logs') || tabId === 'user-management' || tabId === 'profile' || tabId === 'settings' || tabId === 'comp-day' || tabId === 'requests' || tabId === 'schedule' || tabId === 'special-controls') return
+    if (tabId === 'home' || tabId === 'boards' || tabId === 'ai-manual' || tabId === 'tasks' || tabId === 'org-chart' || tabId === 'calendar' || tabId === 'attendance' || tabId.startsWith('logs') || tabId === 'user-management' || tabId === 'profile' || tabId === 'settings' || tabId === 'requests' || tabId === 'special-controls') return
     const board = tabs.find(t => t.id === tabId)
     const count = (tasksByTab[tabId] || []).length
     // Default boards come back empty on the next load — the app re-seeds them —
@@ -1598,25 +1490,6 @@ function App() {
     setIsLoading(false)
   }, [])
 
-  const handleMusicStart = useCallback((audio) => {
-    audioRef.current = audio
-    setIsPlaying(true)
-    setMusicStarted(true)
-    audio.addEventListener('ended', () => setIsPlaying(false))
-  }, [])
-
-  const toggleMusic = () => {
-    const audio = audioRef.current
-    if (!audio) return
-    if (audio.paused) {
-      audio.play().catch(() => {})
-      setIsPlaying(true)
-    } else {
-      audio.pause()
-      setIsPlaying(false)
-    }
-  }
-
   // Move a task between columns without dragging (drag is rough on touch).
   const moveTask = async (taskId, newStatus) => {
     setTasksByTab(prev => {
@@ -1695,7 +1568,7 @@ function App() {
 
   return (
     <>
-      {isLoading && !effectiveIsTeam && <LoadingScreen onComplete={handleLoadingComplete} onMusicStart={handleMusicStart} />}
+      {isLoading && !effectiveIsTeam && <LoadingScreen onComplete={handleLoadingComplete} />}
       {/* The sign-in can't be renewed (lib/restHeaders.js). Without this the
           app keeps running on the public key and every screen comes back
           empty, which looks like lost data rather than a sign-in problem. */}
@@ -1741,19 +1614,14 @@ function App() {
       <div className="flex flex-1 min-h-0">
       {/* Sidebar */}
       <Sidebar
-        tabs={liveDay ? tabs.filter(t => LIVE_DAY_TABS.includes(t.id)) : tabs}
+        tabs={tabs}
         activeTab={activeTab}
         onTabChange={setActiveTab}
         onAddTab={handleAddTab}
         isOpen={sidebarOpen}
         onToggle={() => setSidebarOpen(!sidebarOpen)}
-        isPlaying={isPlaying}
-        onToggleMusic={toggleMusic}
-        musicStarted={musicStarted}
         onlineUsers={onlineUsers}
         isTeamAccount={effectiveIsTeam}
-        compDayLock={compDayLock}
-        liveDay={liveDay}
       />
 
 
@@ -1794,8 +1662,7 @@ function App() {
         // "looks the same" means this page, not a second copy of it kept in
         // step by hand. What that team should not see (Radical's own season
         // goals) HomeView decides for itself from the team number.
-        liveDay ? <CompDayBoard day={liveDay} onTabChange={setActiveTab} canPause={isCofounder} />
-        : (effectiveIsTeam && !effectiveFullAccess) ? <TeamHomeView onTabChange={setActiveTab} />
+        (effectiveIsTeam && !effectiveFullAccess) ? <TeamHomeView onTabChange={setActiveTab} />
         : <HomeView onTabChange={setActiveTab} onOpenTask={openTaskDetail} onOpenSpecial={(v) => { setSpecialView(v); setSpecialFrom('home'); setActiveTab('special-controls') }} />
       ) : activeTab === 'sw-design' ? (
         <WorkingOnIt title="Software Design" />
@@ -1829,8 +1696,6 @@ function App() {
                 ['sw-programming', 'Programming'], ['sw-io', 'Robot I/O'],
                 ['bug-tracker', 'Bug Tracker'], ['testing', 'Testing'],
                 ['design-matrix', 'Decision Matrix'], ['expense-requests', 'Expense Requests'],
-                ['scouting', 'Scouting Form'],
-                ['schedule', 'Match Schedule'],
               ].map(([tab, label]) => (
                 <button
                   key={tab}
@@ -1878,18 +1743,8 @@ function App() {
         <WorkingOnIt title="Log Reach" />
       ) : activeTab === 'portfolio' ? (
         <WorkingOnIt title="Portfolio" />
-      ) : activeTab === 'pit-scouting' ? (
-        <PitScoutingForm liveDay={liveDay} onDone={liveDay ? () => setActiveTab('home') : undefined} />
-      ) : activeTab === 'scouting' ? (
-        <ScoutingForm liveDay={liveDay} onDone={liveDay ? () => setActiveTab('home') : undefined} />
-      ) : activeTab === 'schedule' ? (
-        <ScoutingSchedule liveDay={liveDay} />
-      ) : activeTab === 'team-scouting-data' ? (
-        <TeamScoutingData />
       ) : activeTab === 'tasks' ? (
         <TasksView tasksByTab={tasksByTab} tabs={tabs} />
-      ) : activeTab === 'workshops' ? (
-        <WorkshopIdeas />
       ) : activeTab === 'ai-manual' ? (
         <AIManual />
       ) : activeTab === 'org-chart' ? (
@@ -1916,16 +1771,10 @@ function App() {
         />
       ) : activeTab === 'settings' ? (
         <SettingsView />
-      ) : activeTab === 'data' ? (
-        <ScoutingData />
-      ) : activeTab === 'team-growth' ? (
-        <TeamGrowthView />
       ) : activeTab === 'role-spec' && import.meta.env.DEV ? (
         <RoleSpec />
       ) : activeTab === 'logs' || activeTab.startsWith('logs-') ? (
         <LogsView log={activeTab} />
-      ) : activeTab === 'notebook' ? (
-        <EngineeringNotebook />
       ) : activeTab === 'attendance' ? (
         showSessions
           ? <AttendanceManager onBack={() => setShowSessions(false)} />
@@ -1936,8 +1785,6 @@ function App() {
         <AllianceHubs />
       ) : activeTab === 'chat-leagues' ? (
         <QuickChat channel="leagues" />
-      ) : activeTab === 'comp-day' ? (
-        <CompDayView onBack={() => setActiveTab('special-controls')} />
       ) : activeTab === 'special-controls' ? (
         <div className="flex-1 flex flex-col min-w-0">
           <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
@@ -2037,14 +1884,7 @@ function App() {
                   <div>
                     <h2 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2 px-1">Modes</h2>
                     <div className="grid gap-3">
-                      <button
-                        onClick={() => setActiveTab('comp-day')}
-                        className="w-full px-6 py-4 bg-white/80 backdrop-blur-sm rounded-2xl shadow-sm hover:shadow-md hover:bg-white transition-all text-left"
-                      >
-                        <span className="text-lg font-semibold text-gray-700">🏁 Competition Day</span>
-                        <p className="text-sm text-gray-400 mt-1">Plan roles, manage blocks, track scouting accountability</p>
-                      </button>
-                      {['SWOT Mode', 'Scouting Mode', 'Meeting Stats'].map(label => (
+                      {['SWOT Mode', 'Meeting Stats'].map(label => (
                         <button
                           key={label}
                           className="w-full px-6 py-4 bg-white/80 backdrop-blur-sm rounded-2xl shadow-sm text-left opacity-60"

@@ -1,24 +1,9 @@
 import { useState, useRef, useCallback } from 'react'
 
-function LoadingScreen({ onComplete, onMusicStart }) {
+function LoadingScreen({ onComplete }) {
   const [isVisible, setIsVisible] = useState(true)
   const [isFading, setIsFading] = useState(false)
   const tappedRef = useRef(false)
-
-  const startMusic = () => {
-    const pref = localStorage.getItem('scrum-music-pref') || 'off'
-    if (pref === 'off') return
-    const SONG_MAP = { 'intro': `${import.meta.env.BASE_URL}intro.mp3`, 'radical-robotics': `${import.meta.env.BASE_URL}radical-robotics.mp3`, 'radical-theme': `${import.meta.env.BASE_URL}radical-theme.mp3` }
-    let src
-    if (pref === 'random' || !SONG_MAP[pref]) {
-      const songs = Object.values(SONG_MAP)
-      src = songs[Math.floor(Math.random() * songs.length)]
-    } else { src = SONG_MAP[pref] }
-    const audio = new Audio(src)
-    audio.volume = 1
-    audio.play().catch(() => {})
-    onMusicStart(audio)
-  }
 
   const finishLoading = useCallback(() => {
     setIsFading(true)
@@ -28,7 +13,6 @@ function LoadingScreen({ onComplete, onMusicStart }) {
   const handleTap = () => {
     if (tappedRef.current) return
     tappedRef.current = true
-    startMusic()
     finishLoading()
   }
 

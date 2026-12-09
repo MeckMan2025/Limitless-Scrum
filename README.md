@@ -34,4 +34,4 @@ npm run demo                      # no sign-in, an empty pretend database: for l
 4. **Logo.** `public/ScrumLogo.png` and `public/ScrumLogo-transparent.png` are the generated infinity-mark logo. Swap freely.
 5. **Theme colors.** The palette lives in `tailwind.config.js` under `brand` (`blue`, `yellow`, `silver`, `gold`, `black`).
    Page backgrounds use `from-[#0B0F1A] via-[#101B3A] to-[#0B0F1A]`; the body color is in `src/index.css`.
-6. **Audio and misc.** `public/*.mp3` and the changelog (`src/components/ChangelogPopup.jsx`) are still ETS history; delete or rewrite as you like.
+6. **Changelog.** `src/components/ChangelogPopup.jsx` is still ETS history; delete or rewrite as you like.

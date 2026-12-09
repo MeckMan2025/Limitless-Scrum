@@ -3,7 +3,7 @@
 // One process serves the built app and stands in for the Supabase project it
 // was written against, all under the app's path (BASE_PATH_1, e.g. /scrum):
 //
-//   /scrum/                         the app (dist/), and /scrum/helper/ for EN Helper
+//   /scrum/                         the app (dist/)
 //   /scrum/healthz                  200 when the database answers (robotics.yml)
 //   /scrum/api/auth/v1/...          accounts                       auth.js
 //   /scrum/api/rest/v1/...          the app's tables               rest.js
@@ -86,8 +86,8 @@ async function serveApp(req, res, path) {
   const file = resolve(DIST, '.' + rel)
   if (file.startsWith(DIST + sep) && await serveFile(res, file, req, rel.startsWith('/assets/'))) return
   if (rel.startsWith('/assets/')) return sendJson(res, 404, { error: 'Not found' })
-  // Anything else is a screen inside one of the two apps.
-  const page = rel.startsWith('/helper') ? resolve(DIST, 'helper/index.html') : resolve(DIST, 'index.html')
+  // Anything else is a screen inside the app.
+  const page = resolve(DIST, 'index.html')
   if (!(await serveFile(res, page, req, false))) sendJson(res, 503, { error: 'The app has not been built (npm run build)' })
 }
 

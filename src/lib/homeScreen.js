@@ -10,12 +10,10 @@ export const HOME_WIDGETS = [
   { key: 'shortcuts', label: 'Shortcut tiles' },
   { key: 'tasks', label: 'My Tasks' },
   { key: 'goals', label: 'Our Goals' },
-  { key: 'compDay', label: 'Competition day' },
-  { key: 'gallery', label: 'Notebook photos' },
   { key: 'quote', label: 'Quote' },
 ]
 
-// The home screen's original background, also behind the competition day board.
+// The home screen's original background.
 //
 // Honeycomb, after the BioBuzz comb: flat-top cells in mixed honey tones. The
 // logo's black walls are what make it read as a badge; behind a page of text

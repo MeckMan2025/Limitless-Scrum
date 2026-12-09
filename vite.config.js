@@ -1,6 +1,5 @@
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
-import { resolve } from 'node:path'
 
 // Demo mode (npm run demo) answers every database call from here, empty,
 // so the app can be looked at without signing in and without touching the
@@ -47,24 +46,12 @@ function demoDatabase() {
     plugins: [react(), ...(mode === 'demo' ? [demoDatabase()] : [])],
     base,
     define: sameOrigin
-      // Set by an inline script in index.html and helper/index.html.
+      // Set by an inline script in index.html.
       ? { 'import.meta.env.VITE_SUPABASE_URL': 'window.__LIMITLESS_API__' }
       : {},
     // npm run dev: the API calls go to the server running beside it (npm run server).
     server: sameOrigin
       ? { proxy: { [apiPath]: { target: 'http://127.0.0.1:8080', ws: true } } }
       : {},
-    build: {
-      rollupOptions: {
-        // Two home-screen apps from one site: the main app at /, and EN Helper
-        // at /helper/. Each is its own page with its own small bundle, so the
-        // Helper opens fast without loading the whole app. The main entry stays
-        // named 'index' because index.html's auto-refresh looks for index-*.js.
-        input: {
-          index: resolve(__dirname, 'index.html'),
-          helper: resolve(__dirname, 'helper/index.html'),
-        },
-      },
-    },
   }
 })

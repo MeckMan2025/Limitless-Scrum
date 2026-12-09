@@ -16,11 +16,7 @@ export const FEATURES = [
   { key: 'home', label: 'Home dashboard', desc: 'The home page with goals, quick links and your tasks.', tabs: ['home'] },
   { key: 'calendar', label: 'Calendar', desc: 'Team calendar and events.', tabs: ['calendar'] },
   { key: 'attendance', label: 'Attendance', desc: 'Check-ins and attendance records.', tabs: ['attendance'] },
-  { key: 'data', label: 'Data & team growth', desc: 'RadRank, team growth and role stats.', tabs: ['data', 'team-growth', 'role-spec'] },
-  { key: 'scouting', label: 'Scouting & competition day', desc: 'Match and pit scouting, scouting data, schedule and the competition day board.', tabs: ['scouting', 'pit-scouting', 'team-scouting-data', 'comp-day', 'schedule'] },
   { key: 'logs', label: 'Logs', desc: 'Outreach, expense and mentor logs.', tabs: ['logs', 'logs-outreach', 'logs-expenses', 'logs-mentor', 'log-reach'] },
-  { key: 'workshops', label: 'Workshops', desc: 'Workshop sign-ups and sessions.', tabs: ['workshops'] },
-  { key: 'notebook', label: 'Engineering notebook', desc: 'Notebook entries and the gallery.', tabs: ['notebook'] },
   { key: 'specialControls', label: 'Special Controls & role pages', desc: 'Lead controls and the business, comms, hardware and software pages.',
     tabs: ['special-controls', 'unfinished-tabs', 'portfolio', 'budget-tracker', 'fundraising', 'financial-history', 'expense-requests',
       'comms-announcements', 'content-studio', 'website-manager', 'marketing', 'hw-design', 'hw-fabrication', 'hw-assembly',
@@ -32,7 +28,6 @@ export const FEATURES = [
   { key: 'notifications', label: 'Notifications', desc: 'The bell, requests and notification reminders.', tabs: ['requests'] },
   { key: 'popups', label: 'Pop-ups', desc: "What's New, meeting recaps, birthdays, the Daily Pulse and rating reminders." },
   { key: 'onlineNow', label: 'Online now', desc: 'Who else has the app open, at the bottom of the sidebar.' },
-  { key: 'music', label: 'Music', desc: 'Intro music and the play button.' },
   { key: 'intro', label: 'Intro screen', desc: 'The "Tap to enter" screen when the app opens.' },
 ]
 

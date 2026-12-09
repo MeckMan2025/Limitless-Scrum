@@ -8,7 +8,6 @@ import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { supabase } from '../supabase'
 import NotificationBell from './NotificationBell'
-import NotebookGallery from './NotebookGallery'
 import { uploadImageFile } from '../lib/photos'
 import { HOME_TEAM_NUMBER } from '../data/team'
 import { HOME_WIDGETS, BACKGROUND_PRESETS, useHomeScreen, setWidgetHidden, setBackground, backgroundStyle } from '../lib/homeScreen'
@@ -168,12 +167,7 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
 
   const [nextEvent, setNextEvent] = useState(null)
   const [eventLoading, setEventLoading] = useState(true)
-  const [compDayActive, setCompDayActive] = useState(false)
-  const [compDayPreview, setCompDayPreview] = useState(null) // { sessionName, roles: [{blockName, role, emoji}] }
   const [quote, setQuote] = useState(null)
-  const [ideas, setIdeas] = useState([])
-  const [newIdea, setNewIdea] = useState('')
-  const [submitError, setSubmitError] = useState('')
   const [photos, setPhotos] = useState([])
   const [uploading, setUploading] = useState(false)
   const [selectedPhoto, setSelectedPhoto] = useState(null)
@@ -187,14 +181,6 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
   const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
   const headers = restHeaders()
 
-  const getAuthHeaders = async () => {
-    const { data: { session } } = await supabase.auth.getSession()
-    const token = session?.access_token || supabaseKey
-    return { 'apikey': supabaseKey, 'Authorization': `Bearer ${token}` }
-  }
-
-  const ROLE_EMOJIS = { 'scouting': '🔍', 'pit-crew': '🔧', 'drive-team': '🎮', 'spirit': '📣', 'bag-watch': '🎒', 'break': '☕', 'strategy': '🧠', 'safety': '🦺' }
-  const ROLE_LABELS = { 'scouting': 'Scouting', 'pit-crew': 'Pit Crew', 'drive-team': 'Drive Team', 'spirit': 'Spirit', 'bag-watch': 'Bag Watch', 'break': 'Break', 'strategy': 'Strategy Lead', 'safety': 'Safety Monitor' }
 
   // Load the tasks assigned to me from the Scrum board (active tasks only)
   useEffect(() => {
@@ -270,43 +256,6 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, loadMyTasks)
       .subscribe()
     return () => supabase.removeChannel(ch)
-  }, [username])
-
-  // Check for active/upcoming comp day session + role preview
-  useEffect(() => {
-    const fetchCompDay = async () => {
-      try {
-        // Check active session
-        const activeRes = await fetch(`${supabaseUrl}/rest/v1/comp_day_sessions?${SCOPE}&is_active=eq.true&limit=1&select=id`, { headers })
-        const activeData = await activeRes.json()
-        setCompDayActive(Array.isArray(activeData) && activeData.length > 0)
-
-        // Find upcoming or most recent session for role preview
-        if (!username) return
-        const sessRes = await fetch(`${supabaseUrl}/rest/v1/comp_day_sessions?${SCOPE}&order=created_at.desc&limit=1&select=id,name,session_date`, { headers })
-        const sessions = await sessRes.json()
-        if (!Array.isArray(sessions) || sessions.length === 0) return
-
-        const session = sessions[0]
-        // Get my assignments for this session
-        const assignRes = await fetch(`${supabaseUrl}/rest/v1/comp_day_assignments?${SCOPE}&session_id=eq.${session.id}&username=eq.${encodeURIComponent(username)}&select=role,block_id`, { headers })
-        const assigns = await assignRes.json()
-        if (!Array.isArray(assigns) || assigns.length === 0) { setCompDayPreview(null); return }
-
-        // Get block names
-        const blockIds = [...new Set(assigns.map(a => a.block_id))]
-        const blocksRes = await fetch(`${supabaseUrl}/rest/v1/comp_day_blocks?${SCOPE}&session_id=eq.${session.id}&order=order_index.asc&select=id,name`, { headers })
-        const blocks = await blocksRes.json()
-        const blockMap = Object.fromEntries((blocks || []).map(b => [b.id, b.name]))
-
-        setCompDayPreview({
-          sessionName: session.name,
-          sessionDate: session.session_date,
-          roles: assigns.map(a => ({ blockName: blockMap[a.block_id] || '?', role: a.role, emoji: ROLE_EMOJIS[a.role] || '❓', label: ROLE_LABELS[a.role] || a.role })),
-        })
-      } catch { setCompDayActive(false) }
-    }
-    fetchCompDay()
   }, [username])
 
   // Fetch next event + quote
@@ -404,63 +353,6 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
 
     setSelectedPhoto(null)
     loadPhotos()
-  }
-
-  // Fetch workshop ideas
-  const loadIdeas = async () => {
-    try {
-      const authHeaders = await getAuthHeaders()
-      const res = await fetch(`${supabaseUrl}/rest/v1/workshop_ideas?${SCOPE}&select=*&order=created_at.desc`, { headers: authHeaders })
-      if (res.ok) setIdeas(await res.json())
-    } catch {}
-  }
-
-  useEffect(() => { loadIdeas() }, [])
-
-  const handleSubmitIdea = async () => {
-    const text = newIdea.trim()
-    if (!text) return
-    setSubmitError('')
-    try {
-      const authHeaders = await getAuthHeaders()
-      const res = await fetch(`${supabaseUrl}/rest/v1/workshop_ideas`, {
-        method: 'POST',
-        headers: { ...authHeaders, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-        body: JSON.stringify({
-          idea: text,
-          submitted_by: username,
-          user_id: user?.id,
-          status: 'pending',
-        }),
-      })
-      if (res.ok) {
-        setNewIdea('')
-        loadIdeas()
-      } else {
-        setSubmitError('Failed to submit.')
-      }
-    } catch {
-      setSubmitError('Failed to submit.')
-    }
-  }
-
-  const handleReview = async (id, status) => {
-    const authHeaders = await getAuthHeaders()
-    await fetch(`${supabaseUrl}/rest/v1/workshop_ideas?id=eq.${id}`, {
-      method: 'PATCH',
-      headers: { ...authHeaders, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-      body: JSON.stringify({ status }),
-    })
-    loadIdeas()
-  }
-
-  const handleDeleteIdea = async (id) => {
-    const authHeaders = await getAuthHeaders()
-    await fetch(`${supabaseUrl}/rest/v1/workshop_ideas?id=eq.${id}`, {
-      method: 'DELETE',
-      headers: authHeaders,
-    })
-    loadIdeas()
   }
 
   const daysUntil = nextEvent ? Math.ceil((new Date(nextEvent.date_key) - new Date()) / (1000 * 60 * 60 * 24)) : null
@@ -597,11 +489,6 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
             // A tab of its own rather than a Special Controls page, so this one
             // switches tabs instead of opening a special view.
             { tab: 'ai-manual', label: 'AI Manual', icon: Bot, ring: 'border-brand-gold', tint: 'bg-brand-gold/20', text: 'text-brand-gold-ink' },
-            // Not for guests — the notebook is teammate-only, and a tile that
-            // lands on "access restricted" is worse than no tile.
-            ...(isGuest ? [] : [
-              { tab: 'notebook', label: 'Engineering Notebook', icon: BookOpen, ring: 'border-brand-yellow', tint: 'bg-brand-yellow/20', text: 'text-brand-gold-ink' },
-            ]),
           ]
           // All on one row, however many there are, so the row sizes itself to
           // whatever this person can reach.
@@ -756,65 +643,6 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
         </div>
 
         {/* Season Timeline (top of the Home Page) */}
-
-        {(editing || compDayActive || (compDayPreview && !isGuest)) && (
-        <Widget id="compDay" hidden={hidden} editing={editing}>
-        <div className="space-y-4">
-        {/* Comp Day Banner */}
-        {compDayActive && (
-          <button
-            onClick={() => onTabChange('comp-day')}
-            className="w-full bg-gradient-to-r from-red-500 via-orange-500 to-yellow-500 text-white rounded-xl p-4 shadow-lg hover:shadow-xl transition-shadow text-left"
-          >
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-lg font-bold flex items-center gap-2">
-                  <span className="animate-pulse">🏁</span> Competition Day is LIVE
-                </p>
-                <p className="text-white/80 text-sm">Tap to see your role assignment</p>
-              </div>
-              <ArrowRight size={20} />
-            </div>
-          </button>
-        )}
-
-        {/* Comp Day Role Preview */}
-        {!compDayActive && compDayPreview && !isGuest && (
-          <div className="bg-white rounded-xl shadow-sm p-4">
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-xs font-semibold text-gray-600 uppercase tracking-wider">Your Comp Day Roles</h3>
-              <span className="text-xs text-gray-600">{compDayPreview.sessionName}</span>
-            </div>
-            <div className="space-y-1.5">
-              {compDayPreview.roles.map((r, i) => (
-                <div key={i} className="flex items-center justify-between px-3 py-2 rounded-lg bg-gray-50 border border-gray-200">
-                  <span className="text-sm text-gray-600">{r.blockName}</span>
-                  <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-brand-gold/30 text-gray-700">
-                    {r.emoji} {r.label}
-                  </span>
-                </div>
-              ))}
-            </div>
-            <button
-              onClick={() => onTabChange('comp-day')}
-              className="w-full mt-3 py-2 rounded-lg bg-brand-silver/50 hover:bg-brand-silver text-brand-black text-sm font-medium transition-colors"
-            >
-              View Competition Day
-            </button>
-          </div>
-        )}
-
-        {!compDayActive && !(compDayPreview && !isGuest) && (
-          <div className="bg-white rounded-xl p-4 text-sm text-gray-600">Competition day: your roles, and a banner while it is live. Nothing to show today.</div>
-        )}
-        </div>
-        </Widget>
-        )}
-
-        {/* Engineering Notebook photo gallery */}
-        <Widget id="gallery" hidden={hidden} editing={editing}>
-        <NotebookGallery onTabChange={onTabChange} />
-        </Widget>
 
         {/* 4. Random Quote Footer — and the way in to adding one. The quote is
             what you are looking at when you think of one, so it is a better

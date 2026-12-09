@@ -1,66 +1,8 @@
-import { useState, useRef } from 'react'
+import { useState } from 'react'
 import { restHeaders } from '../lib/restHeaders'
-import { ArrowLeft, Play, Pause, Music, Sparkles, Send, CheckCircle, Clock, History } from 'lucide-react'
+import { ArrowLeft, Sparkles, Send, CheckCircle, Clock, History } from 'lucide-react'
 import { SEASON_STARTED, ACTIVE_SEASON, seasonStartLabel } from '../data/season'
 import { HOME_TEAM_NUMBER } from '../data/team'
-
-function ThemeSongPlayer() {
-  const [playing, setPlaying] = useState(false)
-  const audioRef = useRef(null)
-
-  const toggle = () => {
-    if (!audioRef.current) {
-      audioRef.current = new Audio(`${import.meta.env.BASE_URL}radical-theme.mp3`)
-      audioRef.current.addEventListener('ended', () => setPlaying(false))
-    }
-    if (playing) {
-      audioRef.current.pause()
-      setPlaying(false)
-    } else {
-      audioRef.current.play().catch(() => {})
-      setPlaying(true)
-    }
-  }
-
-  return (
-    <div className="border-l-4 border-brand-yellow rounded-r-xl bg-gradient-to-r from-brand-yellow/15 to-brand-silver/10 p-4">
-      <div className="flex items-center gap-3">
-        <button
-          onClick={toggle}
-          className={`w-12 h-12 rounded-full flex items-center justify-center shadow-md transition-all ${
-            playing
-              ? 'bg-brand-yellow-dark text-white scale-105'
-              : 'bg-white text-brand-yellow-dark hover:bg-brand-yellow hover:text-gray-700'
-          }`}
-        >
-          {playing ? <Pause size={20} /> : <Play size={20} className="ml-0.5" />}
-        </button>
-        <div className="flex-1">
-          <div className="flex items-center gap-1.5">
-            <Music size={14} className="text-brand-yellow-dark" />
-            <h3 className="font-bold text-gray-800 text-sm">Our Team's Theme Song</h3>
-          </div>
-          <p className="text-xs text-gray-500 mt-0.5">Made with AI — listen to the team anthem!</p>
-        </div>
-      </div>
-      {playing && (
-        <div className="mt-3 flex gap-1 items-end justify-center h-4">
-          {[...Array(12)].map((_, i) => (
-            <div
-              key={i}
-              className="w-1 bg-brand-yellow-dark rounded-full animate-pulse"
-              style={{
-                height: `${8 + Math.random() * 12}px`,
-                animationDelay: `${i * 0.1}s`,
-                animationDuration: `${0.4 + Math.random() * 0.4}s`,
-              }}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
 
 function LeaderCard({ name, role, emoji, color, photo, photoPosition, photoFilter, bio, reverse }) {
   const imgStyle = { ...(photoPosition && { objectPosition: photoPosition }), ...(photoFilter && { filter: photoFilter }) }
@@ -376,23 +318,18 @@ function TeamInfoPage({ onBack }) {
           </p>
 
           <p className="text-gray-700 text-sm leading-relaxed">
-            That is why we run on <span className="font-semibold text-brand-blue-dark">Limitless Scrum</span>, our team management platform. Inspired by professional engineering workflows, it keeps tasks, scouting, attendance and the engineering notebook in one place.
+            That is why we run on <span className="font-semibold text-brand-blue-dark">Limitless Scrum</span>, our team management platform. Inspired by professional engineering workflows, it keeps tasks, the calendar and attendance in one place.
           </p>
 
           <div className="border-l-4 border-brand-yellow rounded-r-xl bg-brand-yellow/10 p-4 space-y-3">
             <h3 className="font-bold text-gray-800 text-sm">What's Inside the App</h3>
             <div className="grid grid-cols-2 gap-2">
               {[
-                ['🔍', 'Scouting Forms', 'Submit and track match scouting data with assigned alliance positions'],
-                ['📅', 'Scouting Schedule', 'Organized scouting groups and rotation assignments for competitions'],
-                ['📊', 'Scouting Data', 'View, analyze, and verify collected scouting submissions'],
                 ['📋', 'Task Boards', 'Kanban-style boards for managing build, programming, and business tasks'],
                 ['✅', 'To-Do Lists', 'Personal and team task tracking with assignments and priorities'],
-                ['📓', 'Engineering Notebook', 'Document build progress, decisions, and meeting notes with photo uploads'],
                 ['🏗️', 'Org Chart', 'Visual team hierarchy from Co-Founders down to members'],
                 ['📆', 'Calendar', 'Shared team calendar for meetings, competitions, and deadlines'],
                 ['📥', 'Suggestions', 'Submit ideas and feedback for the team or the app'],
-                ['💡', 'Workshop Ideas', 'Plan and organize team workshops and skill-building sessions'],
               ].map(([emoji, title, desc]) => (
                 <div key={title} className="bg-white/60 rounded-lg p-2">
                   <p className="text-xs font-semibold text-gray-800">{emoji} {title}</p>
@@ -403,16 +340,10 @@ function TeamInfoPage({ onBack }) {
           </div>
 
           <p className="text-gray-700 text-sm leading-relaxed">
-            Our primary focus this season was improving scouting. We developed a structured scouting system that assigns alliance positions (Red 1, Blue 2, etc.), defines scouting groups, tracks submissions during active scouting periods, and ensures that data is reliable and verifiable. This system increases accountability during competition and strengthens our strategic decision-making.
-          </p>
-
-          <p className="text-gray-700 text-sm leading-relaxed">
-            Beyond scouting, the app brings clarity to leadership roles, creates visibility in task management, and reinforces responsibility across both business and technical teams. Instead of adapting to generic tools, we built a system tailored to our own workflow.
+            The app brings clarity to leadership roles, creates visibility in task management, and reinforces responsibility across both business and technical teams. Instead of adapting to generic tools, we built a system tailored to our own workflow.
           </p>
 
           <InterestForm />
-
-          <ThemeSongPlayer />
 
           <div className="border-l-4 border-brand-blue rounded-r-xl bg-brand-blue/10 p-4">
             <p className="text-gray-700 text-sm leading-relaxed italic">

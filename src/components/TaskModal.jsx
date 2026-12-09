@@ -57,10 +57,6 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
       return
     }
 
-    if (!task && localStorage.getItem('scrum-sfx-enabled') !== 'false') {
-      new Audio(`${import.meta.env.BASE_URL}sounds/click.mp3`).play().catch(() => {})
-    }
-
     // Optional. A name that matches an active project in all but capitals
     // takes that project's spelling, so the list doesn't split in two.
     const project = cleanProject(formData.project)

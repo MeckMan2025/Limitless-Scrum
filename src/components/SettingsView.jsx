@@ -1,22 +1,13 @@
 import { useState, useEffect, useRef } from 'react'
 import { restHeaders } from '../lib/restHeaders'
-import { Settings, Bell, Music, Volume2, Lock, Sparkles, RefreshCw, LayoutGrid } from 'lucide-react'
+import { Settings, Bell, Lock, Sparkles, LayoutGrid } from 'lucide-react'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { usePushNotifications } from '../hooks/usePushNotifications'
 import PasswordInput from './PasswordInput'
 import { ChangelogModal } from './ChangelogPopup'
-import ScoutingSync from './ScoutingSync'
 import { FEATURES, useFeatures, setFeature } from '../lib/features'
 import { usePermissions } from '../hooks/usePermissions'
-
-const MUSIC_OPTIONS = [
-  { id: 'random', label: 'Random', description: 'Pick a random song each time' },
-  { id: 'intro', label: 'Intro', description: 'Original intro track' },
-  { id: 'radical-robotics', label: 'Radical Robotics', description: 'Team anthem' },
-  { id: 'radical-theme', label: 'Theme Song', description: 'AI-generated team theme song' },
-  { id: 'off', label: 'Off', description: 'No music on startup' },
-]
 
 export default function SettingsView() {
   const { user } = useUser()
@@ -30,8 +21,6 @@ export default function SettingsView() {
   const [pushError, setPushError] = useState('')
   const notifPrefsLoaded = useRef(false)
 
-  const [musicPref, setMusicPref] = useState(() => localStorage.getItem('scrum-music-pref') || 'off')
-  const [sfxEnabled, setSfxEnabled] = useState(() => localStorage.getItem('scrum-sfx-enabled') !== 'false')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [pwError, setPwError] = useState('')
@@ -40,20 +29,6 @@ export default function SettingsView() {
 
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
   const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
-
-  // Music and sound effects follow the person, not the computer: kept on their
-  // profile as app_prefs, copied to this device when they sign in (UserContext).
-  const saveAppPref = (patch) => {
-    if (!user) return
-    fetch(`${supabaseUrl}/rest/v1/profiles?id=eq.${user.id}&select=app_prefs`, { headers: restHeaders() })
-      .then(res => res.ok ? res.json() : [])
-      .then(rows => fetch(`${supabaseUrl}/rest/v1/profiles?id=eq.${user.id}`, {
-        method: 'PATCH',
-        headers: { ...restHeaders(), 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-        body: JSON.stringify({ app_prefs: { ...(rows[0]?.app_prefs || {}), ...patch } }),
-      }))
-      .catch(err => console.error('Failed to save preference:', err))
-  }
 
   // Load notification prefs from profile
   useEffect(() => {
@@ -242,77 +217,6 @@ export default function SettingsView() {
         </div>
       </section>
       )}
-
-      {/* ─── Startup Music ─── */}
-      <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-        <h3 className="font-semibold text-gray-700 mb-3 flex items-center gap-2">
-          <Music size={16} className="text-brand-yellow-dark" />
-          Startup Music
-        </h3>
-        <p className="text-xs text-gray-600 mb-3">Choose which song plays when you open the app.</p>
-        <div className="space-y-2">
-          {MUSIC_OPTIONS.map(opt => (
-            <button
-              key={opt.id}
-              onClick={() => {
-                setMusicPref(opt.id)
-                localStorage.setItem('scrum-music-pref', opt.id)
-                saveAppPref({ music: opt.id })
-              }}
-              className={`w-full text-left px-4 py-3 rounded-lg border-2 transition-colors ${
-                musicPref === opt.id
-                  ? 'border-brand-yellow bg-brand-yellow/10'
-                  : 'border-gray-200 hover:border-brand-yellow/50'
-              }`}
-            >
-              <p className="text-sm font-medium text-gray-700">{opt.label}</p>
-              <p className="text-xs text-gray-600">{opt.description}</p>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {/* ─── Sound Effects ─── */}
-      <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-        <h3 className="font-semibold text-gray-700 mb-3 flex items-center gap-2">
-          <Volume2 size={16} className="text-brand-blue-ink" />
-          Sound Effects
-        </h3>
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-sm font-medium text-gray-700">Enable button sounds</p>
-            <p className="text-xs text-gray-600">Play a sound when adding tasks and boards</p>
-          </div>
-          <button
-            onClick={() => {
-              const next = !sfxEnabled
-              setSfxEnabled(next)
-              localStorage.setItem('scrum-sfx-enabled', String(next))
-              saveAppPref({ sfx: next })
-            }}
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-              sfxEnabled ? 'bg-brand-blue-dark' : 'bg-gray-300'
-            }`}
-          >
-            <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-              sfxEnabled ? 'translate-x-6' : 'translate-x-1'
-            }`} />
-          </button>
-        </div>
-      </section>
-
-      {/* ─── Scouting Sync ─── */}
-      <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-        <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
-          <RefreshCw size={16} className="text-brand-gold-dark" />
-          Scouting Sync
-        </h3>
-        <p className="text-xs text-gray-600 mb-3">
-          No Wi-Fi at the venue? AirDrop sends every match scouted so far as a file.
-          On the other device, tap Receive and pick it — matches already there are skipped.
-        </p>
-        <ScoutingSync />
-      </section>
 
       {/* ─── What's New ─── */}
       <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 mb-6">

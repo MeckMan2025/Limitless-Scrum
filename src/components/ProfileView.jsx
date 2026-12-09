@@ -10,7 +10,7 @@ import OnlineDot from './OnlineDot'
 import { usePermissions } from '../hooks/usePermissions'
 import { teamScope } from '../lib/teamScope'
 import NotificationBell from './NotificationBell'
-import NotebookBook from './NotebookBook'
+import { taskLabel } from '../lib/taskProject'
 import { getSideStyle, getSideLabel, getSides, SIDE_HEX, SIDE_LABEL } from '../utils/sideColors'
 import { triggerPush } from '../utils/pushHelper'
 import { presencePct } from '../lib/attendanceTiming'
@@ -98,7 +98,7 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
   const [assignedTasks, setAssignedTasks] = useState([])
   // What someone else's profile shows about them — loaded only when actually
   // looking at someone else.
-  const [otherWork, setOtherWork] = useState({ sessions: [], records: [], tasks: [], entries: [], loading: true })
+  const [otherWork, setOtherWork] = useState({ sessions: [], records: [], tasks: [], loading: true })
 
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
   const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -345,7 +345,7 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
   // way, so your own profile isn't the one place that can't show your tasks.
   const shownName = isViewingOther ? viewedName : (profile?.display_name || username || '')
   useEffect(() => {
-    if (!shownName) { setOtherWork({ sessions: [], records: [], tasks: [], entries: [], loading: false }); return }
+    if (!shownName) { setOtherWork({ sessions: [], records: [], tasks: [], loading: false }); return }
     let active = true
     const name = encodeURIComponent(shownName)
     setOtherWork(w => ({ ...w, loading: true }))
@@ -356,10 +356,9 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
         fetch(`${supabaseUrl}/rest/v1/attendance_sessions?${SCOPE}&select=id,session_date,duration_min&order=session_date.desc`, { headers: h }).then(r => r.ok ? r.json() : []),
         fetch(`${supabaseUrl}/rest/v1/attendance_records?${SCOPE}&username=eq.${name}&select=session_id,status,reason,late_min,early_min,late_excused,early_excused`, { headers: h }).then(r => r.ok ? r.json() : []),
         fetch(`${supabaseUrl}/rest/v1/tasks?assignee=ilike.${name}&select=*`, { headers: h }).then(r => r.ok ? r.json() : []),
-        fetch(`${supabaseUrl}/rest/v1/notebook_entries?${SCOPE}&username=eq.${name}&select=*&order=meeting_date.desc`, { headers: h }).then(r => r.ok ? r.json() : []),
       ])
-    }).then(([sessions, records, tasks, entries]) => {
-      if (active) setOtherWork({ sessions, records, tasks, entries, loading: false })
+    }).then(([sessions, records, tasks]) => {
+      if (active) setOtherWork({ sessions, records, tasks, loading: false })
     }).catch(() => { if (active) setOtherWork(w => ({ ...w, loading: false })) })
     return () => { active = false }
   }, [shownName]) // eslint-disable-line
@@ -522,11 +521,11 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
     : 0
 
   // ── Read-only view for viewing someone else's profile ──
-  // Attendance, current tasks and notebook entries for whoever is being shown.
+  // Attendance and current tasks for whoever is being shown.
   // Your own profile shows exactly what everyone else's does — there is no
   // reason it should be the one page that tells you less about you.
   const renderWork = (work) => {
-    const { sessions, records, entries, tasks, loading } = work
+    const { sessions, records, tasks, loading } = work
               if (loading) return <p className="text-sm text-gray-600 text-center py-4">Loading their work…</p>
               const byId = Object.fromEntries(records.map(r => [r.session_id, r.status]))
               // The whole record, so a missed meeting can say why. This is
@@ -598,7 +597,7 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
                     ) : openTasks.map(t => (
                       <div key={t.id} className="border border-gray-100 rounded-lg p-2.5">
                         <div className="flex items-start justify-between gap-2">
-                          <p className="text-sm font-medium text-gray-800">{t.title || t.name || 'Untitled'}</p>
+                          <p className="text-sm font-medium text-gray-800">{taskLabel(t) || t.name || 'Untitled'}</p>
                           <span className="text-[11px] px-2 py-0.5 rounded-full bg-brand-blue/30 text-gray-600 shrink-0">{t.status}</span>
                         </div>
                         {t.due_date && <p className="text-xs text-gray-600 mt-0.5">Due {t.due_date}</p>}
@@ -606,17 +605,6 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
                     ))}
                   </section>
 
-                  {/* ─── Notebook ─── */}
-                  {/* Read as the notebook it is, rather than as a stack of
-                      cards: contents of dates, a page each, turned from the
-                      corner. Same as the notebook tab, so a profile and the
-                      notebook don't show the same entries two different ways. */}
-                  <section className="space-y-2">
-                    <h3 className="font-semibold text-gray-700">
-                      Engineering notebook <span className="text-sm font-normal text-gray-600">({entries.length})</span>
-                    </h3>
-                    <NotebookBook entries={entries} projectName={`${shownName}'s notebook`} />
-                  </section>
                 </>
               )
   }
@@ -958,7 +946,7 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
             )}
           </section>
 
-          {/* The same attendance, tasks and notebook summary anyone else's
+          {/* The same attendance and tasks summary anyone else's
               profile shows — about you. */}
           {renderWork(otherWork)}
 

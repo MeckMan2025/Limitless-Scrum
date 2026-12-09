@@ -3,8 +3,7 @@
 // The account tools User Management calls (admin-create-user,
 // admin-reset-password, admin-delete-user) are here in full, with the same
 // rules as supabase/functions/_shared/adminAuth.ts: who may use them, and on
-// whose accounts. The rest (push notifications, scheduled reminders, the
-// notebook voice helper) belong to features that are switched off by default
+// whose accounts. The rest (push notifications, scheduled reminders) belong to features that are switched off by default
 // and need outside services; they answer without doing anything.
 
 import { pool, readTable, lockTable, putRow, deleteRow, transaction } from './db.js'
@@ -152,6 +151,5 @@ export async function handleFunction(method, name, body, claims) {
   }
 
   if (name === 'send-push' || name === 'process-scheduled') return { status: 200, body: { ok: true, sent: 0 } }
-  if (name === 'notebook-voice') return fail(501, 'The notebook voice helper is not set up on this server')
   return fail(404, `No function named ${name}`)
 }

@@ -219,8 +219,6 @@ export function UserProvider({ children }) {
       // Personal preferences saved on the account (Settings), so they are the
       // same on every computer this person signs in on.
       const prefs = profile.app_prefs || {}
-      if (prefs.music) localStorage.setItem('scrum-music-pref', prefs.music)
-      if (typeof prefs.sfx === 'boolean') localStorage.setItem('scrum-sfx-enabled', String(prefs.sfx))
       const userEmail = (email || user?.email || '')?.toLowerCase()
       const isAdmin = userEmail && ADMIN_EMAILS.includes(userEmail)
 

@@ -8,7 +8,7 @@ and changes appear on the other computers as they are made.
 
 | Path (under `/scrum`) | What | File |
 |---|---|---|
-| `/` | The app (`dist/`), and `/helper/` for EN Helper | `index.js` |
+| `/` | The app (`dist/`) | `index.js` |
 | `/healthz` | 200 when the database answers | `index.js` |
 | `/api/auth/v1` | Sign-in, sign-up, password change | `auth.js` |
 | `/api/rest/v1` | The app's tables (PostgREST's query language) | `rest.js` |
@@ -65,6 +65,6 @@ It needs PostgreSQL. With a database to point it at:
 
 ## Not carried over
 
-Push notifications, scheduled reminders and the notebook voice helper needed
-outside services (web push keys, an AI API). Their features are off by
+Push notifications and scheduled reminders needed
+outside services (web push keys). Their features are off by
 default; their functions answer without doing anything.
