@@ -14,6 +14,7 @@ import { pool, validTable, readTable, lockTable, putRow, deleteRow, transaction 
 import { approvedRole } from './auth.js'
 import { publish } from './realtime.js'
 import { guardTeamDocs } from './teamDocs.js'
+import { POLL_TABLES, handlePolls } from './pollRules.js'
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 
@@ -53,6 +54,7 @@ export async function handleRest(method, path, query, body, req, claims) {
   const table = decodeURIComponent(path.replace(/^\//, '').split('/')[0])
   if (!validTable(table)) return pgError(404, 'PGRST205', `Could not find the table 'public.${table}'`)
   const teamDocAnswer = table === 'scouting_schedule' && await guardTeamDocs(method, query, body, req, claims); if (teamDocAnswer) return teamDocAnswer
+  if (POLL_TABLES.includes(table)) return handlePolls(method, table, query, body, req, claims)
 
   const prefer = String(req.headers.prefer || '')
   const accept = String(req.headers.accept || '')

@@ -166,13 +166,15 @@ const matches = (b, table, type, row) => {
 }
 
 // Tell every listener about committed changes:
-// [{ table, type: 'INSERT'|'UPDATE'|'DELETE', record, old_record }].
+// [{ table, type: 'INSERT'|'UPDATE'|'DELETE', record, old_record, only? }].
+// only: a Set of user ids; when given, nobody else hears about the change.
 export function publish(changes) {
   if (!changes?.length || !sockets.size) return
   const commit_timestamp = new Date().toISOString()
   for (const c of changes) {
     for (const s of sockets) {
       if (!s.claims) continue
+      if (c.only && !c.only.has(String(s.claims.sub))) continue
       for (const [topic, ch] of s.channels) {
         const row = c.type === 'DELETE' ? c.old_record : c.record
         const ids = ch.bindings.filter((b) => matches(b, c.table, c.type, row)).map((b) => b.id)
