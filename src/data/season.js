@@ -49,3 +49,19 @@ export const currentGame = (now = new Date()) =>
 // The next game still to be revealed, or null once the newest listed one is out.
 export const nextGame = (now = new Date()) =>
   GAMES.find(g => new Date(g.kickoff) > now) || null
+
+// How far off a game's kickoff is, in calendar days in Eastern time (FIRST's
+// kickoff is set in ET): 'today', 'tomorrow' or 'in N days'. Null once it has
+// started. Counting hours instead would call the morning of kickoff, a few
+// hours before noon, "tomorrow".
+const KICKOFF_ZONE = 'America/New_York'
+const easternDay = (d) => {
+  const ymd = new Intl.DateTimeFormat('en-CA', { timeZone: KICKOFF_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+  return Date.UTC(...ymd.split('-').map((n, i) => Number(n) - (i === 1 ? 1 : 0))) / 86400000
+}
+export function kickoffWhen(game, now = new Date()) {
+  const kickoff = new Date(game.kickoff)
+  if (kickoff <= now) return null
+  const days = easternDay(kickoff) - easternDay(now)
+  return days <= 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`
+}
