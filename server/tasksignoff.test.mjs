@@ -22,9 +22,12 @@ const row = async (id) => (await h.rest(P.pm.token, 'GET', `/tasks?id=eq.${id}`)
 before(async () => {
   h = await start('scrum-signoff-test-')
   const make = async (key, name, tags) => {
+    // Invited with their roles (cli.js approve, inside h.signup): a new
+    // profile takes its roles from the invitation, not from the request.
     const who = await h.signup(`${key}@example.org`, tags.join(',') || undefined)
-    const r = await h.rest(who.token, 'POST', '/profiles', { body: { id: who.id, display_name: name, function_tags: tags, authority_tier: 'teammate' } })
+    const r = await h.rest(who.token, 'POST', '/profiles', { body: { id: who.id, display_name: name } })
     assert.equal(r.status, 201, name)
+    assert.deepEqual(r.body[0].function_tags, tags, `${name}'s roles come from the invitation`)
     P[key] = { ...who, name }
   }
   await make('bl', 'Bea Business', ['Business Lead'])

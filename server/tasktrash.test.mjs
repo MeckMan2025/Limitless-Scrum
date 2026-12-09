@@ -27,17 +27,21 @@ const add = async (title, extra) => (await h.rest(lead.token, 'POST', '/tasks', 
 
 before(async () => {
   h = await start('scrum-trash-test-')
-  const make = async (email, name, roles, extra = {}) => {
+  // Invited with their roles (cli.js approve, inside h.signup): a new
+  // profile takes its roles from the invitation, not from the request.
+  // A team login's team comes from its address (teamNNNN@teams.radical).
+  const make = async (email, name, roles) => {
     const who = await h.signup(email, roles)
-    const r = await h.rest(who.token, 'POST', '/profiles', { body: { id: who.id, display_name: name, function_tags: roles ? roles.split(',') : [], authority_tier: 'teammate', ...extra } })
+    const r = await h.rest(who.token, 'POST', '/profiles', { body: { id: who.id, display_name: name } })
     assert.equal(r.status, 201, name)
+    assert.deepEqual(r.body[0].function_tags, roles.split(','), `${name}'s roles come from the invitation`)
     return { ...who, name }
   }
   lead = await make('lead@example.org', 'Pat Lead', 'Co-Founder')
   pm = await make('pm@example.org', 'Paula PM', 'Project Manager')
   member = await make('member@example.org', 'Mo Member', 'Programming')
   team = await make('team9082@teams.radical', 'Team Login', 'Team')
-  visitor = await make('team1234@teams.radical', 'Visiting Team', 'Team', { team_number: '1234' })
+  visitor = await make('team1234@teams.radical', 'Visiting Team', 'Team')
 })
 after(() => h?.stop())
 

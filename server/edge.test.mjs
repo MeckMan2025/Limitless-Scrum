@@ -1,5 +1,6 @@
 // Edge cases for the per-table permission rules (profiles-rule.js,
-// invites-rule.js + readRules.js, attendanceRules.js, functions.js, sign-up),
+// invites-rule.js + readRules.js, attendanceRules.js, functions.js, sign-up,
+// pollRules.js, taskTrash.js, taskSignoff.js),
 // against a real server and a throwaway PostgreSQL. Each test asserts the
 // rule as it should hold; a failing test is a rule that didn't.
 //
@@ -352,4 +353,87 @@ test('polls: the Prefer trick, an on_conflict onto someone else\'s vote, a forge
   assert.equal((await h.rest(P.lead.token, 'DELETE', '/polls')).status, 400)
   assert.equal((await h.rest(P.member2.token, 'DELETE', '/poll_votes')).status, 400)
   assert.equal((await h.rest(P.lead.token, 'GET', `/polls?id=eq.${poll.id}`)).body[0].closed, false)
+})
+
+// ---- tasks (taskTrash.js, taskSignoff.js) ----------------------------------------------
+
+const newTask = async (title, extra = {}) => {
+  const r = await post(P.lead, '/tasks', { title, description: 'd', board_id: 'business', sides: ['business', 'software'], status: 'todo', ...extra })
+  assert.equal(r.status, 201, `task ${title}`)
+  return r.body[0]
+}
+const taskRow = async (id, trashed = false) =>
+  (await h.rest(P.lead.token, 'GET', `/tasks?id=eq.${id}${trashed ? '&deleted_at=not.is.null' : ''}`)).body[0]
+
+test('tasks: no Prefer variant or on_conflict column lands an upsert on a task in the Trash', async () => {
+  const t = await newTask('Edge trashed task')
+  assert.equal((await h.rest(P.lead.token, 'PATCH', `/tasks?id=eq.${t.id}`, { body: { deleted_at: 'now' } })).status, 200)
+  const before = await taskRow(t.id, true)
+  assert.ok(before?.deleted_at, 'it is in the Trash')
+  for (const [why, path, body, prefer] of [
+    ['merge on id', '/tasks', { id: t.id, title: 'Back from the dead' }, MERGE],
+    ['ignore on id', '/tasks', { id: t.id, title: 'Back from the dead' }, 'return=representation,resolution=ignore-duplicates'],
+    ['merge, with x-ignore-duplicates beside it', '/tasks', { id: t.id, title: 'Back from the dead' }, `${MERGE},x-ignore-duplicates`],
+    ['x-ignore-duplicates alone (a plain insert)', '/tasks', { id: t.id, title: 'Back from the dead' }, 'return=representation,x-ignore-duplicates'],
+    ['two resolutions', '/tasks', { id: t.id, title: 'Back from the dead' }, 'return=representation,resolution=merge-duplicates,resolution=ignore-duplicates'],
+    ['on_conflict=title', '/tasks?on_conflict=title', { title: 'Edge trashed task', status: 'done' }, MERGE],
+    ['on_conflict=title,board_id', '/tasks?on_conflict=title,board_id', { title: 'Edge trashed task', board_id: 'business', status: 'done' }, MERGE],
+  ]) {
+    const r = await post(P.member2, path, body, prefer)
+    assert.ok([400, 409].includes(r.status), `${why}: ${r.status}`)
+  }
+  assert.deepEqual(await taskRow(t.id, true), before, 'the trashed task is untouched')
+  assert.equal((await h.rest(P.member2.token, 'GET', `/tasks?id=eq.${t.id}`)).body.length, 0, 'and still hidden')
+})
+
+test('tasks: an upsert on_conflict=<another column> onto a live task keeps that task out of the Trash', async () => {
+  const t = await newTask('Edge live task')
+  const r = await post(P.member2, '/tasks?on_conflict=title', { title: 'Edge live task', status: '50', deleted_at: '2020-01-01T00:00:00Z', deleted_by: 'Pat Lead', deleted_by_id: P.lead.id }, MERGE)
+  assert.equal(r.status, 201)
+  const now = await taskRow(t.id)
+  assert.equal(now.id, t.id, 'it landed on the live task')
+  assert.equal(now.status, '50')
+  for (const k of ['deleted_at', 'deleted_by', 'deleted_by_id']) assert.equal(now[k] ?? null, null, k)
+})
+
+test('tasks: deleted_by can\'t be forged, on an edit or a trash', async () => {
+  const t = await newTask('Edge forged deleter')
+  assert.equal((await h.rest(P.member2.token, 'PATCH', `/tasks?id=eq.${t.id}`, { body: { deleted_by: 'Pat Lead', deleted_by_id: P.lead.id } })).status, 200)
+  const edited = await taskRow(t.id)
+  assert.equal(edited.deleted_by ?? null, null)
+  assert.equal(edited.deleted_by_id ?? null, null)
+  // A member can't trash; a lead's trash is stamped with the lead, whatever the body says.
+  assert.equal((await h.rest(P.member2.token, 'PATCH', `/tasks?id=eq.${t.id}`, { body: { deleted_at: 'now' } })).status, 403)
+  const r = await h.rest(P.pm.token, 'PATCH', `/tasks?id=eq.${t.id}`, { body: { deleted_at: '2020-01-01T00:00:00Z', deleted_by: 'Mia Member', deleted_by_id: P.member2.id } })
+  assert.equal(r.status, 200)
+  const trashed = await taskRow(t.id, true)
+  assert.equal(trashed.deleted_by, P.pm.name)
+  assert.equal(trashed.deleted_by_id, P.pm.id)
+  assert.notEqual(trashed.deleted_at, '2020-01-01T00:00:00Z', 'the server picks the time')
+  // Restore answers 204 unless the client asks for rows (Prefer parsed whole).
+  const back = await h.rest(P.pm.token, 'PATCH', `/tasks?id=eq.${t.id}&deleted_at=not.is.null`, { body: { deleted_at: null }, headers: { Prefer: 'x-return=representation' } })
+  assert.equal(back.status, 204)
+})
+
+test('tasks: done_signoffs can\'t be forged and no upsert completes a task', async () => {
+  const t = await newTask('Edge sign-off', { status: 'done' })
+  const forged = { business: { by: 'Rae Recorder', at: '2020-01-01' }, software: { by: 'Pat Lead', at: '2020-01-01' } }
+  for (const [why, path, body, prefer] of [
+    ['merge on id, completed', '/tasks', { id: t.id, status: 'completed', done_signoffs: forged }, MERGE],
+    ['merge on id, x-ignore-duplicates beside it', '/tasks', { id: t.id, status: 'completed', done_signoffs: forged }, `${MERGE},x-ignore-duplicates`],
+    ['on_conflict=title, completed', '/tasks?on_conflict=title', { title: 'Edge sign-off', status: 'completed', done_signoffs: forged }, MERGE],
+  ]) {
+    const r = await post(P.rec, path, body, prefer)
+    assert.ok([400, 409].includes(r.status), `${why}: ${r.status}`)
+  }
+  // Only the sign-offs, by id: ignored.
+  assert.equal((await h.rest(P.member2.token, 'PATCH', `/tasks?id=eq.${t.id}`, { body: { done_signoffs: forged } })).status, 200)
+  // An upsert that keeps it at 100% can't bring sign-offs along either.
+  assert.equal((await post(P.member2, '/tasks?on_conflict=title', { title: 'Edge sign-off', done_signoffs: forged }, MERGE)).status, 201)
+  const now = await taskRow(t.id)
+  assert.equal(now.status, 'done')
+  assert.deepEqual(now.done_signoffs ?? {}, {})
+  // A PATCH by more than one filter is not a sign-off either.
+  assert.equal((await h.rest(P.rec.token, 'PATCH', `/tasks?id=eq.${t.id}&title=eq.Edge%20sign-off`, { body: { status: 'completed' } })).status, 400)
+  assert.equal((await taskRow(t.id)).status, 'done')
 })

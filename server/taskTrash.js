@@ -20,7 +20,8 @@
 //   INSERT, so every board that listens for those already does the right thing.
 
 import { pool, readTable, lockTable, putRow, deleteRow, transaction } from './db.js'
-import { filterRows, looseEq } from '../src/lib/restQuery.js'
+import { filterRows } from '../src/lib/restQuery.js'
+import { parsePrefer, conflictColumns, upsertTarget } from './restWrite.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 import { publish } from './realtime.js'
 
@@ -72,12 +73,12 @@ export async function guardTasks(method, query, body, req, claims) {
       for (const k of STAMPS) delete row[k]
     }
     // An upsert can't land on a task in the Trash: that would edit it there and
-    // send it to every board as a live task. Same matching as rest.js.
-    const prefer = String(req.headers.prefer || '')
-    if (prefer.includes('resolution=merge-duplicates') || prefer.includes('resolution=ignore-duplicates')) {
-      const cols = (query.get('on_conflict') || 'id').split(',').map((c) => c.trim())
-      const trashed = (await readTable(pool, 'tasks')).filter((t) => t.deleted_at)
-      if (rows.some((row) => trashed.some((t) => cols.every((c) => row[c] !== undefined && looseEq(t[c], row[c]))))) {
+    // send it to every board as a live task. The row it lands on is the one
+    // rest.js picks (restWrite.js), out of every task, trashed or not.
+    if (parsePrefer(req.headers.prefer).upsert) {
+      const all = await readTable(pool, 'tasks')
+      const cols = conflictColumns(query)
+      if (rows.some((row) => all[upsertTarget('tasks', all, row, cols)]?.deleted_at)) {
         return refuse(409, 'That task is in the Trash. Restore it first.')
       }
     }
@@ -134,8 +135,7 @@ async function trashOrRestore(query, trash, req, claims) {
   })
   publish(changes)
   if (refused && !out.length) return refuse(403, refused)
-  const prefer = String(req.headers.prefer || '')
-  return prefer.includes('return=representation') ? json(200, out) : json(204, undefined)
+  return parsePrefer(req.headers.prefer).wantRows ? json(200, out) : json(204, undefined)
 }
 
 // Remove tasks that have been in the Trash for more than 30 days. Run at
