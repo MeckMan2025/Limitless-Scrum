@@ -19,7 +19,7 @@ const BLANK = { event_date: todayLocal(), event_name: '', members: '', team_hour
 
 export default function OutreachLog() {
   const { username } = useUser()
-  const { canOrganizeNotebook: isLead, myTeamNumber } = usePermissions()
+  const { canManageLogs: isLead, myTeamNumber } = usePermissions()
   // One rule for whose rows these are — see lib/teamScope.js.
   const SCOPE = teamScope(myTeamNumber)
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL

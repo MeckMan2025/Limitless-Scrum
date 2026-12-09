@@ -108,15 +108,12 @@ export function usePermissions() {
     canViewBoards: true,
     canViewOrgChart: !isGuest,
     canViewAIManual: true,
-    canViewScoutingData: true,
 
     // Teammate (non-guest, non-lead) — request-based workflow
     canRequestContent: !isGuest && !hasLeadTag && !isTeam,
     canRequestRoles: !isGuest && !hasLeadTag && !isTeam,
 
     // Teammate + Lead tags (non-guest)
-    canSubmitScouting: !isGuest,
-    canSubmitNotebook: !isGuest,
     canSelfCheckIn: !isGuest,
     // Chat is closed to everyone but co-founders for now.
     canUseChat: isCofounder,
@@ -132,10 +129,9 @@ export function usePermissions() {
     canAddTimelineNotes: hasLeadTag,
     canCommentTimeline: !isTeam && (hasAnyRole || hasLeadTag),
     canReviewRequests: hasLeadTag,
-    canDeleteScouting: hasLeadTag,
-    canReorderScoutingRanks: hasLeadTag,
     canPauseMuteChat: hasLeadTag,
-    canOrganizeNotebook: hasLeadTag,
+    // Leads see and tidy everyone's outreach and expense log rows.
+    canManageLogs: hasLeadTag,
     canApproveQuotes: hasLeadTag,
     canManageUsers: hasLeadTag,
     canAdminAccounts,
@@ -188,9 +184,6 @@ export function usePermissions() {
 
     // An Outreach member's Requests tab carries event requests and nothing else.
     outreachEventRequestsOnly: hasOutreachRole && !hasLeadTag,
-
-    // Nobody
-    canEditScouting: false,
 
     // Legacy compat
     role,

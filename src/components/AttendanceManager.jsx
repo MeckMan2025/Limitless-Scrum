@@ -51,11 +51,6 @@ export default function AttendanceManager({ onBack }) {
   // handler reads (state updates are async and a fast second tap would miss it).
   const creatingRef = useRef(false)
   const [creating, setCreating] = useState(false)
-  // Who wrote a notebook entry, by meeting date. Attendance follows the
-  // notebook: no entry means absent, an entry means present. Being late or
-  // leaving early never decides it on its own.
-  const [notebookByDate, setNotebookByDate] = useState({})
-  const [applyingRule, setApplyingRule] = useState(false)
   // Absence notices filed for the open session's date. noticesFor says which
   // date they were loaded for, so nothing acts on an empty list that simply
   // hasn't arrived yet.
@@ -75,18 +70,12 @@ export default function AttendanceManager({ onBack }) {
       fetch(`${REST_URL}/rest/v1/attendance_sessions?${SCOPE}&select=*&order=session_date.desc`, { headers }).then(r => r.ok ? r.json() : []),
       fetch(`${REST_URL}/rest/v1/attendance_records?${SCOPE}&select=*`, { headers }).then(r => r.ok ? r.json() : []),
       fetch(`${REST_URL}/rest/v1/profiles?${SCOPE}&select=display_name,authority_tier,function_tags,last_seen_at`, { headers }).then(r => r.ok ? r.json() : []),
-      // Finished entries only: an EN Helper entry with questions left doesn't
-      // count until they're answered (complete is true for every typed one).
-      fetch(`${REST_URL}/rest/v1/notebook_entries?${SCOPE}&complete=not.is.false&select=username,meeting_date`, { headers }).then(r => r.ok ? r.json() : []),
       loadStandingNotices(SCOPE),
-    ])).then(([s, r, p, n, st]) => {
+    ])).then(([s, r, p, st]) => {
       setSessions(s)
       setRecords(r)
       setProfiles(p)
       setStanding(st)
-      const by = {}
-      for (const e of n || []) (by[e.meeting_date] ||= new Set()).add(e.username)
-      setNotebookByDate(by)
     }).catch(() => {})
   }, [])
 
@@ -495,58 +484,6 @@ export default function AttendanceManager({ onBack }) {
       })()
     : []
 
-  // Marker on marked_by that means "this absence came from the rule, not from a
-  // person". Only those can be won back — if a lead marked you absent because
-  // you weren't there, writing an entry afterwards doesn't overturn them.
-  const RULE = 'notebook-rule'
-
-  const notebookDiff = (session) => {
-    if (!session) return { toAbsent: [], toPresent: [] }
-    const wrote = notebookByDate[session.session_date] || new Set()
-    const real = records.filter(r => r.session_id === session.id)
-    return {
-      toAbsent: real.filter(r => r.status === 'present' && !wrote.has(r.username)),
-      toPresent: real.filter(r => r.status === 'absent' && r.marked_by === RULE && wrote.has(r.username)),
-    }
-  }
-
-  const applyNotebookRule = async (session = selectedSession, quiet = false) => {
-    if (applyingRule || !session) return
-    const { toAbsent, toPresent } = notebookDiff(session)
-    if (toAbsent.length === 0 && toPresent.length === 0) return
-    setApplyingRule(true)
-    // Absences the rule creates are stamped with RULE so they stay reversible.
-    // Winning one back hands it to the person who applied it, so it can't be
-    // won back twice over.
-    const changed = new Map()
-    toAbsent.forEach(r => changed.set(r.id, ['absent', RULE]))
-    toPresent.forEach(r => changed.set(r.id, ['present', username]))
-    setRecords(prev => prev.map(r => changed.has(r.id)
-      ? { ...r, status: changed.get(r.id)[0], marked_by: changed.get(r.id)[1] } : r))
-    const patch = async (list, status, by) => {
-      if (list.length === 0) return
-      await fetch(`${REST_URL}/rest/v1/attendance_records?id=in.(${list.map(r => r.id).join(',')})`, {
-        method: 'PATCH', headers: REST_JSON,
-        body: JSON.stringify({ status, marked_by: by }),
-      })
-    }
-    try {
-      await Promise.all([patch(toAbsent, 'absent', RULE), patch(toPresent, 'present', username)])
-      if (!quiet) showFeedback([
-        toAbsent.length ? `${toAbsent.length} marked absent` : '',
-        toPresent.length ? `${toPresent.length} won back` : '',
-      ].filter(Boolean).join(' · '))
-    } catch (err) {
-      console.error('Failed to apply the notebook rule:', err)
-      showFeedback('Could not apply it — try again')
-    } finally {
-      setApplyingRule(false)
-    }
-  }
-
-  // The deadline is the end of the meeting day. Once a day is over, anyone
-  // without an entry for it is absent — so any past session a lead opens gets
-  // settled automatically. Today's is left alone; there's still time to write.
   // A missing absence_notices table (the SQL not run yet) just means no notices.
   const noticeDate = selectedSession?.session_date
   useEffect(() => {
@@ -604,22 +541,6 @@ export default function AttendanceManager({ onBack }) {
       setTiming(r, timingColumns(want))
     }
   }, [selectedSession, notices, noticesFor, standing, records, hasLeadTag]) // eslint-disable-line
-
-  const settledRef = useRef(false)
-  useEffect(() => {
-    if (settledRef.current || !hasLeadTag) return
-    if (sessions.length === 0 || records.length === 0) return
-    if (Object.keys(notebookByDate).length === 0) return
-    const today = todayStr()
-    const past = sessions.filter(s => s.session_date < today)
-    const pending = past.filter(s => {
-      const d = notebookDiff(s)
-      return d.toAbsent.length > 0 || d.toPresent.length > 0
-    })
-    if (pending.length === 0) return
-    settledRef.current = true
-    ;(async () => { for (const s of pending) await applyNotebookRule(s, true) })()
-  }, [sessions, records, notebookByDate, hasLeadTag]) // eslint-disable-line
 
   const getSessionSummary = (sessionId) => {
     const sr = records.filter(r => r.session_id === sessionId)
@@ -812,27 +733,6 @@ export default function AttendanceManager({ onBack }) {
               </p>
             </section>
           )}
-
-          {/* Today's session hasn't hit its deadline yet, so the rule is offered
-              rather than applied. Past days settle themselves on load. */}
-          {hasLeadTag && (() => {
-            const { toAbsent, toPresent } = notebookDiff(selectedSession)
-            if (toAbsent.length === 0 && toPresent.length === 0) return null
-            const bits = [
-              toAbsent.length ? `${toAbsent.length} without an entry → absent` : '',
-              toPresent.length ? `${toPresent.length} wrote one late → present` : '',
-            ].filter(Boolean).join(' · ')
-            return (
-              <button
-                onClick={() => applyNotebookRule()}
-                disabled={applyingRule}
-                className="w-full px-4 py-2.5 rounded-xl bg-brand-silver/30 hover:bg-brand-silver/50 disabled:opacity-50 transition-colors text-sm font-semibold text-gray-700 text-left"
-              >
-                {applyingRule ? 'Applying…' : 'Match attendance to the notebook'}
-                <span className="block text-xs font-normal text-gray-500 mt-0.5">{bits}</span>
-              </button>
-            )
-          })()}
 
           {hasLeadTag && selectedSession.session_date === todayStr() && (
             <BadgeScanInput onScanned={handleScanned} />

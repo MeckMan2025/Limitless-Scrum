@@ -88,10 +88,9 @@ async function computeStats(startAt, snapshot) {
   }
 
   // Time-windowed sources (these carry real timestamps).
-  const [ledgerDoc, requests, notebook] = await Promise.all([
+  const [ledgerDoc, requests] = await Promise.all([
     getDoc('finance_ledger'),
     getRows(`requests?select=type,status,created_at,reviewed_at&created_at=gte.${new Date(startAt).toISOString()}`),
-    getRows(`notebook_entries?select=id&created_at=gte.${new Date(startAt).toISOString()}`),
   ])
   const txns = (ledgerDoc?.transactions || []).filter(t => (t.at || 0) >= startAt && (t.at || 0) <= now)
   const purchases = txns.filter(t => t.kind === 'expense')
@@ -104,7 +103,6 @@ async function computeStats(startAt, snapshot) {
     attendancePct, presentCount, markedCount,
     purchases: purchases.length, spent, raised,
     requestsMade: (requests || []).length,
-    notebookEntries: (notebook || []).length,
     blockedAdded, blockedResolved, bugsAdded, bugsFixed, swTasksDone,
   }
 }
@@ -121,7 +119,6 @@ export function StatChips({ stats }) {
     stats.purchases > 0 && `🛒 ${stats.purchases} purchase${stats.purchases === 1 ? '' : 's'} (${money(stats.spent)})`,
     stats.raised > 0 && `📈 ${money(stats.raised)} raised`,
     stats.requestsMade > 0 && `📥 ${stats.requestsMade} request${stats.requestsMade === 1 ? '' : 's'} made`,
-    stats.notebookEntries > 0 && `📓 ${stats.notebookEntries} notebook entr${stats.notebookEntries === 1 ? 'y' : 'ies'}`,
     stats.blockedResolved > 0 && `🔓 ${stats.blockedResolved} blocker${stats.blockedResolved === 1 ? '' : 's'} resolved`,
     stats.blockedAdded > 0 && `🔴 ${stats.blockedAdded} new blocker${stats.blockedAdded === 1 ? '' : 's'}`,
     stats.bugsFixed > 0 && `🐛 ${stats.bugsFixed} bug${stats.bugsFixed === 1 ? '' : 's'} fixed`,

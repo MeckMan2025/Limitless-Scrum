@@ -122,7 +122,7 @@ const TAB_ACCESS = {
   'sw-design': 'teammate', 'sw-programming': 'teammate', 'sw-io': 'teammate', 'bug-tracker': 'teammate',
   'special-controls': 'teammate',
   'attendance': 'teammate', 'user-management': 'teammate', 'requests': 'teammate',
-  'logs-outreach': 'teammate', 'logs-expenses': 'teammate', 'logs-mentor': 'teammate',
+  'logs-outreach': 'teammate', 'logs-expenses': 'teammate',
 }
 
 const TIER_RANK = { guest: 0, teammate: 1, top: 2 }
@@ -189,7 +189,6 @@ const ATTENDANCE_TAB = { id: 'attendance', name: 'Attendance', type: 'attendance
 const LOG_TABS = [
   { id: 'logs-outreach', name: 'Outreach', type: 'logs' },
   { id: 'logs-expenses', name: 'Expenses', type: 'logs' },
-  { id: 'logs-mentor',   name: 'Mentor',   type: 'logs' },
 ]
 const USER_MGMT_TAB = { id: 'user-management', name: 'User Management', type: 'user-management' }
 const SPECIAL_TAB = { id: 'special-controls', name: 'Special Controls', type: 'special-controls' }
@@ -437,7 +436,10 @@ function App() {
   const [activeTab, setActiveTab] = useState(() => {
     const saved = localStorage.getItem('scrum-active-tab')
     // Clear removed tabs so users don't land on a dead page
-    const removed = ['announcements', 'quick-chat']
+    const removed = ['announcements', 'quick-chat',
+      // Removed in 1.3.0 and 1.3.2; unknown tabs would otherwise open as an empty board.
+      'notebook', 'scouting', 'pit-scouting', 'team-scouting-data', 'schedule', 'comp-day',
+      'data', 'team-growth', 'workshops', 'logs-mentor']
     if (saved && removed.includes(saved)) {
       localStorage.removeItem('scrum-active-tab')
       return 'home'

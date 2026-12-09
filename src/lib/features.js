@@ -16,7 +16,7 @@ export const FEATURES = [
   { key: 'home', label: 'Home dashboard', desc: 'The home page with goals, quick links and your tasks.', tabs: ['home'] },
   { key: 'calendar', label: 'Calendar', desc: 'Team calendar and events.', tabs: ['calendar'] },
   { key: 'attendance', label: 'Attendance', desc: 'Check-ins and attendance records.', tabs: ['attendance'] },
-  { key: 'logs', label: 'Logs', desc: 'Outreach, expense and mentor logs.', tabs: ['logs', 'logs-outreach', 'logs-expenses', 'logs-mentor', 'log-reach'] },
+  { key: 'logs', label: 'Logs', desc: 'Outreach and expense logs.', tabs: ['logs', 'logs-outreach', 'logs-expenses', 'log-reach'] },
   { key: 'specialControls', label: 'Special Controls & role pages', desc: 'Lead controls and the business, comms, hardware and software pages.',
     tabs: ['special-controls', 'unfinished-tabs', 'portfolio', 'budget-tracker', 'fundraising', 'financial-history', 'expense-requests',
       'comms-announcements', 'content-studio', 'website-manager', 'marketing', 'hw-design', 'hw-fabrication', 'hw-assembly',

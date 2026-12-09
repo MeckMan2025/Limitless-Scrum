@@ -561,7 +561,7 @@ function UserManagement({ onViewProfile }) {
     e.preventDefault()
     if (!newTeamNumber.trim() || !newTeamName.trim() || !newTeamPassword.trim() || !newTeamLeague) return
     if (isHomeTeamNumber(newTeamNumber)) {
-      setTeamError(`${HOME_TEAM_NUMBER} is us. Team accounts are for visiting teams — add a Radical member from the Members tab instead.`)
+      setTeamError(`${HOME_TEAM_NUMBER} is us. Team accounts are for visiting teams — add a ${HOME_TEAM_NUMBER} member from the Members tab instead.`)
       return
     }
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(newTeamEmail.trim())) {

@@ -59,7 +59,7 @@ export default function ExpenseLog() {
   // whoever already deals with the money: a Finance role, the Business Lead,
   // or a full lead. Everyone else sees the state without being able to change
   // it, which is the point — you need to know whether it has been done.
-  const { canOrganizeNotebook: isLead, canViewFinanceTabs: canMarkSheet, myTeamNumber } = usePermissions()
+  const { canManageLogs: isLead, canViewFinanceTabs: canMarkSheet, myTeamNumber } = usePermissions()
   // One rule for whose rows these are — see lib/teamScope.js.
   const SCOPE = teamScope(myTeamNumber)
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL

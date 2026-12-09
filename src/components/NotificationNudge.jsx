@@ -114,7 +114,7 @@ export default function NotificationNudge() {
             <div className="px-4 pb-3">
               <div className="rounded-xl bg-gray-50 border border-gray-100 p-3">
                 <p className="text-xs font-semibold text-gray-600 mb-2">
-                  On iPhone, add ETS to your home screen first — Safari won't allow
+                  On iPhone, add Limitless Scrum to your home screen first — Safari won't allow
                   notifications until you do.
                 </p>
                 <ol className="space-y-1.5 text-xs text-gray-600">
@@ -128,7 +128,7 @@ export default function NotificationNudge() {
                   </li>
                   <li className="flex items-start gap-1.5">
                     <span className="font-bold text-gray-400">3.</span>
-                    <span>Open ETS from the new icon, then come back to this box and tap Allow</span>
+                    <span>Open Limitless Scrum from the new icon, then come back to this box and tap Allow</span>
                   </li>
                 </ol>
               </div>

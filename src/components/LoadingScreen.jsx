@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback } from 'react'
+import { HOME_TEAM_NUMBER } from '../data/team'
 
 function LoadingScreen({ onComplete }) {
   const [isVisible, setIsVisible] = useState(true)
@@ -113,7 +114,7 @@ function LoadingScreen({ onComplete }) {
         <i className="bee two" aria-hidden="true"><span>🐝</span></i>
 
         <p className="pre text-gray-400 tracking-[0.5em] text-xs sm:text-sm font-bold uppercase mb-2 ml-[0.5em]">
-          Everything That's
+          Limitless
         </p>
 
         <h1 className="scrum text-[20vw] sm:text-9xl font-black leading-none">
@@ -122,7 +123,7 @@ function LoadingScreen({ onComplete }) {
         </h1>
 
         <p className="sub text-gray-400 tracking-[0.3em] text-xs sm:text-sm font-bold uppercase mt-4">
-          Limitless Scrum · FRC
+          FRC Team {HOME_TEAM_NUMBER}
         </p>
 
         <div className="cta absolute bottom-14 left-1/2 -translate-x-1/2">
