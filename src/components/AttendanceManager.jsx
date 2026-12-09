@@ -30,7 +30,10 @@ const STATUS_COLORS = {
 
 export default function AttendanceManager({ onBack }) {
   const { username } = useUser()
-  const { hasLeadTag, myTeamNumber } = usePermissions()
+  // Taking attendance is for the Project Manager and Business Lead and their
+  // co-leads (lib/attendanceRoles.js); everyone else sees it read-only. The
+  // server refuses anyone else's writes too.
+  const { canRecordAttendance: canRecord, myTeamNumber } = usePermissions()
   // One rule for whose rows these are — see lib/teamScope.js.
   const SCOPE = teamScope(myTeamNumber)
 
@@ -166,7 +169,7 @@ export default function AttendanceManager({ onBack }) {
   }
 
   const handleTakeAttendance = async (forDate) => {
-    if (!hasLeadTag) return
+    if (!canRecord) return
     // Repeat taps used to each create their own session (12 duplicates for one
     // meeting), because the guard below ran before the awaits and the button
     // stayed live the whole time.
@@ -227,7 +230,7 @@ export default function AttendanceManager({ onBack }) {
   // in a hurry. on_time is deliberately left alone: whether they told us in
   // time is a fact about when they filed, not something to be edited after.
   const patchNotice = async (notice, fields) => {
-    if (!hasLeadTag) return
+    if (!canRecord) return
     setNotices(prev => prev.map(n => n.id === notice.id ? { ...n, ...fields } : n))
     try {
       await fetch(`${REST_URL}/rest/v1/absence_notices?id=eq.${notice.id}`, {
@@ -239,7 +242,7 @@ export default function AttendanceManager({ onBack }) {
   }
 
   const deleteNotice = async (notice) => {
-    if (!hasLeadTag) return
+    if (!canRecord) return
     if (!window.confirm(`Remove ${notice.username}'s notice for this meeting?`)) return
     setNotices(prev => prev.filter(n => n.id !== notice.id))
     try {
@@ -252,7 +255,7 @@ export default function AttendanceManager({ onBack }) {
   }
 
   const setExcused = async (record, excused) => {
-    if (!hasLeadTag) return
+    if (!canRecord) return
     const status = excused ? 'excused' : 'absent'
     setRecords(prev => prev.map(r => r.id === record.id ? { ...r, status, marked_by: username } : r))
     try {
@@ -269,7 +272,7 @@ export default function AttendanceManager({ onBack }) {
   // once; the server catches up, and other open apps hear about it through
   // the records channel above.
   const setTiming = async (record, patch) => {
-    if (!hasLeadTag || !record || record.virtual) return
+    if (!canRecord || !record || record.virtual) return
     setRecords(prev => prev.map(r => r.id === record.id ? applyTimingPatch(r, patch) : r))
     try {
       await saveRecordTiming(record.id, patch)
@@ -280,7 +283,7 @@ export default function AttendanceManager({ onBack }) {
 
   // How long this meeting ran. Blank goes back to the usual length for the day.
   const setSessionDurationMin = async (session, min) => {
-    if (!hasLeadTag || !session) return
+    if (!canRecord || !session) return
     const duration_min = Number(min) > 0 ? Math.round(Number(min)) : null
     setSessions(prev => prev.map(s => s.id === session.id ? { ...s, duration_min } : s))
     setSelectedSession(prev => prev?.id === session.id ? { ...prev, duration_min } : prev)
@@ -294,7 +297,7 @@ export default function AttendanceManager({ onBack }) {
   // A standing notice is the person's own to keep or drop, but a lead can
   // clear one that no longer applies.
   const deleteStanding = async (s) => {
-    if (!hasLeadTag) return
+    if (!canRecord) return
     if (!window.confirm(`Remove ${s.username}'s standing notice for every ${WEEKDAY_NAMES[s.weekday]}?`)) return
     setStanding(prev => prev.filter(x => x.id !== s.id))
     try {
@@ -307,7 +310,7 @@ export default function AttendanceManager({ onBack }) {
   }
 
   const setReason = async (record, text) => {
-    if (!hasLeadTag) return
+    if (!canRecord) return
     setRecords(prev => prev.map(r => r.id === record.id ? { ...r, reason: text } : r))
     try {
       await fetch(`${REST_URL}/rest/v1/attendance_records?id=eq.${record.id}`, {
@@ -320,7 +323,7 @@ export default function AttendanceManager({ onBack }) {
   }
 
   const handleChangeDate = async (nextDate) => {
-    if (!hasLeadTag) return
+    if (!canRecord) return
     if (!nextDate || !selectedSession || nextDate === selectedSession.session_date) return
     // Two sessions on one day would count everybody twice.
     const clash = sessions.find(s => s.id !== selectedSession.id && s.session_date === nextDate)
@@ -350,7 +353,7 @@ export default function AttendanceManager({ onBack }) {
   }
 
   const handleDeleteSession = async (sessionId) => {
-    if (!hasLeadTag) return
+    if (!canRecord) return
     if (!window.confirm('Delete this attendance session? This cannot be undone.')) return
     setSessions(prev => prev.filter(s => s.id !== sessionId))
     setRecords(prev => prev.filter(r => r.session_id !== sessionId))
@@ -368,7 +371,7 @@ export default function AttendanceManager({ onBack }) {
   }
 
   const handleToggleStatus = async (record) => {
-    if (!hasLeadTag) return
+    if (!canRecord) return
     // A "no record" placeholder (member added after this meeting) has no DB row
     // yet — the first tap creates one, marked present, then it cycles normally.
     if (record.virtual) {
@@ -523,7 +526,7 @@ export default function AttendanceManager({ onBack }) {
   // hadn't arrived yet.
   const appliedRef = useRef(new Set())
   useEffect(() => {
-    if (!selectedSession || !hasLeadTag) return
+    if (!selectedSession || !canRecord) return
     if (noticesFor !== selectedSession.session_date) return
     const sid = selectedSession.id
     const date = selectedSession.session_date
@@ -540,7 +543,7 @@ export default function AttendanceManager({ onBack }) {
       if (timingTouched(r)) continue
       setTiming(r, timingColumns(want))
     }
-  }, [selectedSession, notices, noticesFor, standing, records, hasLeadTag]) // eslint-disable-line
+  }, [selectedSession, notices, noticesFor, standing, records, canRecord]) // eslint-disable-line
 
   const getSessionSummary = (sessionId) => {
     const sr = records.filter(r => r.session_id === sessionId)
@@ -557,10 +560,10 @@ export default function AttendanceManager({ onBack }) {
       : [...prev, record])
   }
 
-  if (mode === 'kiosk' && hasLeadTag) {
+  if (mode === 'kiosk' && canRecord) {
     return <BadgeKiosk onExit={() => setMode('list')} onScanned={handleScanned} />
   }
-  if (mode === 'badges' && hasLeadTag) {
+  if (mode === 'badges' && canRecord) {
     return <BadgeAssign onBack={() => setMode('list')} />
   }
 
@@ -584,7 +587,7 @@ export default function AttendanceManager({ onBack }) {
 
           <div className="flex items-center justify-between">
             <div>
-              {editing && hasLeadTag ? (
+              {editing && canRecord ? (
                 <>
                   <input
                     type="date"
@@ -605,9 +608,8 @@ export default function AttendanceManager({ onBack }) {
                 </>
               )}
             </div>
-            {/* Anyone can read a session; changing one is for leads and
-                co-leads. hasLeadTag already covers every Co- role. */}
-            {hasLeadTag && (
+            {/* Anyone can read a session; changing one is for the recorders. */}
+            {canRecord && (
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setEditing(!editing)}
@@ -654,7 +656,7 @@ export default function AttendanceManager({ onBack }) {
                           return (
                             <span className="ml-1.5 font-normal text-[11px] text-amber-700">
                               · marked present
-                              {editing && hasLeadTag && (
+                              {editing && canRecord && (
                                 <button
                                   onClick={() => setExcused(rec, !!n.on_time)}
                                   className="ml-1 px-1.5 py-0.5 rounded bg-amber-100 hover:bg-amber-200 font-semibold"
@@ -675,7 +677,7 @@ export default function AttendanceManager({ onBack }) {
                             + (n.early_min ? ` · left ${n.early_min} min early` : '')
                           : 'out for the meeting'}
                       </p>
-                      {editing && hasLeadTag ? (
+                      {editing && canRecord ? (
                         <div className="space-y-1 mt-0.5">
                           {n.kind === 'partial' && (
                             <div className="flex items-center gap-1">
@@ -719,7 +721,7 @@ export default function AttendanceManager({ onBack }) {
                           : 'out for the meeting'}
                       </p>
                       <p className="text-gray-400 break-words">{s.reason}</p>
-                      {editing && hasLeadTag && (
+                      {editing && canRecord && (
                         <button onClick={() => deleteStanding(s)}
                           className="text-[11px] text-gray-400 hover:text-red-500">Remove</button>
                       )}
@@ -729,12 +731,12 @@ export default function AttendanceManager({ onBack }) {
               </div>
               <p className="text-[11px] text-gray-400 mt-2 pt-2 border-t border-gray-100">
                 Minutes from a notice are written on the person's record when the meeting starts; a late notice counts absent.
-                {editing && hasLeadTag && ' Edit mode: you can correct times and reasons here.'}
+                {editing && canRecord && ' Edit mode: you can correct times and reasons here.'}
               </p>
             </section>
           )}
 
-          {hasLeadTag && selectedSession.session_date === todayStr() && (
+          {canRecord && selectedSession.session_date === todayStr() && (
             <BadgeScanInput onScanned={handleScanned} />
           )}
 
@@ -748,7 +750,7 @@ export default function AttendanceManager({ onBack }) {
                 key={`${selectedSession.id}:${selectedSession.duration_min ?? ''}`}
                 type="number" min="1"
                 defaultValue={sessionDuration(selectedSession)}
-                disabled={!hasLeadTag || !editing}
+                disabled={!canRecord || !editing}
                 onBlur={e => {
                   if (Number(e.target.value) !== sessionDuration(selectedSession)) setSessionDurationMin(selectedSession, e.target.value)
                 }}
@@ -906,7 +908,7 @@ export default function AttendanceManager({ onBack }) {
           <div className="text-center text-green-600 font-medium animate-pulse text-sm">{feedback}</div>
         )}
 
-        {hasLeadTag && (
+        {canRecord && (
           <button
             onClick={() => handleTakeAttendance()}
             disabled={creating}
@@ -922,10 +924,10 @@ export default function AttendanceManager({ onBack }) {
               ? `${online.length} online: ${online.map(p => p.display_name).join(', ')}`
               : 'No users detected online yet'
           })()}
-          {' — '}leads can edit after.
+          {' — '}the Project Manager and Business Lead can edit after.
         </p>
 
-        {hasLeadTag && (
+        {canRecord && (
           <div className="grid grid-cols-2 gap-2">
             <button
               onClick={() => setMode('kiosk')}
@@ -941,7 +943,7 @@ export default function AttendanceManager({ onBack }) {
             </button>
           </div>
         )}
-        {hasLeadTag && <BadgeScanInput onScanned={handleScanned} />}
+        {canRecord && <BadgeScanInput onScanned={handleScanned} />}
 
         {sessions.length === 0 ? (
           <p className="text-sm text-gray-400 text-center py-8">No attendance sessions yet.</p>

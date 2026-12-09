@@ -2,8 +2,9 @@ import { useState, useEffect } from 'react'
 import { X } from 'lucide-react'
 import BadgeScanInput from './BadgeScanInput'
 
-// The laptop at the door. A lead signs in, opens this, and walks away; people
-// scan their badges as they arrive. The scan box keeps hold of focus so the
+// The laptop at the door. Someone who takes attendance (the Project Manager,
+// the Business Lead or a co-lead) signs in, opens this, and walks away; people
+// scan their badges as they arrive, and every scan is saved as theirs. The scan box keeps hold of focus so the
 // scanner's keystrokes always land in it.
 export default function BadgeKiosk({ onExit, onScanned }) {
   const [now, setNow] = useState(new Date())

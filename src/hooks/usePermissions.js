@@ -1,6 +1,7 @@
 import { useUser } from '../contexts/UserContext'
 import { isHomeTeamNumber } from '../data/team'
 import { PERMANENT_COFOUNDERS } from '../lib/cofounders'
+import { hasRecordingRole } from '../lib/attendanceRoles'
 
 const LEAD_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
   'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
@@ -114,7 +115,6 @@ export function usePermissions() {
     canRequestRoles: !isGuest && !hasLeadTag && !isTeam,
 
     // Teammate + Lead tags (non-guest)
-    canSelfCheckIn: !isGuest,
     // Chat is closed to everyone but co-founders for now.
     canUseChat: isCofounder,
     canDeleteOwnMessages: !isGuest,
@@ -147,7 +147,10 @@ export function usePermissions() {
     canDeleteAnyMessage: hasLeadTag,
     canChangeRoles: hasLeadTag,
     canViewAllAttendance: hasLeadTag,
-    canOverrideAttendance: hasLeadTag,
+    // Taking and changing attendance is narrower than seeing it: the Project
+    // Manager and Business Lead and their co-leads (lib/attendanceRoles.js).
+    canRecordAttendance: hasRecordingRole(functionTags),
+    canOverrideAttendance: hasRecordingRole(functionTags),
 
     // The team's Co-Founders (see lib/cofounders.js). What they approve goes
     // to the suggestion agent.

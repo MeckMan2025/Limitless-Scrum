@@ -118,6 +118,23 @@ async function adminResetPassword(who, body) {
   return { status: 200, body: { success: true } }
 }
 
+// A removed member's attendance goes with them. It used to be deleted from the
+// browser, but only the attendance takers may write those rows, and the person
+// removing an account is often someone else.
+async function purgeAttendance(profile) {
+  if (!profile?.display_name) return
+  const team = String(profile.team_number || '').trim()
+  const mine = (r) => r.username === profile.display_name
+    && (team && team !== HOME_TEAM_NUMBER ? String(r.team_number || '') === team : !r.team_number)
+  const gone = await transaction(async (db) => {
+    await lockTable(db, 'attendance_records')
+    const rows = (await readTable(db, 'attendance_records', new URLSearchParams({ username: `eq.${profile.display_name}` }))).filter(mine)
+    for (const r of rows) await deleteRow(db, 'attendance_records', r.id)
+    return rows
+  })
+  publish(gone.map((r) => ({ table: 'attendance_records', type: 'DELETE', old_record: r })))
+}
+
 async function adminDeleteUser(who, caller, body) {
   const { userId } = body || {}
   if (!userId) return fail(400, 'userId is required')
@@ -130,6 +147,7 @@ async function adminDeleteUser(who, caller, body) {
   if (old) {
     await transaction(async (db) => { await lockTable(db, 'profiles'); await deleteRow(db, 'profiles', userId) })
     publish([{ table: 'profiles', type: 'DELETE', old_record: old }])
+    await purgeAttendance(old)
   }
   return { status: 200, body: { success: true, email: user?.email ?? null } }
 }

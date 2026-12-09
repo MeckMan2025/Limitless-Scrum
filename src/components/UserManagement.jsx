@@ -977,14 +977,14 @@ function UserManagement({ onViewProfile }) {
       if (wlRow) handleRemoveEmail(wlRow.id)
 
       // Purge the person's data everywhere else so nothing keeps showing a
-      // removed member: attendance, cleanup duties, notifications, push subs.
+      // removed member: cleanup duties, notifications, push subs. (Their
+      // attendance is removed by admin-delete-user on the server.)
       // Their open tasks go to Up for Grabs instead of a dangling name.
       // Best-effort — the account itself is already gone.
       const gone = deleteTarget.display_name
       const purgeHeaders = restHeaders({ 'Content-Type': 'application/json' })
       const enc = encodeURIComponent(gone)
       Promise.allSettled([
-        fetch(`${supabaseUrl}/rest/v1/attendance_records?username=eq.${enc}`, { method: 'DELETE', headers: purgeHeaders }),
         fetch(`${supabaseUrl}/rest/v1/cleanup_assignments?assigned_username=eq.${enc}`, { method: 'DELETE', headers: purgeHeaders }),
         fetch(`${supabaseUrl}/rest/v1/notifications?user_id=eq.${deleteTarget.id}`, { method: 'DELETE', headers: purgeHeaders }),
         fetch(`${supabaseUrl}/rest/v1/push_subscriptions?user_id=eq.${deleteTarget.id}`, { method: 'DELETE', headers: purgeHeaders }),

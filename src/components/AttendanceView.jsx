@@ -5,8 +5,8 @@ import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { onlyMyTeam, teamScope } from '../lib/teamScope'
 import AbsenceNotice from './AbsenceNotice'
+import AttendanceGrid from './AttendanceGrid'
 import NotificationBell from './NotificationBell'
-import { Download } from 'lucide-react'
 import { ArrowLeft, ChevronRight, CalendarDays, CalendarX } from 'lucide-react'
 import { presencePct, timingLabel } from '../lib/attendanceTiming'
 import { excludedAttName, excludedNamesFrom } from '../lib/attendanceRoster'
@@ -56,7 +56,7 @@ function TrendChart({ points, color = '#6366f1' }) {
 export default function AttendanceView({ onOpenSessions }) {
   const [noticeOpen, setNoticeOpen] = useState(false)
   const { username } = useUser()
-  const { canViewAllAttendance, canViewOwnAttendance, hasLeadTag, myTeamNumber } = usePermissions()
+  const { canViewAllAttendance, canViewOwnAttendance, canRecordAttendance, myTeamNumber } = usePermissions()
   // One rule for whose rows these are — see lib/teamScope.js.
   const SCOPE = teamScope(myTeamNumber)
 
@@ -80,7 +80,7 @@ export default function AttendanceView({ onOpenSessions }) {
       // All records are loaded so everyone can see the team-average trend;
       // individual names/rates stay gated to leads in the Team Overview list.
       fetch(`${REST_URL}/rest/v1/attendance_records?${SCOPE}&select=*`, { headers }).then(r => r.ok ? r.json() : []),
-      fetch(`${REST_URL}/rest/v1/profiles?${SCOPE}&select=display_name,function_tags`, { headers }).then(r => r.ok ? r.json() : []),
+      fetch(`${REST_URL}/rest/v1/profiles?${SCOPE}&select=display_name,function_tags,authority_tier`, { headers }).then(r => r.ok ? r.json() : []),
     ])).then(([s, r, p]) => {
       setSessions(s)
       setRecords(r)
@@ -136,20 +136,6 @@ export default function AttendanceView({ onOpenSessions }) {
   const myPresent = myRecords.filter(r => r.status === 'present').length
   const myExcused = myRecords.filter(r => r.status === 'excused').length
   const myAttendanceRate = rateFor(username)
-
-  // Team stats (leads only) — mentors, coaches, teams and ETS are excluded
-  const teamStats = canViewAllAttendance ? (() => {
-    const byUser = {}
-    records.forEach(r => {
-      if (isExcluded(r.username)) return
-      if (!byUser[r.username]) byUser[r.username] = { present: 0, absent: 0, excused: 0, total: 0 }
-      byUser[r.username][r.status] = (byUser[r.username][r.status] || 0) + 1
-      byUser[r.username].total++
-    })
-    return Object.entries(byUser)
-      .map(([name, stats]) => ({ name, ...stats, rate: rateFor(name) }))
-      .sort((a, b) => b.rate - a.rate)
-  })() : []
 
   // Per-user session breakdown
   if (selectedUser) {
@@ -220,32 +206,6 @@ export default function AttendanceView({ onOpenSessions }) {
     )
   }
 
-  const exportCSV = () => {
-    const byId = Object.fromEntries(sessions.map(s => [s.id, s]))
-    const rows = [...records]
-      .map(r => ({
-        date: byId[r.session_id]?.session_date || '',
-        session: byId[r.session_id]?.notes || '',
-        name: r.username,
-        status: r.status,
-        markedBy: r.marked_by || '',
-      }))
-      .sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name))
-
-    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
-    const csv = [
-      ['Date', 'Session', 'Name', 'Status', 'Marked by'].join(','),
-      ...rows.map(r => [r.date, r.session, r.name, r.status, r.markedBy].map(esc).join(',')),
-    ].join('\n')
-
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `attendance-${new Date().toISOString().split('T')[0]}.csv`
-    a.click()
-    URL.revokeObjectURL(url)
-  }
-
   return (
     <div className="flex-1 flex flex-col min-w-0">
       <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
@@ -254,29 +214,19 @@ export default function AttendanceView({ onOpenSessions }) {
             <h1 className="text-xl font-bold bg-gradient-to-r from-brand-blue-dark via-brand-silver-dark to-brand-yellow-dark bg-clip-text text-transparent">
               Attendance
             </h1>
-            <p className="text-sm text-gray-300">Track your meeting attendance</p>
+            <p className="text-sm text-gray-300">{canViewAllAttendance ? "The team's meeting attendance" : 'Your meeting attendance'}</p>
           </div>
           <div className="flex items-center gap-2 text-gray-200">
-            {/* Always shown, next to the bell — hiding it when there's no data
-                just made it look missing. Disabled when there's nothing to send. */}
-            <button
-              onClick={exportCSV}
-              disabled={records.length === 0}
-              title={records.length === 0 ? 'No attendance recorded yet' : 'Download attendance as CSV'}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand-yellow hover:bg-brand-yellow-dark disabled:opacity-40 disabled:hover:bg-brand-yellow text-gray-100 transition-colors"
-            >
-              <Download size={13} /> Export
-            </button>
             <NotificationBell />
           </div>
         </div>
       </header>
 
       <div className="flex-1 p-4 overflow-y-auto">
-        <div className="max-w-lg mx-auto space-y-6">
-
+        <div className="max-w-6xl mx-auto space-y-6">
+          <div className="grid gap-4 md:grid-cols-2 items-start">
           {/* The meeting sessions themselves. Everyone can look; the buttons
-              that change anything are lead-only inside that screen. */}
+              that change anything are for the attendance takers. */}
           <button
             onClick={() => onOpenSessions?.()}
             className="w-full bg-white rounded-2xl p-4 shadow-sm hover:shadow-md transition-all text-left flex items-center gap-3"
@@ -285,7 +235,7 @@ export default function AttendanceView({ onOpenSessions }) {
             <div className="flex-1 min-w-0">
               <p className="font-semibold text-gray-700 text-sm">Meeting sessions</p>
               <p className="text-xs text-gray-400">
-                {sessions.length} logged · {hasLeadTag ? 'you can take and edit attendance' : 'view only'}
+                {sessions.length} logged · {canRecordAttendance ? 'take attendance and correct a meeting' : 'view only'}
               </p>
             </div>
             <ChevronRight size={16} className="text-gray-300 shrink-0" />
@@ -314,6 +264,21 @@ export default function AttendanceView({ onOpenSessions }) {
             )}
           </section>
 
+          </div>
+
+          <AttendanceGrid
+            sessions={sessions}
+            records={records}
+            profiles={profiles}
+            setRecords={setRecords}
+            username={username}
+            myTeamNumber={myTeamNumber}
+            viewAll={canViewAllAttendance}
+            canRecord={canRecordAttendance}
+            onOpenPerson={setSelectedUser}
+          />
+
+          <div className="grid gap-4 md:grid-cols-3 items-start">
           {/* Personal Stats Card */}
           {canViewOwnAttendance && (
             <div className="bg-white rounded-2xl p-5 shadow-sm space-y-3">
@@ -345,36 +310,6 @@ export default function AttendanceView({ onOpenSessions }) {
             </div>
           )}
 
-          {/* Personal History */}
-          <div className="space-y-2">
-            <h3 className="text-sm font-semibold text-gray-500">Your History</h3>
-            {sessions.length === 0 ? (
-              <p className="text-sm text-gray-400 text-center py-6">No attendance sessions yet.</p>
-            ) : (
-              sessions.map(s => {
-                const myRecord = myRecords.find(r => r.session_id === s.id)
-                const status = myRecord ? myRecord.status : 'no record'
-                const colorClass = STATUS_COLORS[status] || 'bg-gray-100 text-gray-400'
-                const pct = presencePct(myRecord, s)
-                const tag = timingLabel(myRecord)
-                return (
-                  <div key={s.id} className="bg-white rounded-xl p-3 shadow-sm flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <span className="text-sm text-gray-700">
-                        {new Date(s.session_date + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
-                      </span>
-                      {status === 'present' && tag && <div className="text-[11px] text-gray-400">{tag}</div>}
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {status === 'present' && <span className={`text-xs font-bold ${pct >= 80 ? 'text-green-600' : pct >= 50 ? 'text-yellow-600' : 'text-red-500'}`}>{pct}%</span>}
-                      <span className={`px-3 py-1 rounded-full text-xs font-semibold ${colorClass}`}>{status}</span>
-                    </div>
-                  </div>
-                )
-              })
-            )}
-          </div>
-
           {/* Team Trend — visible to everyone (aggregate average, no names) */}
           {sessions.length >= 1 && (
             <div className="bg-white rounded-2xl p-4 shadow-sm">
@@ -390,38 +325,7 @@ export default function AttendanceView({ onOpenSessions }) {
             </div>
           )}
 
-          {/* Lead-only Team Overview */}
-          {canViewAllAttendance && (
-            <div className="space-y-2">
-              <h3 className="text-sm font-semibold text-gray-500">Team Overview</h3>
-              {teamStats.length === 0 ? (
-                <p className="text-sm text-gray-400 text-center py-4">No records yet.</p>
-              ) : (
-                teamStats.map(u => (
-                  <button
-                    key={u.name}
-                    onClick={() => setSelectedUser(u.name)}
-                    className="w-full bg-white rounded-xl p-3 shadow-sm hover:shadow-md transition-all flex items-center justify-between text-left"
-                  >
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-gray-700 truncate">{u.name}</span>
-                        <span className={`text-xs font-semibold ${u.rate >= 80 ? 'text-green-600' : u.rate >= 50 ? 'text-yellow-600' : 'text-red-500'}`}>
-                          {u.rate}%
-                        </span>
-                      </div>
-                      <div className="flex gap-3 text-xs text-gray-400 mt-0.5">
-                        <span>{u.present}P</span>
-                        <span>{u.absent}A</span>
-                        {u.excused > 0 && <span>{u.excused}E</span>}
-                      </div>
-                    </div>
-                    <ChevronRight size={14} className="text-gray-300 shrink-0" />
-                  </button>
-                ))
-              )}
-            </div>
-          )}
+          </div>
         </div>
       </div>
     </div>
