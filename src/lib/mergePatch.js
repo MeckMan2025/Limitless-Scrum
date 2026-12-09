@@ -15,7 +15,12 @@
 //   browser still running the old code sends), is merged by id: its items go
 //   in, and items it leaves out stay. An item only ever goes when a patch
 //   says null for it, so an out-of-date copy can't wipe anyone's items.
-// - Any other value (true, 'x', a list of strings) replaces what was there.
+// - A list of distinct strings or numbers (the comms board's promoted ids)
+//   can be changed by what goes in and out:
+//     { promoted: { $add: ['d4'], $remove: ['d1'] } }
+//   so two people promoting at once both count. Order is kept; new ones go
+//   at the end. A whole list still replaces it (the old code).
+// - Any other value (true, 'x', a whole list) replaces what was there.
 //
 // diffPatch(before, after) is the other half: the patch that takes `before`
 // to `after`, sending only what changed. The hooks use it, so a screen can
@@ -25,6 +30,10 @@ const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const hasId = (v) => isPlain(v) && (typeof v.id === 'string' || typeof v.id === 'number')
 export const isItemList = (v) => Array.isArray(v) && v.every(hasId)
 const isItemsPatch = (v) => isPlain(v) && Object.keys(v).length === 1 && isPlain(v.$items)
+const isPrimitive = (v) => typeof v === 'string' || typeof v === 'number'
+const isSet = (v) => Array.isArray(v) && v.every(isPrimitive) && new Set(v).size === v.length
+const isSetPatch = (v) => isPlain(v) && Object.keys(v).length > 0
+  && Object.keys(v).every((k) => (k === '$add' || k === '$remove') && Array.isArray(v[k]) && v[k].every(isPrimitive))
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
 function putItems(list, entries) {
@@ -40,8 +49,15 @@ function putItems(list, entries) {
   return out
 }
 
+function putSet(list, { $add = [], $remove = [] }) {
+  const out = (Array.isArray(list) ? list : []).filter((x) => !$remove.includes(x))
+  for (const x of $add) if (!out.includes(x)) out.push(x)
+  return out
+}
+
 export function mergePatch(target, patch) {
   if (isItemsPatch(patch)) return putItems(target, Object.entries(patch.$items))
+  if (isSetPatch(patch)) return putSet(target, patch)
   if (isItemList(patch) && isItemList(target)) return putItems(target, patch.map((x) => [x.id, x]))
   if (!isPlain(patch)) return patch
   const out = isPlain(target) ? { ...target } : {}
@@ -65,6 +81,13 @@ export function diffPatch(before, after) {
       for (const x of v) if (!same(was.get(String(x.id)), x)) items[x.id] = x
       for (const id of was.keys()) if (!v.some((x) => String(x.id) === id)) items[id] = null
       patch[k] = { $items: items }
+    } else if (isSet(v) && isSet(old) && (v.length || old.length)) {
+      const set = {}
+      const add = v.filter((x) => !old.includes(x)), remove = old.filter((x) => !v.includes(x))
+      if (add.length) set.$add = add
+      if (remove.length) set.$remove = remove
+      // Only a change of order: send the list.
+      patch[k] = Object.keys(set).length ? set : v
     } else if (isPlain(v) && isPlain(old)) patch[k] = diffPatch(old, v)
     else patch[k] = v
   }

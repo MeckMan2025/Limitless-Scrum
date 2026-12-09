@@ -133,6 +133,16 @@ test('lists of items: one at a time, and an old full copy never removes anything
   assert.deepEqual(diffPatch({ list: [item('a'), item('b')] }, { list: [item('a'), item('b', { done: true })] }), { list: { $items: { b: item('b', { done: true }) } } }, 'sends only the changed item')
 })
 
+test("comms promoted ids: two people promoting at once both count", async () => {
+  assert.deepEqual(mergePatch({ promoted: ['a', 'b'] }, { promoted: { $add: ['c'], $remove: ['a'] } }), { promoted: ['b', 'c'] })
+  assert.deepEqual(diffPatch({ promoted: ['a', 'b'] }, { promoted: ['b', 'c'] }), { promoted: { $add: ['c'], $remove: ['a'] } })
+  assert.deepEqual(diffPatch({ promoted: ['a', 'b'] }, { promoted: ['b', 'a'] }), { promoted: ['b', 'a'] }, 'a new order goes whole')
+  assert.equal((await save(lead, { promoted: ['d1'] }, 'comms_board')).status, 201)
+  const r = await Promise.all([save(lead, { promoted: { $add: ['d2'] } }, 'comms_board'), save(pm, { promoted: { $add: ['d3'], $remove: ['d1'] } }, 'comms_board')])
+  assert.ok(r.every((x) => x.status === 201))
+  assert.deepEqual((await read('comms_board')).promoted.sort(), ['d2', 'd3'])
+})
+
 test('who writes each document: leads and the dashboard role; never guests or other teams', async () => {
   const cases = [
     ['finance_ledger', [lead, pm, finance], [member, cad]],
