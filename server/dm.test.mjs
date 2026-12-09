@@ -1,0 +1,288 @@
+// Direct messages (dm.js): who can read, send, mark read and delete, and who
+// gets them live. Against a real server and a throwaway PostgreSQL, the same
+// way as agent.test.mjs.
+//
+//   npm run test:server:db   (or: node --test server/dm.test.mjs)
+//
+// Needs PostgreSQL's initdb and pg_ctl (Homebrew postgresql@17 is found on its
+// own; otherwise put them on PATH or set PG_BIN) and `npm ci` in server/.
+// Everything lives in a fresh temporary folder that is removed afterwards.
+
+import { test, before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn, execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import net from 'node:net'
+
+const SERVER_DIR = dirname(fileURLToPath(import.meta.url))
+const PG_BIN = process.env.PG_BIN
+  || ['/opt/homebrew/opt/postgresql@17/bin', '/usr/local/opt/postgresql@17/bin', '/usr/lib/postgresql/17/bin']
+    .find((d) => existsSync(join(d, 'initdb')))
+  || ''
+const pgTool = (name) => (PG_BIN ? join(PG_BIN, name) : name)
+
+const freePort = () => new Promise((ok, fail) => {
+  const s = net.createServer()
+  s.on('error', fail)
+  s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)) })
+})
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+let dir, pgData, server, env, base, wsUrl
+// alice, bob, carol: the home team. vic: a visiting team's account.
+const people = {}
+
+function runCli(...args) {
+  return execFileSync(process.execPath, [join(SERVER_DIR, 'cli.js'), ...args], { env, encoding: 'utf8' })
+}
+
+async function api(method, path, { body, auth, headers = {} } = {}) {
+  const res = await fetch(`${base}/api${path}`, {
+    method,
+    headers: {
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(auth ? { Authorization: `Bearer ${auth}` } : {}),
+      ...headers,
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+  const text = await res.text()
+  let json = null
+  try { json = text ? JSON.parse(text) : null } catch { json = text }
+  return { status: res.status, body: json }
+}
+// As one of the test people.
+const as = (who) => (method, path, opts = {}) => api(method, `/rest/v1${path}`, {
+  auth: people[who].token, ...opts, headers: { Prefer: 'return=representation', ...(opts.headers || {}) },
+})
+const alice = as('alice'), bob = as('bob'), carol = as('carol'), vic = as('vic')
+const id = (who) => people[who].id
+const send = (from, to, body, extra = {}) => as(from)('POST', '/direct_messages', { body: { recipient_id: id(to), body, ...extra } })
+
+before(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'scrum-dm-test-'))
+  pgData = join(dir, 'pg')
+  const pgPort = await freePort()
+  execFileSync(pgTool('initdb'), ['-D', pgData, '-U', 'scrum', '--auth=trust', '-E', 'UTF8', '--no-locale'], { stdio: 'ignore' })
+  execFileSync(pgTool('pg_ctl'), [
+    '-D', pgData, '-l', join(dir, 'pg.log'), '-w',
+    '-o', `-p ${pgPort} -c listen_addresses=127.0.0.1 -c unix_socket_directories=${dir}`, 'start',
+  ], { stdio: 'ignore' })
+
+  const appPort = await freePort()
+  env = {
+    PATH: process.env.PATH, HOME: process.env.HOME,
+    PGHOST: '127.0.0.1', PGPORT: String(pgPort), PGUSER: 'scrum', PGDATABASE: 'postgres',
+    PORT: String(appPort), BASE_PATH_1: '/scrum',
+    UPLOAD_DIR: join(dir, 'uploads'), STORAGE_DIR: join(dir, 'uploads'),
+  }
+  base = `http://127.0.0.1:${appPort}/scrum`
+  wsUrl = `ws://127.0.0.1:${appPort}/scrum/api/realtime/v1`
+  server = spawn(process.execPath, [join(SERVER_DIR, 'index.js')], { env, stdio: ['ignore', 'ignore', 'pipe'] })
+  let errors = ''
+  server.stderr.on('data', (d) => { errors += d })
+  for (let i = 0; ; i++) {
+    if (await fetch(`${base}/healthz`).then((r) => r.ok, () => false)) break
+    if (i > 100 || server.exitCode != null) throw new Error(`server did not start: ${errors.slice(0, 500)}`)
+    await sleep(100)
+  }
+
+  // Each account the way a real one is made: invited, signs up, has a profile.
+  for (const [who, team] of [['alice', null], ['bob', null], ['carol', null], ['vic', '38350']]) {
+    const email = `${who}@example.org`
+    runCli('approve', email)
+    const signup = await api('POST', '/auth/v1/signup', { body: { email, password: `test-password-${who}` } })
+    assert.equal(signup.status, 200, `signup ${who}`)
+    people[who] = { token: signup.body.access_token, id: signup.body.user.id }
+    const profile = await as(who)('POST', '/profiles', {
+      body: { id: people[who].id, display_name: who, email, ...(team ? { team_number: team } : {}) },
+    })
+    assert.equal(profile.status, 201, `profile ${who}`)
+  }
+})
+
+after(async () => {
+  if (server && server.exitCode == null) {
+    server.kill('SIGTERM')
+    await new Promise((r) => { server.once('exit', r); setTimeout(r, 6000) })
+  }
+  if (pgData && existsSync(pgData)) {
+    try { execFileSync(pgTool('pg_ctl'), ['-D', pgData, '-m', 'fast', '-w', 'stop'], { stdio: 'ignore' }) } catch {}
+  }
+  if (dir) rmSync(dir, { recursive: true, force: true })
+})
+
+// ---- reading ---------------------------------------------------------------------
+
+test('you read only your own conversations; anyone else\'s are just not there', async () => {
+  assert.equal((await send('alice', 'bob', 'hi bob')).status, 201)
+  assert.equal((await send('bob', 'alice', 'hi alice')).status, 201)
+
+  const mine = await alice('GET', '/direct_messages?order=created_at.asc')
+  assert.equal(mine.status, 200)
+  assert.deepEqual(mine.body.map((m) => m.body), ['hi bob', 'hi alice'])
+
+  const theirs = await carol('GET', '/direct_messages')
+  assert.equal(theirs.status, 200)
+  assert.deepEqual(theirs.body, [], 'carol sees none of alice and bob\'s messages')
+
+  // Asking for them by name changes nothing.
+  for (const q of [`recipient_id=eq.${id('bob')}`, `sender_id=eq.${id('alice')}`, `or=(sender_id.eq.${id('alice')},recipient_id.eq.${id('alice')})`]) {
+    const r = await carol('GET', `/direct_messages?${q}`)
+    assert.equal(r.status, 200, q)
+    assert.deepEqual(r.body, [], q)
+  }
+  const one = await carol('GET', `/direct_messages?id=eq.${mine.body[0].id}`, { headers: { Accept: 'application/vnd.pgrst.object+json' } })
+  assert.equal(one.status, 406, 'a single read of someone else\'s message finds nothing')
+
+  const count = await api('HEAD', '/rest/v1/direct_messages', { auth: people.carol.token, headers: { Prefer: 'count=exact' } })
+  assert.equal(count.status, 200)
+})
+
+test('signed out, nothing', async () => {
+  assert.equal((await api('GET', '/rest/v1/direct_messages')).status, 401)
+  assert.equal((await api('POST', '/rest/v1/direct_messages', { body: { recipient_id: id('bob'), body: 'x' } })).status, 401)
+})
+
+// ---- sending ---------------------------------------------------------------------
+
+test('the sender is whoever is signed in, whatever the request says', async () => {
+  const forged = await send('carol', 'bob', 'it is alice, honest', {
+    sender_id: id('alice'), created_at: '2001-01-01T00:00:00.000Z', read_at: '2001-01-01T00:00:00.000Z', extra: 'dropped',
+  })
+  assert.equal(forged.status, 201)
+  const [row] = forged.body
+  assert.equal(row.sender_id, id('carol'), 'sender_id from the token')
+  assert.equal(row.recipient_id, id('bob'))
+  assert.equal(row.read_at, null, 'not read yet')
+  assert.ok(Date.now() - Date.parse(row.created_at) < 60000, 'created_at is now')
+  assert.deepEqual(Object.keys(row).sort(), ['body', 'created_at', 'id', 'read_at', 'recipient_id', 'sender_id'])
+
+  // And alice never sees it: it is not hers.
+  const hers = await alice('GET', `/direct_messages?id=eq.${row.id}`)
+  assert.deepEqual(hers.body, [])
+})
+
+test('a message needs text (up to 2000 characters) and a real teammate to go to', async () => {
+  const refused = async (res, why) => {
+    assert.equal(res.status, 400, why)
+    assert.equal(res.body?.code, '23514', why)
+    assert.ok(res.body?.message, why)
+  }
+  await refused(await send('alice', 'bob', ''), 'empty')
+  await refused(await send('alice', 'bob', '   \n  '), 'only spaces')
+  await refused(await send('alice', 'bob', 'x'.repeat(2001)), '2001 characters')
+  await refused(await alice('POST', '/direct_messages', { body: { recipient_id: 'no-such-user', body: 'hello?' } }), 'unknown recipient')
+  await refused(await alice('POST', '/direct_messages', { body: { body: 'to whom?' } }), 'no recipient')
+  await refused(await send('alice', 'alice', 'note to self'), 'yourself')
+  await refused(await send('alice', 'vic', 'hi visitor'), 'another team\'s account')
+  await refused(await send('vic', 'alice', 'hi home team'), 'from another team\'s account')
+  assert.equal((await send('alice', 'bob', 'x'.repeat(2000))).status, 201, 'exactly 2000 is fine')
+})
+
+test('direct messages cannot be upserted', async () => {
+  const r = await alice('POST', '/direct_messages', {
+    body: { recipient_id: id('bob'), body: 'upsert' },
+    headers: { Prefer: 'return=representation,resolution=merge-duplicates' },
+  })
+  assert.equal(r.status, 403)
+  assert.equal(r.body.code, '42501')
+})
+
+// ---- marking read ------------------------------------------------------------------
+
+test('only the recipient marks a message read, and only read_at changes', async () => {
+  const [msg] = (await send('alice', 'bob', 'read me')).body
+  const at = `id=eq.${msg.id}`
+
+  const bySender = await alice('PATCH', `/direct_messages?${at}`, { body: { read_at: new Date().toISOString() } })
+  assert.equal(bySender.status, 403, 'the sender cannot mark it read')
+  assert.equal(bySender.body.code, '42501')
+
+  const byStranger = await carol('PATCH', `/direct_messages?${at}`, { body: { read_at: new Date().toISOString() } })
+  assert.equal(byStranger.status, 200, 'a stranger matches nothing')
+  assert.deepEqual(byStranger.body, [])
+
+  const edit = await bob('PATCH', `/direct_messages?${at}`, { body: { body: 'changed' } })
+  assert.equal(edit.status, 403, 'the recipient cannot change the text')
+  const moved = await bob('PATCH', `/direct_messages?${at}`, { body: { read_at: new Date().toISOString(), sender_id: id('bob') } })
+  assert.equal(moved.status, 403, 'nor anything else alongside read_at')
+
+  let row = (await alice('GET', `/direct_messages?${at}`)).body[0]
+  assert.equal(row.read_at, null, 'still unread after all that')
+  assert.equal(row.body, 'read me')
+
+  const read = await bob('PATCH', `/direct_messages?${at}`, { body: { read_at: '2001-01-01T00:00:00.000Z' } })
+  assert.equal(read.status, 200)
+  assert.ok(Date.now() - Date.parse(read.body[0].read_at) < 60000, 'read_at is the server\'s now, not the one sent')
+
+  const cleared = await bob('PATCH', `/direct_messages?${at}`, { body: { read_at: null } })
+  assert.equal(cleared.status, 200)
+  row = (await alice('GET', `/direct_messages?${at}`)).body[0]
+  assert.equal(row.read_at, read.body[0].read_at, 'once read, it stays read')
+})
+
+// ---- deleting ----------------------------------------------------------------------
+
+test('only the sender deletes a message', async () => {
+  const [msg] = (await send('alice', 'bob', 'delete me')).body
+  const at = `id=eq.${msg.id}`
+
+  const byRecipient = await bob('DELETE', `/direct_messages?${at}`)
+  assert.equal(byRecipient.status, 403)
+  assert.equal(byRecipient.body.code, '42501')
+
+  const byStranger = await carol('DELETE', `/direct_messages?${at}`)
+  assert.equal(byStranger.status, 200)
+  assert.deepEqual(byStranger.body, [], 'a stranger matches nothing')
+
+  assert.equal((await bob('GET', `/direct_messages?${at}`)).body.length, 1, 'still there')
+  const bySender = await alice('DELETE', `/direct_messages?${at}`)
+  assert.equal(bySender.status, 200)
+  assert.equal(bySender.body.length, 1)
+  assert.equal((await bob('GET', `/direct_messages?${at}`)).body.length, 0, 'gone')
+})
+
+test('other tables are as open as before', async () => {
+  const note = await alice('POST', '/messages', { body: { sender: 'alice', content: 'team chat', channel: 'all' } })
+  assert.equal(note.status, 201)
+  assert.equal((await carol('GET', `/messages?id=eq.${note.body[0].id}`)).body.length, 1)
+})
+
+// ---- live ----------------------------------------------------------------------------
+
+test('live: the recipient gets a message within a second, a third person never does', async () => {
+  const { RealtimeClient } = await import(join(SERVER_DIR, '..', 'node_modules/@supabase/realtime-js/dist/main/index.js'))
+  const got = { alice: [], bob: [], carol: [] }
+  const clients = []
+  for (const who of Object.keys(got)) {
+    const c = new RealtimeClient(wsUrl, { params: { apikey: 'anon' } })
+    await c.setAuth(people[who].token)
+    clients.push(c)
+    await new Promise((ok, fail) => {
+      c.channel(`dm-${who}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'direct_messages' }, (p) => got[who].push(p))
+        .subscribe((status) => { if (status === 'SUBSCRIBED') ok(); else if (status !== 'CLOSED') fail(new Error(`${who}: ${status}`)) })
+    })
+  }
+  try {
+    const started = Date.now()
+    const [msg] = (await send('alice', 'bob', 'are you there?')).body
+    while (!got.bob.some((p) => p.new?.id === msg.id) && Date.now() - started < 1000) await sleep(10)
+    assert.ok(got.bob.some((p) => p.eventType === 'INSERT' && p.new.body === 'are you there?'), 'bob got it within a second')
+    assert.ok(got.alice.some((p) => p.eventType === 'INSERT' && p.new.id === msg.id), 'alice got her own copy')
+
+    await bob('PATCH', `/direct_messages?id=eq.${msg.id}`, { body: { read_at: 'now' } })
+    await alice('DELETE', `/direct_messages?id=eq.${msg.id}`)
+    await sleep(300)
+    assert.ok(got.alice.some((p) => p.eventType === 'UPDATE' && p.new.read_at), 'alice sees it read')
+    assert.ok(got.bob.some((p) => p.eventType === 'DELETE' && p.old.id === msg.id), 'bob sees it deleted')
+
+    assert.deepEqual(got.carol, [], 'carol got nothing at all')
+  } finally {
+    for (const c of clients) c.disconnect()
+  }
+})
