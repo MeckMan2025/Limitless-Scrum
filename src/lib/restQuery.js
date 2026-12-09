@@ -15,12 +15,54 @@ export function looseEq(a, b) {
   if (a == null || b == null) return false
   return String(a) === String(b)
 }
+// PostgREST's double-quoted values ("Pat, Lead"): " and \ inside are
+// escaped with a backslash. An unquoted value is returned as it is.
+export function unquote(v) {
+  if (typeof v !== 'string' || v.length < 2 || v[0] !== '"' || v[v.length - 1] !== '"') return v
+  return v.slice(1, -1).replace(/\\(.)/g, '$1')
+}
+// Split a list on commas that are not inside double quotes or brackets:
+// a,"b,c",d(e,f) -> [a, "b,c", d(e,f)].
+export function splitList(s) {
+  const out = []
+  let cur = '', depth = 0, inQ = false
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]
+    if (inQ) {
+      cur += c
+      if (c === '\\' && i + 1 < s.length) cur += s[++i]
+      else if (c === '"') inQ = false
+      continue
+    }
+    if (c === '"') inQ = true
+    else if (c === '(' || c === '{') depth++
+    else if (c === ')' || c === '}') depth--
+    else if (c === ',' && depth === 0) { out.push(cur); cur = ''; continue }
+    cur += c
+  }
+  out.push(cur)
+  return out
+}
+// like/ilike: % and * are any run of characters, _ is one, and a backslash
+// makes the next character mean itself (PostgreSQL's default LIKE escape).
 function likeToRegex(pattern, flags) {
-  const esc = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/%/g, '.*').replace(/_/g, '.')
+  let esc = ''
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i]
+    if (c === '\\' && i + 1 < pattern.length) esc += pattern[++i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    else if (c === '%' || c === '*') esc += '.*'
+    else if (c === '_') esc += '.'
+    else esc += c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  }
   return new RegExp(`^${esc}$`, flags)
 }
-function test(row, col, op, raw) {
+const listItems = (raw, open, close) => splitList(raw.replace(open, '').replace(close, ''))
+  .map((x) => unquote(x.trim()))
+function test(row, col, op, rawIn) {
   const val = row[col]
+  // A quoted single value ("Pat, Lead") means the text inside. Lists unquote
+  // each item themselves; not.op.value is tested on its inner value.
+  const raw = ['in', 'cs', 'ov', 'not'].includes(op) ? rawIn : unquote(rawIn)
   switch (op) {
     case 'eq': return looseEq(val, parseValue(raw))
     case 'neq': return !looseEq(val, parseValue(raw))
@@ -32,15 +74,15 @@ function test(row, col, op, raw) {
     case 'ilike': return typeof val === 'string' && likeToRegex(raw, 'i').test(val)
     case 'is': return raw === 'null' ? val == null : raw === 'true' ? val === true : raw === 'false' ? val === false : looseEq(val, raw)
     case 'in': {
-      const list = raw.replace(/^\(|\)$/g, '').split(',').map((s) => parseValue(s.trim().replace(/^"|"$/g, '')))
+      const list = listItems(raw, /^\(/, /\)$/).map(parseValue)
       return list.some((x) => looseEq(val, x))
     }
     case 'cs': { // contains, for arrays: cs.{a,b}
-      const list = raw.replace(/^\{|\}$/g, '').split(',').map((s) => s.trim().replace(/^"|"$/g, '')).filter(Boolean)
+      const list = listItems(raw, /^\{/, /\}$/).filter(Boolean)
       return Array.isArray(val) && list.every((x) => val.some((v) => looseEq(v, x)))
     }
     case 'ov': { // overlaps
-      const list = raw.replace(/^\{|\}$/g, '').split(',').map((s) => s.trim().replace(/^"|"$/g, '')).filter(Boolean)
+      const list = listItems(raw, /^\{/, /\}$/).filter(Boolean)
       return Array.isArray(val) && list.some((x) => val.some((v) => looseEq(v, x)))
     }
     case 'not': { // not.op.value
@@ -53,10 +95,13 @@ function test(row, col, op, raw) {
 // or=(a.eq.1,b.is.null) — one level, enough for the app.
 function testOr(row, expr) {
   const inner = expr.replace(/^\(|\)$/g, '')
-  const parts = inner.match(/[^,(]+(\([^)]*\))?/g) || []
+  // Split only on commas outside quotes and brackets, and only on the first
+  // two dots, so a quoted name may hold commas and dots of its own.
+  const parts = splitList(inner).map((p) => p.trim()).filter(Boolean)
   return parts.some((p) => {
-    const [col, op, ...rest] = p.trim().split('.')
-    return test(row, col, op, rest.join('.'))
+    const a = p.indexOf('.'), b = p.indexOf('.', a + 1)
+    if (a < 0 || b < 0) return false
+    return test(row, p.slice(0, a), p.slice(a + 1, b), p.slice(b + 1))
   })
 }
 export const RESERVED = new Set(['select', 'order', 'limit', 'offset', 'on_conflict', 'columns'])

@@ -1,3 +1,4 @@
+import { quoted, likeLiteral } from './pgrstValue'
 // Assigning a task to a whole side of the team.
 //
 // Derived from the org chart's departments rather than listed again here, so
@@ -68,14 +69,18 @@ export const sidesForTags = (tags) =>
 export const myTasksFilter = (name, tags, includeNew = true) => {
   const groups = [EVERYONE, ...teamsForTags(tags)].join(',')
   const mine = sidesForTags(tags)
+  // The name is free text: quoted, and as a literal pattern for ilike, so a
+  // comma or a % in it can't change what the query asks (pgrstValue.js).
+  const asName = encodeURIComponent(quoted(name))
+  const asLikeName = encodeURIComponent(quoted(likeLiteral(name)))
   const parts = [
-    `assignee.ilike.${encodeURIComponent(name)}`,
+    `assignee.ilike.${asLikeName}`,
     `assignee.in.(${groups})`,
   ]
   if (includeNew) {
     // On the task alongside other people, leading it, or given to a side I'm on.
-    parts.push(`assignees.cs.{"${name}"}`)
-    parts.push(`lead.ilike.${encodeURIComponent(name)}`)
+    parts.push(`assignees.cs.{${asName}}`)
+    parts.push(`lead.ilike.${asLikeName}`)
     if (mine.length) parts.push(`sides.ov.{${mine.join(',')}}`)
   }
   return parts.join(',')
