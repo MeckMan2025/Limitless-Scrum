@@ -115,7 +115,7 @@ const TAB_ACCESS = {
   'home': 'guest', 'boards': 'guest', 'tasks': 'guest', 'calendar': 'guest',
   'profile': 'guest', 'ai-manual': 'guest', 'suggestions': 'teammate',
   // Teammate+ (restricted from guests)
-  'org-chart': 'teammate', 'scouting': 'teammate',
+  'org-chart': 'teammate', 'frc-scouting': 'teammate',
   'log-reach': 'teammate', 'portfolio': 'teammate',
   'budget-tracker': 'teammate', 'fundraising': 'teammate', 'financial-history': 'teammate', 'expense-requests': 'teammate',
   'comms-announcements': 'teammate', 'content-studio': 'teammate', 'website-manager': 'teammate', 'marketing': 'teammate',
@@ -182,7 +182,8 @@ const COLUMNS = [
 const HOME_TAB = { id: 'home', name: 'Home', type: 'home' }
 const BOARDS_TAB = { id: 'boards', name: 'Boards', type: 'boards' }
 const AI_TAB = { id: 'ai-manual', name: 'AI Manual', type: 'ai-manual' }
-const SCOUTING_TAB = { id: 'scouting', name: 'Scouting', type: 'scouting' }
+// Not 'scouting': that was the old scouting, removed in 1.3.0.
+const SCOUTING_TAB = { id: 'frc-scouting', name: 'Scouting', type: 'frc-scouting' }
 const TASKS_TAB = { id: 'tasks', name: 'Tasks', type: 'tasks' }
 const ORG_TAB = { id: 'org-chart', name: 'Org Chart', type: 'org-chart' }
 const SUGGESTIONS_TAB = { id: 'suggestions', name: 'Suggestions', type: 'suggestions' }
@@ -971,7 +972,7 @@ function App() {
     // to delete, and removing it would only take away the one place that shows
     // everything at once.
     if (tabId === 'main' || tabs.find(t => t.id === tabId)?.readOnly) return
-    if (tabId === 'home' || tabId === 'boards' || tabId === 'ai-manual' || tabId === 'scouting' || tabId === 'tasks' || tabId === 'org-chart' || tabId === 'calendar' || tabId === 'attendance' || tabId.startsWith('logs') || tabId === 'user-management' || tabId === 'profile' || tabId === 'settings' || tabId === 'requests' || tabId === 'special-controls') return
+    if (tabId === 'home' || tabId === 'boards' || tabId === 'ai-manual' || tabId === 'frc-scouting' || tabId === 'tasks' || tabId === 'org-chart' || tabId === 'calendar' || tabId === 'attendance' || tabId.startsWith('logs') || tabId === 'user-management' || tabId === 'profile' || tabId === 'settings' || tabId === 'requests' || tabId === 'special-controls') return
     const board = tabs.find(t => t.id === tabId)
     const count = (tasksByTab[tabId] || []).length
     // Default boards come back empty on the next load — the app re-seeds them —
@@ -1750,7 +1751,7 @@ function App() {
         <TasksView tasksByTab={tasksByTab} tabs={tabs} />
       ) : activeTab === 'ai-manual' ? (
         <AIManual />
-      ) : activeTab === 'scouting' ? (
+      ) : activeTab === 'frc-scouting' ? (
         <ScoutingTab />
       ) : activeTab === 'org-chart' ? (
         <OrgChart onViewProfile={(profileId) => { setViewingProfileId(profileId); setActiveTab('profile') }} />
