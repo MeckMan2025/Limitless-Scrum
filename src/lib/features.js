@@ -25,6 +25,8 @@ export const FEATURES = [
   // had that on does not get this on without a lead choosing it.
   { key: 'frcScouting', label: 'Scouting', desc: 'The FRC Scouting app: match, pit and pre-event scouting, synced between phones by QR code.', tabs: ['frc-scouting'] },
   { key: 'aiManual', label: 'AI manual', desc: 'Ask questions about the game manual.', tabs: ['ai-manual'] },
+  // On from the start, unlike most: messages are no use if nobody has them.
+  { key: 'messages', label: 'Messages', desc: 'Direct messages between teammates, live, with an unread count in the sidebar.', tabs: ['messages'], on: true },
   { key: 'chat', label: 'Chat', desc: 'Team, alliance and league chat.', tabs: ['chat-all', 'chat-alliances', 'chat-leagues'] },
   { key: 'orgChart', label: 'Org chart', desc: 'Who does what on the team.', tabs: ['org-chart'] },
   { key: 'suggestions', label: 'Suggestions', desc: 'Ideas for the app.', tabs: ['suggestions'] },

@@ -5,6 +5,7 @@ import RootBoundary from './components/RootBoundary'
 import UpdateBanner from './components/UpdateBanner'
 import { UserProvider } from './contexts/UserContext'
 import { PresenceProvider } from './contexts/PresenceContext'
+import { MessagesProvider } from './contexts/MessagesContext'
 import { ToastProvider } from './components/ToastProvider'
 import { isNative } from './utils/platform'
 import './index.css'
@@ -19,8 +20,10 @@ ReactDOM.createRoot(document.getElementById('root')).render(
       <ToastProvider>
         <UserProvider>
           <PresenceProvider>
-            <App />
-            <UpdateBanner />
+            <MessagesProvider>
+              <App />
+              <UpdateBanner />
+            </MessagesProvider>
           </PresenceProvider>
         </UserProvider>
       </ToastProvider>

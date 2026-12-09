@@ -64,6 +64,7 @@ import LogsView from './components/LogsView'
 import AbsenceNotice from './components/AbsenceNotice'
 import AIManual from './components/AIManual'
 import ScoutingTab from './components/ScoutingTab'
+import MessagesView from './components/MessagesView'
 import ExpenseRequests from './components/ExpenseRequests'
 import { useFeatures, getFeatures, tabOn } from './lib/features'
 import NotificationBell from './components/NotificationBell'
@@ -115,7 +116,7 @@ const TAB_ACCESS = {
   'home': 'guest', 'boards': 'guest', 'tasks': 'guest', 'calendar': 'guest',
   'profile': 'guest', 'ai-manual': 'guest', 'suggestions': 'teammate',
   // Teammate+ (restricted from guests)
-  'org-chart': 'teammate', 'frc-scouting': 'teammate',
+  'org-chart': 'teammate', 'frc-scouting': 'teammate', 'messages': 'teammate',
   'log-reach': 'teammate', 'portfolio': 'teammate',
   'budget-tracker': 'teammate', 'fundraising': 'teammate', 'financial-history': 'teammate', 'expense-requests': 'teammate',
   'comms-announcements': 'teammate', 'content-studio': 'teammate', 'website-manager': 'teammate', 'marketing': 'teammate',
@@ -184,6 +185,7 @@ const BOARDS_TAB = { id: 'boards', name: 'Boards', type: 'boards' }
 const AI_TAB = { id: 'ai-manual', name: 'AI Manual', type: 'ai-manual' }
 // Not 'scouting': that was the old scouting, removed in 1.3.0.
 const SCOUTING_TAB = { id: 'frc-scouting', name: 'Scouting', type: 'frc-scouting' }
+const MESSAGES_TAB = { id: 'messages', name: 'Messages', type: 'messages' }
 const TASKS_TAB = { id: 'tasks', name: 'Tasks', type: 'tasks' }
 const ORG_TAB = { id: 'org-chart', name: 'Org Chart', type: 'org-chart' }
 const SUGGESTIONS_TAB = { id: 'suggestions', name: 'Suggestions', type: 'suggestions' }
@@ -215,7 +217,7 @@ const DEFAULT_BOARDS = [
 // their own features. The tab check is skipped when one of these is open.
 const OPEN_SPECIAL_VIEWS = ['quotes', 'absence']
 
-const SYSTEM_TABS = [HOME_TAB, BOARDS_TAB, AI_TAB, SCOUTING_TAB, TASKS_TAB, ORG_TAB, SUGGESTIONS_TAB, CALENDAR_TAB, ATTENDANCE_TAB, ...LOG_TABS, USER_MGMT_TAB, SPECIAL_TAB]
+const SYSTEM_TABS = [HOME_TAB, BOARDS_TAB, AI_TAB, SCOUTING_TAB, MESSAGES_TAB, TASKS_TAB, ORG_TAB, SUGGESTIONS_TAB, CALENDAR_TAB, ATTENDANCE_TAB, ...LOG_TABS, USER_MGMT_TAB, SPECIAL_TAB]
 
 const mapTask = (t) => ({
   id: t.id,
@@ -972,7 +974,7 @@ function App() {
     // to delete, and removing it would only take away the one place that shows
     // everything at once.
     if (tabId === 'main' || tabs.find(t => t.id === tabId)?.readOnly) return
-    if (tabId === 'home' || tabId === 'boards' || tabId === 'ai-manual' || tabId === 'frc-scouting' || tabId === 'tasks' || tabId === 'org-chart' || tabId === 'calendar' || tabId === 'attendance' || tabId.startsWith('logs') || tabId === 'user-management' || tabId === 'profile' || tabId === 'settings' || tabId === 'requests' || tabId === 'special-controls') return
+    if (tabId === 'home' || tabId === 'boards' || tabId === 'ai-manual' || tabId === 'frc-scouting' || tabId === 'messages' || tabId === 'tasks' || tabId === 'org-chart' || tabId === 'calendar' || tabId === 'attendance' || tabId.startsWith('logs') || tabId === 'user-management' || tabId === 'profile' || tabId === 'settings' || tabId === 'requests' || tabId === 'special-controls') return
     const board = tabs.find(t => t.id === tabId)
     const count = (tasksByTab[tabId] || []).length
     // Default boards come back empty on the next load — the app re-seeds them —
@@ -1753,6 +1755,8 @@ function App() {
         <AIManual />
       ) : activeTab === 'frc-scouting' ? (
         <ScoutingTab />
+      ) : activeTab === 'messages' ? (
+        <MessagesView />
       ) : activeTab === 'org-chart' ? (
         <OrgChart onViewProfile={(profileId) => { setViewingProfileId(profileId); setActiveTab('profile') }} />
       ) : activeTab === 'suggestions' ? (
