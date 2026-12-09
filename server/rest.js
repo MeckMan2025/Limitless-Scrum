@@ -21,6 +21,23 @@ const UNIQUE = { approved_emails: ['email'] }
 const sameText = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase()
 const pgError = (status, code, message) => json(status, { code, message, details: null, hint: null })
 
+// A reviewer's reply to a suggestion (one per suggestion; saving it empty
+// removes it). Who replied and when are stamped here from the sign-in, so the
+// name on a reply can't be typed in by hand. Same rule as ETS's
+// stamp_suggestion_reply trigger.
+async function callerName(claims) {
+  const p = (await readTable(pool, 'profiles', new URLSearchParams({ id: `eq.${claims.sub}` })))
+    .find((r) => String(r.id) === String(claims.sub))
+  return p?.display_name || claims.email || 'A reviewer'
+}
+function stampReply(table, row, old, name, now) {
+  if (table !== 'suggestions') return row
+  if (!old) return { ...row, reply: null, replied_by: null, replied_at: null }
+  const reply = String(row.reply ?? '').trim().slice(0, 2000) || null
+  if (reply === (old.reply ?? null)) return { ...row, reply, replied_by: old.replied_by ?? null, replied_at: old.replied_at ?? null }
+  return { ...row, reply, replied_by: reply ? name : null, replied_at: reply ? now : null }
+}
+
 // path is what follows /rest/v1. claims: the signed-in person, or null.
 export async function handleRest(method, path, query, body, req, claims) {
   if (path.startsWith('/rpc/')) {
@@ -89,6 +106,7 @@ export async function handleRest(method, path, query, body, req, claims) {
         }
         if (row.id == null) row.id = randomUUID()
         if (!('created_at' in row)) row.created_at = now
+        if (table === 'suggestions') Object.assign(row, stampReply(table, row, null))
         if (!upsert) {
           const clash = await db.query('select 1 from rows where tbl = $1 and id = $2', [table, String(row.id)])
           const uniqueClash = (UNIQUE[table] || []).some((c) => row[c] != null && rows.some((x) => sameText(x[c], row[c])))
@@ -115,12 +133,13 @@ export async function handleRest(method, path, query, body, req, claims) {
     const patch = body && typeof body === 'object' && !Array.isArray(body) ? body : {}
     const now = new Date().toISOString()
     const changes = []
+    const name = table === 'suggestions' ? await callerName(claims) : null
     const updated = await transaction(async (db) => {
       await lockTable(db, table)
       const matched = filterRows(await readTable(db, table, query), query)
       const out = []
       for (const r of matched) {
-        const u = { ...r, ...patch, id: r.id, updated_at: patch.updated_at ?? now }
+        const u = stampReply(table, { ...r, ...patch, id: r.id, updated_at: patch.updated_at ?? now }, r, name, now)
         await putRow(db, table, u)
         changes.push({ table, type: 'UPDATE', record: u, old_record: r })
         out.push(u)

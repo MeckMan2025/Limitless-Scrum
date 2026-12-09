@@ -26,3 +26,7 @@ npm-debug.log*
 # Cache
 .cache/
 notebook_inline_photos_backup.json
+
+# Symlinked dependencies in worktrees, Python caches
+node_modules
+__pycache__/

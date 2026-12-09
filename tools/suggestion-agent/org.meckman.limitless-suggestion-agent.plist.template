@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.meckman.limitless-suggestion-agent</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/bin/env</string>
+		<string>python3</string>
+		<string>-I</string>
+		<string>__HOME__/Library/Application Support/Limitless-Suggestion-Agent/agent.py</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>__PATH__</string>
+	</dict>
+	<key>StartInterval</key>
+	<integer>600</integer>
+	<key>LowPriorityIO</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>__HOME__/Library/Logs/Limitless-suggestion-agent.log</string>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/Library/Logs/Limitless-suggestion-agent.log</string>
+</dict>
+</plist>

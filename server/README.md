@@ -15,6 +15,7 @@ and changes appear on the other computers as they are made.
 | `/api/realtime/v1/websocket` | Live updates and who is online | `realtime.js` |
 | `/api/storage/v1` | Uploaded photos, receipts, recordings | `storage.js` |
 | `/api/functions/v1` | Account tools for leads (create, reset, delete) | `functions.js` |
+| `/api/agent/v1` | The suggestion agent: approved suggestions, alerts (data key) | `agent.js` |
 
 Every app table is stored in one PostgreSQL table, `rows` (one line per row,
 the row as JSON), queried with the same code the browser database used
@@ -40,6 +41,17 @@ since nobody can sign in yet:
     sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js list
 
 Use `dev-scrum-1` for the preview, which has its own database and accounts.
+
+## Suggestions and the suggestion agent
+
+A Co-Founder approves or denies suggestions in the app and can reply to them.
+Approved ones are picked up by the suggestion agent (`tools/suggestion-agent/`,
+on a mentor's Mac), which writes a proposal in a private GitHub repository and,
+once the maintainer approves it there, builds it, tags it and opens the
+team-website-9082 pull request. It reads them with a data key:
+
+    sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js agent-key       # printed once
+    sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js agent-key off   # turn it off
 
 ## Releasing a new version
 

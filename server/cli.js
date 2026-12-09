@@ -6,6 +6,8 @@
 //   node server/cli.js reset <email>             a temporary password, printed once, that must
 //                                                be changed at the next sign-in
 //   node server/cli.js list                      accounts and invitations
+//   node server/cli.js agent-key                 a new key for the suggestion agent, printed once
+//                                                (the old one stops working); `agent-key off` removes it
 //
 // On the robotics server, inside the running container:
 //   sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js approve someone@example.org Co-Founder
@@ -13,6 +15,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { pool, migrate, readTable, lockTable, putRow, transaction } from './db.js'
 import { findUserByEmail, hashPassword } from './auth.js'
+import { makeAgentKey, removeAgentKey } from './agent.js'
 
 const [cmd, emailArg, roles] = process.argv.slice(2)
 const email = String(emailArg || '').trim().toLowerCase()
@@ -52,7 +55,17 @@ async function main() {
     for (const a of await readTable(pool, 'approved_emails')) console.log(`  ${a.email}  ${a.role || 'member'}`)
     return
   }
-  console.log('Usage: node server/cli.js approve <email> [roles] | reset <email> | list')
+  if (cmd === 'agent-key') {
+    if (emailArg === 'off') {
+      await removeAgentKey()
+      console.log('The suggestion agent key is removed; the agent can no longer read suggestions.')
+      return
+    }
+    console.log(`Suggestion agent key (shown once; any older key stops working): ${await makeAgentKey()}`)
+    console.log('Put it in the Keychain of the Mac that runs the agent (tools/suggestion-agent/README.txt).')
+    return
+  }
+  console.log('Usage: node server/cli.js approve <email> [roles] | reset <email> | list | agent-key [off]')
   process.exitCode = 1
 }
 

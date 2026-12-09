@@ -1,11 +1,17 @@
-// The two people every idea goes to.
+// Who every idea goes to.
 //
-// Suggestions and the idea boxes on the "not built yet" pages are about the
-// app, and the app has two owners — Kayden and Yukti — whichever team the
-// idea came from. A sister team's Co-Founder tag means something on their
-// team; it does not make them a reviewer of app ideas. So the reviewer list
-// is these two names, matched the same way the permissions do, and nothing
-// to do with team or tag.
+// In ETS the app's two owners reviewed every team's ideas, matched by name.
+// Limitless Scrum belongs to one team, so its reviewers are the people with
+// the Co-Founder tag. An idea they approve goes to the suggestion agent
+// (tools/suggestion-agent/), which writes a proposal for the app's maintainer.
+//
+// PERMANENT_COFOUNDERS is left from ETS and only still sets the authority tier
+// in usePermissions.
+export const REVIEWER_TAG = 'Co-Founder'
+
+export const isIdeaReviewer = (functionTags) =>
+  Array.isArray(functionTags) && functionTags.includes(REVIEWER_TAG)
+
 export const PERMANENT_COFOUNDERS = ['yukti', 'kayden']
 
 export const isPermanentCofounderName = (name) =>
@@ -15,12 +21,11 @@ export const isPermanentCofounderName = (name) =>
 // failure: a missed ping is better than a thrown submit.
 export async function ideaReviewerIds(supabaseUrl, headers) {
   try {
-    const or = PERMANENT_COFOUNDERS.map(n => `display_name.ilike.*${n}*`).join(',')
-    const res = await fetch(`${supabaseUrl}/rest/v1/profiles?select=id,display_name&or=(${or})`, { headers })
+    const res = await fetch(`${supabaseUrl}/rest/v1/profiles?select=id,function_tags`, { headers })
     if (!res.ok) return []
     const rows = await res.json()
     return (Array.isArray(rows) ? rows : [])
-      .filter(p => isPermanentCofounderName(p.display_name))
+      .filter(p => isIdeaReviewer(p.function_tags))
       .map(p => p.id)
   } catch { return [] }
 }

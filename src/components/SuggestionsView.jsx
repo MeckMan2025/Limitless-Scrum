@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { onlyMyTeam, stampStored, teamScope } from '../lib/teamScope'
 import { restHeaders } from '../lib/restHeaders'
-import { Send, Trash2, Check, Clock, X } from 'lucide-react'
+import { Send, Trash2, Check, Clock, X, MessageCircle } from 'lucide-react'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
@@ -13,6 +13,21 @@ const STATUS_STYLES = {
   pending: 'bg-yellow-100 text-yellow-700',
   approved: 'bg-green-100 text-green-700',
   denied: 'bg-red-100 text-red-600',
+}
+
+// A reviewer's reply, under the idea. The server stamps who wrote it and when.
+function ReplyBubble({ s, formatDate }) {
+  if (!s.reply) return null
+  return (
+    <div className="mt-2 rounded-lg bg-brand-blue/15 border border-brand-blue/30 px-3 py-2">
+      <div className="flex items-center gap-1.5 text-[11px] text-gray-500 mb-0.5">
+        <MessageCircle size={12} />
+        <span className="font-semibold text-gray-600">{s.replied_by || 'A reviewer'}</span>
+        {s.replied_at && <span>· {formatDate(s.replied_at)}</span>}
+      </div>
+      <p className="text-sm text-gray-700 whitespace-pre-wrap break-words">{s.reply}</p>
+    </div>
+  )
 }
 
 function SuggestionsView() {
@@ -84,8 +99,8 @@ function SuggestionsView() {
   }, [isReviewer, username])
 
   // A suggestion that nobody is told about is a suggestion nobody reads.
-  // Every idea, from every team, goes to Kayden and Yukti — the same two the
-  // "not built yet" idea boxes tell.
+  // Every idea goes to the team's Co-Founders (lib/cofounders.js), the same
+  // people the "not built yet" idea boxes tell.
   const notifyReviewers = async (suggestion) => {
     try {
       const team = suggestion.team_number ? ` (team ${suggestion.team_number})` : ''
@@ -153,47 +168,99 @@ function SuggestionsView() {
 
   const handleSetStatus = async (id, status) => {
     const suggestion = suggestions.find(s => s.id === id)
+    if (!suggestion) return
+    setSubmitError('')
     setSuggestions(prev => prev.map(s => s.id === id ? { ...s, status } : s))
 
-    fetch(`${supabaseUrl}/rest/v1/suggestions?id=eq.${id}`, {
-      method: 'PATCH',
-      headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-      body: JSON.stringify({ status }),
-    }).catch(err => console.error('Failed to update suggestion:', err))
+    // Checked: an approval that never saved would never reach the suggestion
+    // agent, and used to look approved until the page reloaded.
+    try {
+      const res = await fetch(`${supabaseUrl}/rest/v1/suggestions?id=eq.${id}&select=id`, {
+        method: 'PATCH',
+        headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=representation' },
+        body: JSON.stringify({ status }),
+      })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || !rows.length) throw new Error(res.ok ? 'it was not found' : await res.text())
+    } catch (err) {
+      console.error('Failed to update suggestion:', err)
+      setSuggestions(prev => prev.map(s => s.id === id ? suggestion : s))
+      setSubmitError(`Couldn't ${status === 'approved' ? 'approve' : 'deny'} that suggestion: ${err.message}`)
+      return
+    }
 
-    // Notify the suggestion author
-    if (suggestion?.author) {
-      try {
+    notifyAuthor(suggestion, {
+      type: status === 'approved' ? 'suggestion_approved' : 'suggestion_denied',
+      title: status === 'approved' ? 'Suggestion Approved' : 'Suggestion Denied',
+      body: `Your suggestion "${preview(suggestion.text)}" was ${status} by ${username}.`,
+    })
+  }
+
+  const preview = (text) => `${String(text || '').slice(0, 50)}${String(text || '').length > 50 ? '...' : ''}`
+
+  // Tell the person who suggested it: by account id when the suggestion has
+  // one, otherwise by name on the suggestion's own team.
+  const notifyAuthor = async (suggestion, { type, title, body }) => {
+    try {
+      let userId = suggestion.author_id || suggestion.user_id || null
+      if (!userId && suggestion.author) {
         const profileRes = await fetch(
-          `${supabaseUrl}/rest/v1/profiles?display_name=ilike.${encodeURIComponent(suggestion.author)}&select=id`,
+          `${supabaseUrl}/rest/v1/profiles?display_name=ilike.${encodeURIComponent(suggestion.author)}&${teamScope(suggestion.team_number)}&select=id&limit=1`,
           { headers }
         )
-        if (!profileRes.ok) {
-          console.error('Profile lookup failed:', await profileRes.text())
-          return
-        }
-        const profiles = await profileRes.json()
-        if (profiles.length > 0) {
-          const notif = {
-            id: String(Date.now()) + Math.random().toString(36).slice(2),
-            user_id: profiles[0].id,
-            type: status === 'approved' ? 'suggestion_approved' : 'suggestion_denied',
-            title: status === 'approved' ? 'Suggestion Approved' : 'Suggestion Denied',
-            body: `Your suggestion "${suggestion.text.slice(0, 50)}${suggestion.text.length > 50 ? '...' : ''}" was ${status} by ${username}.`,
-          }
-          const notifRes = await fetch(`${supabaseUrl}/rest/v1/notifications`, {
-            method: 'POST',
-            headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-            body: JSON.stringify(notif),
-          })
-          if (!notifRes.ok) {
-            console.error('Notification insert failed:', await notifRes.text())
-          }
-          triggerPush(notif)
-        }
-      } catch (err) {
-        console.error('Failed to notify suggestion author:', err)
+        if (profileRes.ok) userId = (await profileRes.json())[0]?.id || null
       }
+      if (!userId) return
+      const notif = {
+        id: String(Date.now()) + Math.random().toString(36).slice(2),
+        user_id: userId, type, title, body,
+      }
+      const notifRes = await fetch(`${supabaseUrl}/rest/v1/notifications`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+        body: JSON.stringify(notif),
+      })
+      if (!notifRes.ok) console.error('Notification insert failed:', await notifRes.text())
+      else triggerPush(notif)
+    } catch (err) {
+      console.error('Failed to notify suggestion author:', err)
+    }
+  }
+
+  // A reviewer's reply. One per suggestion; saving again replaces it, saving
+  // it empty removes it. The server stamps who replied and when.
+  const [replyOpen, setReplyOpen] = useState(null)   // suggestion id being replied to
+  const [replyText, setReplyText] = useState('')
+  const [replySaving, setReplySaving] = useState(false)
+
+  const openReply = (s) => { setReplyOpen(s.id); setReplyText(s.reply || ''); setSubmitError('') }
+
+  const handleReply = async (suggestion) => {
+    if (replySaving) return
+    const text = replyText.trim()
+    setReplySaving(true); setSubmitError('')
+    try {
+      const res = await fetch(`${supabaseUrl}/rest/v1/suggestions?id=eq.${suggestion.id}&select=id,reply,replied_by,replied_at`, {
+        method: 'PATCH',
+        headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=representation' },
+        body: JSON.stringify({ reply: text || null }),
+      })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || !rows.length) throw new Error(res.ok ? 'it was not found' : await res.text())
+      setSuggestions(prev => prev.map(s => s.id === suggestion.id ? { ...s, ...rows[0] } : s))
+      setReplyOpen(null)
+      if (text && text !== (suggestion.reply || '').trim()) {
+        notifyAuthor(suggestion, {
+          type: 'suggestion_reply',
+          title: 'Reply to your suggestion',
+          body: `${username} replied to "${preview(suggestion.text)}": ${text.slice(0, 120)}${text.length > 120 ? '...' : ''}`,
+        })
+      }
+    } catch (err) {
+      console.error('Failed to save reply:', err)
+      setSubmitError(`Couldn't save that reply: ${err.message}`)
+    } finally {
+      setReplySaving(false)
     }
   }
 
@@ -291,7 +358,7 @@ After you've asked enough questions, write me a final polished feature suggestio
               Suggestions
             </h1>
             <p className="text-sm text-gray-300">
-              {isReviewer ? 'Ideas from every team, all in one place' : 'How can we make this app better?'}
+              {isReviewer ? 'Ideas from the team, all in one place' : 'How can we make this app better?'}
             </p>
           </div>
           <NotificationBell />
@@ -337,8 +404,37 @@ After you've asked enough questions, write me a final polished feature suggestio
                           )}
                           <span className="text-xs text-gray-400">{formatDate(s.created_at)}</span>
                         </div>
-                        <p className="text-sm text-gray-700 whitespace-pre-wrap break-words mb-3">{s.text}</p>
-                        <div className="flex items-center gap-2">
+                        <p className="text-sm text-gray-700 whitespace-pre-wrap break-words">{s.text}</p>
+                        {replyOpen === s.id ? (
+                          <div className="mt-2 space-y-2">
+                            <textarea
+                              value={replyText}
+                              onChange={(e) => setReplyText(e.target.value)}
+                              placeholder={`Reply to ${s.author || 'them'}...`}
+                              rows={3}
+                              maxLength={2000}
+                              autoFocus
+                              className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-brand-blue focus:border-transparent resize-none text-sm"
+                            />
+                            {submitError && <p className="text-xs text-red-500">{submitError}</p>}
+                            <div className="flex gap-2">
+                              <button onClick={() => handleReply(s)} disabled={replySaving || (!replyText.trim() && !s.reply)}
+                                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-blue/30 hover:bg-brand-blue/50 disabled:opacity-40 text-gray-700 text-xs font-medium">
+                                <Send size={13} /> {replySaving ? 'Sending...' : !replyText.trim() && s.reply ? 'Remove reply' : 'Send reply'}
+                              </button>
+                              <button onClick={() => setReplyOpen(null)}
+                                      className="px-3 py-1.5 rounded-lg bg-gray-50 hover:bg-gray-100 text-gray-500 text-xs font-medium">
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <ReplyBubble s={s} formatDate={formatDate} />
+                        )}
+                        {s.status === 'approved' && (
+                          <p className="mt-2 text-[11px] text-gray-400">Sent to the suggestion agent, which writes a proposal for the app&apos;s maintainer.</p>
+                        )}
+                        <div className="flex items-center gap-2 mt-3">
                           {(!s.status || s.status === 'pending') && (
                             <>
                               <button
@@ -356,6 +452,15 @@ After you've asked enough questions, write me a final polished feature suggestio
                                 Deny
                               </button>
                             </>
+                          )}
+                          {replyOpen !== s.id && (
+                            <button
+                              onClick={() => openReply(s)}
+                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-blue/15 hover:bg-brand-blue/30 transition-colors text-gray-600 text-xs font-medium"
+                            >
+                              <MessageCircle size={14} />
+                              {s.reply ? 'Edit reply' : 'Reply'}
+                            </button>
                           )}
                           {s.status && s.status !== 'pending' && (
                             <button
@@ -398,6 +503,7 @@ After you've asked enough questions, write me a final polished feature suggestio
                       <span className="text-xs text-gray-400">{s.created_at ? formatDate(s.created_at) : 'Just now'}</span>
                     </div>
                     <p className="text-sm text-gray-700 whitespace-pre-wrap break-words mt-1">{s.text}</p>
+                    <ReplyBubble s={s} formatDate={formatDate} />
                   </div>
                 ))}
               </div>

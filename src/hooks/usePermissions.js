@@ -153,9 +153,9 @@ export function usePermissions() {
     canViewAllAttendance: hasLeadTag,
     canOverrideAttendance: hasLeadTag,
 
-    // Kayden and Yukti only — the app's owners, not a team's Co-Founder tag.
-    // Ideas from every team land with them.
-    canReviewSuggestions: isPermanentCofounder,
+    // The team's Co-Founders (see lib/cofounders.js). What they approve goes
+    // to the suggestion agent.
+    canReviewSuggestions: isCofounder,
 
     // Functional roles (Outreach, Finance) don't get Special Controls; a lead
     // who also holds one of those roles keeps it.

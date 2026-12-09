@@ -10,6 +10,7 @@
 //   /scrum/api/realtime/v1/websocket  live updates                 realtime.js
 //   /scrum/api/storage/v1/...       uploaded files                 storage.js
 //   /scrum/api/functions/v1/...     account tools                  functions.js
+//   /scrum/api/agent/v1/...         the suggestion agent (data key) agent.js
 //
 // Every computer signed in to the same address sees the same boards, calendar
 // and settings, and sees each other's changes as they are made.
@@ -28,6 +29,7 @@ import { handleRest } from './rest.js'
 import { handleStorage, openFile } from './storage.js'
 import { handleFunction } from './functions.js'
 import { attachRealtime } from './realtime.js'
+import { handleAgent } from './agent.js'
 
 const BASE = (process.env.BASE_PATH_1 || process.env.BASE_PATH || '/scrum').replace(/\/+$/, '')
 const PORT = Number(process.env.PORT || 8080)
@@ -118,6 +120,11 @@ async function serveApi(req, res, path, url) {
     res.writeHead(200, { 'Content-Type': r.contentType, 'Content-Length': r.size, 'Cache-Control': 'public, max-age=3600' })
     if (method === 'HEAD') return res.end()
     return openFile(r.file).pipe(res)
+  }
+  if (sub.startsWith('/agent/v1/')) {
+    const body = method === 'POST' ? await parseJson() : null
+    const r = await handleAgent(method, sub.slice(9), url.searchParams, body, req)
+    return sendJson(res, r.status, r.body)
   }
   if (sub.startsWith('/functions/v1/')) {
     const r = await handleFunction(method, sub.slice(14), await parseJson(), claims)
