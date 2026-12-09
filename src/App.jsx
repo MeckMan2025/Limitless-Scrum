@@ -67,7 +67,7 @@ import { roleLabel } from './data/orgRoles'
 import ScoutingTab from './components/ScoutingTab'
 import MessagesView from './components/MessagesView'
 import ExpenseRequests from './components/ExpenseRequests'
-import { useFeatures, getFeatures, tabOn } from './lib/features'
+import { useFeatures, getFeatures, featuresKnown, tabOn } from './lib/features'
 import NotificationBell from './components/NotificationBell'
 import { useToast } from './components/ToastProvider'
 import { useNativePush } from './hooks/useNativePush'
@@ -450,7 +450,11 @@ function App() {
 
   // A page whose feature is switched off can't be opened: a saved tab, a
   // notification or a link to it lands on Home, or the Main board without Home.
+  // Not before the team's switches have arrived: on a fresh browser every
+  // switch reads as its default until then, Home included, and the first
+  // sign-in would land on the Main board.
   useEffect(() => {
+    if (!featuresKnown()) return
     if (!tabOn(features, activeTab)) setActiveTab(features.home ? 'home' : 'main')
   }, [activeTab, features]) // eslint-disable-line react-hooks/exhaustive-deps
 

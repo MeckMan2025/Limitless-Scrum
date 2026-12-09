@@ -12,6 +12,8 @@ import { restHeaders } from './restHeaders'
 //   doc.get()            the current value (an object; {} until known)
 //   doc.set(next)        replace it, here and for everyone
 //   doc.use()            the value, in a component, kept current
+//   doc.known()          has this device ever had the team's answer? (false on a
+//                        fresh browser until the first read after signing in)
 //
 // Used by the feature switches (features.js) and the home screen's widgets
 // (homeWidgets.js).
@@ -42,7 +44,8 @@ export function teamDoc(docId, cacheKey) {
         const res = await fetch(`${url}/rest/v1/scouting_schedule?id=eq.${docId}&select=data`, { headers: restHeaders() })
         if (!res.ok) { syncing = null; return }
         const rows = await res.json()
-        if (rows[0]?.data) apply(rows[0].data)
+        // No row yet still counts as an answer: the team has changed nothing.
+        apply(rows[0]?.data || get())
       } catch { syncing = null; return }
       if (!channel) {
         channel = supabase
@@ -83,5 +86,9 @@ export function teamDoc(docId, cacheKey) {
     return value
   }
 
-  return { get, set, use }
+  const known = () => {
+    try { return localStorage.getItem(cacheKey) !== null } catch { return false }
+  }
+
+  return { get, set, use, known }
 }

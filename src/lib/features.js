@@ -50,6 +50,10 @@ const withDefaults = (saved) => ({ ...DEFAULTS, ...saved, boards: true })
 
 export const getFeatures = () => withDefaults(doc.get())
 
+// False on a fresh browser until the team's switches first arrive. Until then
+// every switch reads as its default, so nothing should be judged off yet.
+export const featuresKnown = () => doc.known()
+
 // For the whole team. Settings only offers the switches to leads.
 export function setFeature(key, on) {
   if (key === 'boards') return
