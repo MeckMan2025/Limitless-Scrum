@@ -21,6 +21,9 @@ export const FEATURES = [
     tabs: ['special-controls', 'unfinished-tabs', 'portfolio', 'budget-tracker', 'fundraising', 'financial-history', 'expense-requests',
       'comms-announcements', 'content-studio', 'website-manager', 'marketing', 'hw-design', 'hw-fabrication', 'hw-assembly',
       'hw-electrical', 'testing', 'design-matrix', 'sw-design', 'sw-programming', 'sw-io', 'bug-tracker'] },
+  // Its own key, not the old 'scouting' (removed in 1.3.0), so a team that
+  // had that on does not get this on without a lead choosing it.
+  { key: 'frcScouting', label: 'Scouting', desc: 'The FRC Scouting app: match, pit and pre-event scouting, synced between phones by QR code.', tabs: ['frc-scouting'] },
   { key: 'aiManual', label: 'AI manual', desc: 'Ask questions about the game manual.', tabs: ['ai-manual'] },
   { key: 'chat', label: 'Chat', desc: 'Team, alliance and league chat.', tabs: ['chat-all', 'chat-alliances', 'chat-leagues'] },
   { key: 'orgChart', label: 'Org chart', desc: 'Who does what on the team.', tabs: ['org-chart'] },
