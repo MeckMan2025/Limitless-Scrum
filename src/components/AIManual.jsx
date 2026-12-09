@@ -92,7 +92,7 @@ export default function AIManual() {
           <Bot size={20} className="text-gray-700" />
         </div>
         <div className="min-w-0">
-          <h2 className="text-lg font-bold text-gray-700 leading-tight">AI Manual</h2>
+          <h2 className="text-lg font-bold text-gray-100 leading-tight">AI Manual</h2>
           <p className="text-xs text-gray-400 truncate">
             Ask FIRST&apos;s chatbot about the {game.year} {game.name} Competition Manual
           </p>
