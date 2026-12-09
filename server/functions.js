@@ -10,6 +10,7 @@ import { pool, readTable, lockTable, putRow, deleteRow, transaction } from './db
 import { createUser, findUserByEmail, findUserById, hashPassword, MIN_PASSWORD } from './auth.js'
 import { publish } from './realtime.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
+import { accountRoles } from '../src/lib/inviteRoles.js'
 
 // Must match ACCOUNT_ADMIN_TAGS in src/hooks/usePermissions.js.
 export const ADMIN_TAGS = [
@@ -77,16 +78,25 @@ async function adminCreateUser(who, body) {
   const { email, password, displayName, role } = body || {}
   if (!email || !password || !displayName) return fail(400, 'email, password, and displayName are required')
   if (String(password).length < MIN_PASSWORD) return fail(400, `Password must be at least ${MIN_PASSWORD} characters`)
+  // `role` is an invitation's (comma-separated) when the account is made from
+  // one. A senior role, or 'lead', is only a senior lead's to give: anyone
+  // else is refused, as inviting with it would be, rather than the role being
+  // quietly dropped.
+  const senior = String(role ?? '').split(',').map((r) => r.trim())
+    .filter((r) => r === 'lead' || SENIOR_TAGS.includes(r))
+  if (senior.length && !who.isSenior) return fail(403, `Only a mentor, coach or co-founder can give ${senior.join(', ')}`)
   const addr = String(email).toLowerCase().trim()
   if (await findUserByEmail(addr)) return fail(400, 'A user with this email address has already been registered')
+  // The roles and access a sign-up from that invitation would get
+  // (inviteRoles.js accountRoles): "Programming" gives the Programming role.
+  const given = accountRoles(role)
   const user = await createUser(addr, password)
   await saveProfile({
     id: user.id,
     display_name: String(displayName).trim(),
-    // 'lead' makes a full lead, so only a senior lead may hand it out.
-    role: role === 'lead' && !who.isSenior ? 'member' : (role || 'member'),
-    authority_tier: role === 'guest' ? 'guest' : 'teammate',
-    function_tags: role === 'guest' ? ['Guest'] : [],
+    role: given.role,
+    authority_tier: given.tier,
+    function_tags: given.tags,
     must_change_password: true,
     created_at: new Date().toISOString(),
     ...(who.team ? { team_number: who.team } : {}),

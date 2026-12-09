@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { onlyMyTeam, stampStored, teamScope } from '../lib/teamScope'
 import { restHeaders, AUTH_STORAGE_KEY } from '../lib/restHeaders'
-import { inviteRoles as rolesInInvite } from '../lib/inviteRoles'
+import { inviteRoles as rolesInInvite, accountRoles } from '../lib/inviteRoles'
 import { notifyRequestReviewers } from '../utils/requestRouting'
 import { Pencil, UserPlus, Trash2, Upload, Shield, Users, KeyRound, Info, X, Plus, Send, ChevronRight, GraduationCap } from 'lucide-react'
 import { supabase } from '../supabase'
@@ -988,7 +988,9 @@ function UserManagement({ onViewProfile }) {
       setRegisteredMembers(prev => [{
         id: data.userId,
         display_name: data.displayName,
-        authority_tier: createTarget.role === 'guest' ? 'guest' : 'teammate',
+        // What the server gave it: the invitation's roles and access.
+        authority_tier: accountRoles(createTarget.role).tier,
+        function_tags: accountRoles(createTarget.role).tags,
         created_at: new Date().toISOString(),
       }, ...prev])
       setCreateDisplayName('')
