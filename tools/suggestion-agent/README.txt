@@ -29,8 +29,10 @@ FLOW (every 10 minutes, on the MacBook Pro)
    the approved proposal. The script then checks: no protected files touched (.github/,
    tools/, server/agent.js, server/cli.js, server/auth.js, Dockerfile, compose.yaml,
    robotics.yml, .env*), `npm run build` passes and every server/*.js loads (what CI checks).
-5. Ship: commits and pushes to Limitless-Scrum main, tags the next patch version (v1.2.0 ->
-   v1.2.1), and opens a pull request in Pleasant-Valley-Robotics/team-website-9082 changing
+5. Ship: every release needs a What's New entry (CLAUDE.md), so Claude adds the change's item
+   to src/data/changelog.js: a new entry for the next patch version (v1.3.0 -> v1.3.1), or the
+   top entry if that is not released yet. The script checks it, commits and pushes to
+   Limitless-Scrum main, runs `npm run release` (tag + GitHub release), and opens a pull request in Pleasant-Valley-Robotics/team-website-9082 changing
    the tag in compose.yaml (branch limitless-scrum-bump). If that pull request is still
    open from an earlier change, it is updated to the newer tag instead, so there is only
    ever one. Then it comments on the issue and closes it.

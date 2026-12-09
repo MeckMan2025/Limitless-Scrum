@@ -8,7 +8,11 @@ GitHub issue #{issue}. Build exactly what it says, nothing more.
 
 ## Rules
 
-- Read README.md first, and server/README.md if the change touches server/.
+- Read CLAUDE.md and README.md first, and server/README.md if the change
+  touches server/.
+- What's New: in src/data/changelog.js, {whats_new} Write one item for the
+  team, not for programmers: what they will notice, starting with an emoji like
+  the items around it. Never change older entries.
 - Stay inside the scope of the proposal. If it turns out to be wrong or
   impossible, stop and explain in your final message instead of improvising.
 - Never edit: anything under .github/ or tools/, server/agent.js,

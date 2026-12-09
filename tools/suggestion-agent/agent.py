@@ -378,11 +378,19 @@ def check():
             run(["node", "--check", f], cwd=srv)
 
 
-def next_tag():
+def release_version():
+    """The version this change ships as. Every release needs a What's New entry (CLAUDE.md,
+    src/data/changelog.js). If the top entry is newer than the last tag, it is not released yet:
+    the change joins it. Otherwise the change gets a new entry, the next patch version."""
     tags = run(["git", "tag", "--list", "v*"], cwd=CLONE).split()
     vers = sorted(tuple(int(x) for x in m.groups()) for m in map(TAG_RE.match, tags) if m)
-    major, minor, patch = vers[-1] if vers else (1, 0, -1)
-    return f"v{major}.{minor}.{patch + 1}"
+    last = vers[-1] if vers else (1, 0, -1)
+    top = run(["node", "--input-type=module", "-e",
+               "import('./src/data/changelog.js').then(m => console.log(m.CHANGELOG[0].version))"], cwd=CLONE).strip()
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)$", top)
+    if m and tuple(int(x) for x in m.groups()) > last:
+        return top, True
+    return f"{last[0]}.{last[1]}.{last[2] + 1}", False
 
 
 def bump_site(st, tag, num, title):
@@ -433,8 +441,13 @@ def implement(st, num, info, proposal, who):
     try:
         sync_clone()
         ensure_deps()
+        version, joins = release_version()
+        entry = (f"The newest What's New entry, {version}, is not released yet: add your item to it."
+                 if joins else f"Add a new entry for version {version}, dated "
+                 f"{datetime.date.today():%Y-%m-%d}, at the top.")
         prompt = (open(os.path.join(PROMPTS, "implement.md")).read()
-                  .replace("{issue}", num).replace("{title}", title).replace("{proposal}", proposal))
+                  .replace("{issue}", num).replace("{title}", title).replace("{proposal}", proposal)
+                  .replace("{whats_new}", entry))
         cmd, env = claude(prompt,
                           ["Read", "Grep", "Glob", "Edit", "Write",
                            "Bash(npm run build)", "Bash(git diff:*)", "Bash(git status:*)"],
@@ -451,6 +464,8 @@ def implement(st, num, info, proposal, who):
         if bad:
             raise RuntimeError("Touched protected files, so nothing was pushed: " + ", ".join(bad))
         check()
+        # The What's New entry for this release is there (the same check GitHub runs on the tag).
+        run(["node", "scripts/check-changelog.mjs", f"v{version}"], cwd=CLONE)
         run(["git", "add", "-A"], cwd=CLONE)
         # The suggestion text lives in a private repository; the code repository is public, so the
         # commit names the change, not the issue's contents.
@@ -469,9 +484,10 @@ def implement(st, num, info, proposal, who):
         run(["git", "push", "-q", "origin", "HEAD:main"], cwd=CLONE)
         commit = run(["git", "rev-parse", "--short", "HEAD"], cwd=CLONE).strip()
 
-        tag = next_tag()
-        run(["git", "tag", "-a", tag, "-m", f"Limitless Scrum {tag}: {title}"], cwd=CLONE)
-        run(["git", "push", "-q", "origin", tag], cwd=CLONE)
+        # npm run release (CLAUDE.md): tags v<top What's New entry>, pushes it, makes the GitHub
+        # release. It refuses if main here is not GitHub's main or the version is already out.
+        tag = f"v{version}"
+        run(["npm", "run", "release"], cwd=CLONE, timeout=300)
         try:
             pr = bump_site(st, tag, num, title)
             ship = (f"Tagged `{tag}`. Pull request to put it on the server: {pr}\n"

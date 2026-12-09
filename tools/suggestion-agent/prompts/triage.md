@@ -47,7 +47,8 @@ Reply already sent to the user in the app (may be empty): <reply>{reply}</reply>
 4. For "change", the proposal must be specific enough that another engineer could
    build exactly it: files to change, what changes in each, what the user sees,
    and what stays the same. Keep it to the smallest change that solves the
-   problem. Only state facts the code or the suggestion shows.
+   problem. Only state facts the code or the suggestion shows. Include the
+   one-line What's New item (src/data/changelog.js) the team will see.
 5. The build may not change: .github/, tools/, server/agent.js, server/cli.js,
    server/auth.js, Dockerfile, compose.yaml, robotics.yml. If the idea needs any
    of those, say so and choose "needs_info" or "no_change".

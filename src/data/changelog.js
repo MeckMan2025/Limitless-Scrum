@@ -17,6 +17,7 @@ export const CHANGELOG = [
       '🏷️ Tasks can have a Project. Type any name or pick one that still has unfinished tasks, and it shows in [brackets] before the task title everywhere.',
       "✨ What's New is back, and shows what changed in each new version of Limitless Scrum.",
       '🧹 Removed the engineering notebook, scouting, competition day, workshops, Team Growth, music and sound effects.',
+      '💡 Co-Founders review suggestions and can reply to them, and the person who suggested it sees the reply. Approved ideas go to the app maintainer as a proposal to build.',
     ],
   },
   {
