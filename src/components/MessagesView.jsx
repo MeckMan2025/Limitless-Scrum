@@ -74,10 +74,10 @@ function ConversationList({ conversations, personById, me, openId, onOpen, onNew
                   <span className={`truncate min-w-0 flex-1 text-sm ${unread ? 'font-bold text-gray-800' : 'font-semibold text-gray-700'}`}>
                     {person?.display_name || 'Former teammate'}
                   </span>
-                  <span className="text-[11px] text-gray-500 shrink-0">{shortWhen(last.created_at)}</span>
+                  <span className="text-[11px] text-gray-600 shrink-0">{shortWhen(last.created_at)}</span>
                 </div>
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className={`truncate min-w-0 flex-1 text-xs ${unread ? 'text-gray-700' : 'text-gray-500'}`}>
+                  <span className={`truncate min-w-0 flex-1 text-xs ${unread ? 'text-gray-800' : 'text-gray-600'}`}>
                     {mine ? 'You: ' : ''}{last.body}
                   </span>
                   {unread > 0 && (
@@ -250,8 +250,13 @@ export default function MessagesView() {
   const open = (id) => { setOpenId(String(id)); setPicking(false) }
 
   return (
-    <div className="flex-1 min-w-0 min-h-0 p-2 sm:p-4">
-      <div className="h-full min-h-[420px] flex rounded-2xl overflow-hidden border-2 border-gray-100 bg-white/60 shadow-sm">
+    // The app's frame grows with its content (min-h-screen), so the page is
+    // held to the screen's height here: the list and the thread scroll inside
+    // themselves, and the thread's header and the message box stay in view.
+    // 100dvh follows a phone's browser bars as they come and go.
+    <div className="flex-1 min-w-0 h-[100dvh] min-h-0 flex flex-col p-2 sm:p-4">
+      {/* bg-white/90: opaque enough that grey text reads over the dark page */}
+      <div className="flex-1 min-h-0 flex rounded-2xl overflow-hidden border-2 border-gray-100 bg-white/90 shadow-sm">
         <div className={`${openId ? 'hidden md:flex' : 'flex'} flex-col w-full md:w-80 md:shrink-0 md:border-r border-gray-100 min-w-0 min-h-0`}>
           {picking
             ? <NewMessagePicker people={people} onPick={open} onCancel={() => setPicking(false)} />
