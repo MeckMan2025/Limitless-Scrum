@@ -14,7 +14,8 @@
 import { execFileSync } from 'node:child_process'
 import { CHANGELOG, compareVersions } from '../src/data/changelog.js'
 
-const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: 'utf8', ...opts }).trim()
+// With stdio: 'inherit' there is no output to return (null), only what is shown.
+const run = (cmd, args, opts = {}) => (execFileSync(cmd, args, { encoding: 'utf8', ...opts }) ?? '').trim()
 const git = (...args) => run('git', args)
 const stop = (msg) => { console.error(`Not released: ${msg}`); process.exit(1) }
 
