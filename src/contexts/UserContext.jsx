@@ -491,8 +491,15 @@ export function UserProvider({ children }) {
 
     init()
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (event, session) => {
+    // supabase-js runs this callback while it holds its auth lock, and waits for
+    // it. On a reload it reports the stored session as SIGNED_IN from inside
+    // its own start-up, so anything here that awaits supabase (fetchProfile is
+    // supabase.from, which asks for the session) waits on a start-up that is
+    // waiting on us: getSession() never returned, init() never set the name,
+    // and screens that wait for one (Suggestions) never loaded. So the work
+    // runs just after the callback returns, outside the lock. The callback
+    // itself must stay synchronous (scripts/check-auth-listeners.mjs).
+    const onAuthChange = async (event, session) => {
         if (!mounted) return
         if (event === 'PASSWORD_RECOVERY') {
           setPasswordRecovery(true)
@@ -541,8 +548,10 @@ export function UserProvider({ children }) {
         } else if (event === 'SIGNED_OUT') {
           clearState()
         }
-      }
-    )
+    }
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      setTimeout(() => { onAuthChange(event, session) }, 0)
+    })
 
     // Periodic 12-hour check (every 60 seconds)
     const interval = setInterval(() => {

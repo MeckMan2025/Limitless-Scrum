@@ -11,6 +11,16 @@
 
 export const CHANGELOG = [
   {
+    version: '1.4.0',
+    date: '2026-12-08',
+    items: [
+      "📋 Scouting is back, as a tab: it's the team's FRC Scouting app (match, pit and pre-event scouting, schedule, rankings and the drive team page) inside Limitless Scrum. A lead switches it on in Settings, under Scouting.",
+      '📱 It works with no signal, the same as before: entries stay on your phone until you sync them to the lead scout by QR code or file. Full screen opens it on its own, and you can add it to your home screen from there.',
+      '📦 Scouts, move your data over once on each phone: open the old scouting address (meckman2025.github.io/frc-scouting), go to Sync & Settings and export a file, then open Scouting here and import it. Your Blue Alliance key needs typing in again too.',
+      '🔄 Reloading the page keeps you signed in properly: your name, Suggestions and everything else load straight away.',
+    ],
+  },
+  {
     version: '1.3.2',
     date: '2026-12-08',
     items: [
