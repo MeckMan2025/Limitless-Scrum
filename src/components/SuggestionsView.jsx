@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { onlyMyTeam, stampStored, teamScope } from '../lib/teamScope'
+import { likeLiteral } from '../lib/pgrstValue'
 import { restHeaders } from '../lib/restHeaders'
 import { Send, Trash2, Check, Clock, X, MessageCircle } from 'lucide-react'
 import { supabase } from '../supabase'
@@ -205,7 +206,7 @@ function SuggestionsView() {
       let userId = suggestion.author_id || suggestion.user_id || null
       if (!userId && suggestion.author) {
         const profileRes = await fetch(
-          `${supabaseUrl}/rest/v1/profiles?display_name=ilike.${encodeURIComponent(suggestion.author)}&${teamScope(suggestion.team_number)}&select=id&limit=1`,
+          `${supabaseUrl}/rest/v1/profiles?display_name=ilike.${encodeURIComponent(likeLiteral(suggestion.author))}&${teamScope(suggestion.team_number)}&select=id&limit=1`,
           { headers }
         )
         if (profileRes.ok) userId = (await profileRes.json())[0]?.id || null

@@ -67,3 +67,35 @@ test('a list inside or=(...) is one clause, not split at its commas', () => {
   assert.deepEqual(ids('or=(sides.ov.{business,technical},id.eq.1)'), [1, 3, 4])
   assert.deepEqual(ids('or=(assignees.cs.{"Lee, Pat",Jo})'), [3])
 })
+
+// The single-column lookups (notifyAssignee, notifyLead, SuggestionsView's
+// notifyAuthor, PersonTasksView), built the same way: a literal ilike
+// pattern, URL-encoded, then read back the way the server reads a query.
+const people = [
+  { id: 'a', display_name: 'Lee, Pat' },
+  { id: 'b', display_name: 'A.J. (Coach)' },
+  { id: 'c', display_name: '100% Kim' },
+  { id: 'd', display_name: '100 Kim' },
+  { id: 'e', display_name: 'Sam_Kid' },
+  { id: 'f', display_name: 'SamXKid' },
+  { id: 'g', display_name: 'Rock & Roll #1+' },
+  { id: 'h', display_name: 'Lee' },
+]
+const byName = (name) => filterRows(people, new URLSearchParams(`display_name=ilike.${encodeURIComponent(likeLiteral(name))}&select=id`)).map((r) => r.id)
+
+test('name lookups: a comma, a parenthesis, % and _ mean themselves', () => {
+  assert.deepEqual(byName('Lee, Pat'), ['a'], 'comma')
+  assert.deepEqual(byName('a.j. (coach)'), ['b'], 'parentheses and dots, any case')
+  assert.deepEqual(byName('100% Kim'), ['c'], '% is not a wildcard')
+  assert.deepEqual(byName('Sam_Kid'), ['e'], '_ is not a wildcard')
+  assert.deepEqual(byName('Rock & Roll #1+'), ['g'], '& # + survive the URL')
+  assert.deepEqual(byName('Lee'), ['h'], 'no partial match')
+  assert.deepEqual(byName('%'), [])
+  assert.deepEqual(byName('_'), [])
+})
+
+test('name lookups: without the helpers, the same names go wrong', () => {
+  const raw = (name) => filterRows(people, new URLSearchParams(`display_name=ilike.${encodeURIComponent(name)}`)).map((r) => r.id)
+  assert.deepEqual(raw('Sam_Kid'), ['e', 'f'], 'a bare _ matches SamXKid too')
+  assert.deepEqual(raw('100%'), ['c', 'd'], 'a bare % matches anything after')
+})
