@@ -150,3 +150,65 @@ test("'teammate' and 'guest' invitations are access levels, not roles", async ()
   assert.deepEqual(gu.profile.function_tags, ['Guest'])
   assert.equal(gu.profile.authority_tier, 'guest')
 })
+
+// ---- live updates (realtime.js + readRules.js) ------------------------------
+
+// A signed-in socket subscribed to every change on a table, as the app does.
+async function listen(who, table) {
+  const { RealtimeClient } = await import('../node_modules/@supabase/realtime-js/dist/main/index.js')
+  const client = new RealtimeClient(`${h.base.replace(/^http/, 'ws')}/api/realtime/v1`, { params: { apikey: 'anon' } })
+  await client.setAuth(who.token)
+  const got = []
+  await new Promise((ok, fail) => {
+    client.channel(`t-${table}-${Math.random()}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table }, (p) => got.push(p))
+      .subscribe((status) => (status === 'SUBSCRIBED' ? ok() : status === 'CHANNEL_ERROR' && fail(new Error(status))))
+  })
+  return { got, close: () => client.disconnect() }
+}
+const settle = () => new Promise((r) => setTimeout(r, 400))
+
+test("live invitation changes reach account admins only, a visiting controller only their team's", async () => {
+  const [m, admin, ctl] = await Promise.all([listen(member, 'approved_emails'), listen(pm, 'approved_emails'), listen(coach, 'approved_emails')])
+  try {
+    await settle() // each socket's admin status is looked up as it signs in
+    const ours = await invites(lead, 'POST', '', { body: { email: 'live-home@example.org', role: 'Programming' } })
+    assert.equal(ours.status, 201)
+    const theirs = await invites(coach, 'POST', '', { body: { email: 'live-visit@example.org', role: 'teammate', team_number: '1234' } })
+    assert.equal(theirs.status, 201)
+    assert.equal((await invites(lead, 'DELETE', `?id=eq.${ours.body[0].id}`)).status, 200)
+    await settle()
+
+    assert.deepEqual(m.got, [], 'a member hears nothing: no insert, no delete')
+    const seen = (l) => l.got.map((p) => `${p.eventType} ${(p.new?.email || p.old?.email)}`)
+    assert.deepEqual(seen(admin), ['INSERT live-home@example.org', 'INSERT live-visit@example.org', 'DELETE live-home@example.org'], 'the PM hears every change')
+    assert.deepEqual(seen(ctl), ['INSERT live-visit@example.org'], "the visiting controller hears only their team's")
+  } finally { m.close(); admin.close(); ctl.close() }
+})
+
+test('profile changes still reach everyone live (names and presence need them)', async () => {
+  const m = await listen(member, 'profiles')
+  try {
+    await settle()
+    assert.equal((await h.rest(pm.token, 'PATCH', `/profiles?id=eq.${pm.id}`, { body: { nickname: 'P' } })).status, 200)
+    await settle()
+    assert.ok(m.got.some((p) => p.eventType === 'UPDATE' && p.new.id === pm.id), "a member hears the PM's profile change")
+  } finally { m.close() }
+})
+
+test('losing admin roles stops live invitations at once', async () => {
+  const p2 = await h.signup('pm2@example.org', 'Project Manager')
+  assert.equal((await h.rest(p2.token, 'POST', '/profiles', { body: { id: p2.id, display_name: 'Pia PM' } })).status, 201)
+  const l = await listen(p2, 'approved_emails')
+  try {
+    await settle()
+    await invites(lead, 'POST', '', { body: { email: 'live-a@example.org', role: 'member' } })
+    await settle()
+    assert.equal(l.got.length, 1, 'heard while a PM')
+    assert.equal((await h.rest(lead.token, 'PATCH', `/profiles?id=eq.${p2.id}`, { body: { function_tags: ['Programming'] } })).status, 200)
+    await settle()
+    await invites(lead, 'POST', '', { body: { email: 'live-b@example.org', role: 'member' } })
+    await settle()
+    assert.equal(l.got.length, 1, 'nothing once the role is gone')
+  } finally { l.close() }
+})

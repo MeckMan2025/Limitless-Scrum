@@ -12,12 +12,14 @@
 // same as an object (1.0.0); a socket is answered in the shape it speaks.
 //
 // A socket that has not shown a valid sign-in token may join channels (the app
-// joins some before sign-in) but is sent no changes and no presence.
+// joins some before sign-in) but is sent no changes and no presence. A signed-in
+// one is sent only changes it could read over REST (readRules.js).
 
 import { randomUUID } from 'node:crypto'
 import { WebSocketServer } from 'ws'
 import { filterRows } from '../src/lib/restQuery.js'
 import { verifyJwt } from './auth.js'
+import { readAllowed, primeReadAccess } from './readRules.js'
 
 const sockets = new Set()
 const presence = new Map() // topic -> Map(socket -> { key, ref, meta })
@@ -75,6 +77,7 @@ async function authenticate(s, token) {
   if (!claims) return
   const wasSignedIn = !!s.claims
   s.claims = claims
+  primeReadAccess(claims)
   if (wasSignedIn) return
   for (const [topic, ch] of s.channels) {
     if (ch.presenceOn) sendPresenceState(s, topic)
@@ -173,8 +176,10 @@ export function publish(changes) {
   for (const c of changes) {
     for (const s of sockets) {
       if (!s.claims) continue
+      const row = c.type === 'DELETE' ? c.old_record : c.record
+      // Only what this person could read over REST (readRules.js).
+      if (!readAllowed(c.table, row, s.claims)) continue
       for (const [topic, ch] of s.channels) {
-        const row = c.type === 'DELETE' ? c.old_record : c.record
         const ids = ch.bindings.filter((b) => matches(b, c.table, c.type, row)).map((b) => b.id)
         if (!ids.length) continue
         send(s, ch.joinRef, null, topic, 'postgres_changes', {
