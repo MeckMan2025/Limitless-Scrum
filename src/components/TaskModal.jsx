@@ -138,7 +138,9 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
       <div className="bg-white rounded-xl w-full max-w-md max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between gap-2 p-4 border-b">
+        {/* Stays at the top while the form scrolls under it, so Save and close are
+            always in reach. Solid white, so the fields don't show through. */}
+        <div className="sticky top-0 z-10 bg-white rounded-t-xl flex items-center justify-between gap-2 p-4 border-b">
           <div className="min-w-0">
             {/* Only when this was opened from someone's task page. */}
             {backToPerson && (
