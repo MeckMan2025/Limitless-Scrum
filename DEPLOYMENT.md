@@ -78,5 +78,6 @@ change; the release titles say which, e.g. "v3.3.1: Limitless Scrum v1.2.0".
 
 - `sudo robotics-deploy status 9082` on the server: the commit on preview and on live.
 - `https://dev-9082.firstpvrobotics.com/_platform/`: what happened at the last release.
-- Scrum accounts (the first invitation, resets) and running it on a computer:
+- Scrum accounts (the first account on a fresh database, `node server/cli.js create-user`; resets)
+  and running it on a computer:
   [Limitless-Scrum/server/README.md](https://github.com/MeckMan2025/Limitless-Scrum/blob/main/server/README.md).

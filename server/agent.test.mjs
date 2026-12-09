@@ -87,14 +87,14 @@ before(async () => {
     await sleep(100)
   }
 
-  // The test account, the way a real one is made: invited, then signs up.
-  runCli('approve', 'Lead@Example.org', 'Co-Founder')
-  const signup = await api('POST', '/auth/v1/signup', { body: { email: 'lead@example.org', password: 'test-password-1' } })
-  assert.equal(signup.status, 200, 'signup')
-  token = signup.body.access_token
-  userId = signup.body.user.id
-  const profile = await rest('POST', '/profiles', { body: { id: userId, display_name: 'Pat Lead', email: 'lead@example.org' } })
-  assert.equal(profile.status, 201, 'profile')
+  // The test account, the way the first one is made on a fresh database.
+  const made = runCli('create-user', 'Lead@Example.org', 'Pat Lead', 'Co-Founder')
+  const temp = /shown once[^:]*: (\S+)/.exec(made)?.[1]
+  assert.ok(temp, 'cli.js create-user printed a temporary password')
+  const signin = await api('POST', '/auth/v1/token?grant_type=password', { body: { email: 'lead@example.org', password: temp } })
+  assert.equal(signin.status, 200, 'sign-in with the temporary password')
+  token = signin.body.access_token
+  userId = signin.body.user.id
 
   const out = runCli('agent-key')
   agentKey = /(lsa_[A-Za-z0-9_-]+)/.exec(out)?.[1]
@@ -110,6 +110,64 @@ after(async () => {
     try { execFileSync(pgTool('pg_ctl'), ['-D', pgData, '-m', 'fast', '-w', 'stop'], { stdio: 'ignore' }) } catch {}
   }
   if (dir) rmSync(dir, { recursive: true, force: true })
+})
+
+// ---- accounts: the first one, and no sign-up --------------------------------------
+
+test('create-user makes the profile Add Member makes, with the roles, and a forced password change', async () => {
+  const rows = (await rest('GET', `/profiles?id=eq.${userId}&select=*`)).body
+  assert.equal(rows.length, 1)
+  const p = rows[0]
+  assert.equal(p.display_name, 'Pat Lead')
+  assert.equal(p.email, 'lead@example.org', 'the address is stored lowercased')
+  assert.deepStrictEqual(p.function_tags, ['Co-Founder'])
+  assert.equal(p.authority_tier, 'teammate')
+  assert.equal(p.must_change_password, true)
+})
+
+test('create-user refuses an address that already has an account, and prints no password', () => {
+  let out = '', failed = false
+  try { runCli('create-user', 'lead@example.org', 'Someone Else') } catch (e) { failed = true; out = String(e.stdout) + String(e.stderr) }
+  assert.ok(failed, 'it exits with an error')
+  assert.match(out, /already has an account/)
+  assert.doesNotMatch(out, /shown once/)
+})
+
+test('create-user reads roles the way an invitation does', async () => {
+  const profile = async (email) => (await rest('GET', `/profiles?email=eq.${email}&select=function_tags,authority_tier`)).body[0]
+  runCli('create-user', 'mem@example.org', 'Mo Member', 'teammate')
+  assert.deepStrictEqual(await profile('mem@example.org'), { function_tags: [], authority_tier: 'teammate' }, 'an access level is not a tag')
+  runCli('create-user', 'two@example.org', 'Tia Two', 'Programming, CAD')
+  assert.deepStrictEqual(await profile('two@example.org'), { function_tags: ['Programming', 'CAD'], authority_tier: 'teammate' })
+  runCli('create-user', 'gus@example.org', 'Gus Guest', 'guest')
+  assert.deepStrictEqual(await profile('gus@example.org'), { function_tags: ['Guest'], authority_tier: 'guest' })
+})
+
+test('create-user needs an email and a name', () => {
+  for (const args of [['create-user'], ['create-user', 'nobody@example.org'], ['create-user', 'not-an-email', 'Name']]) {
+    assert.throws(() => runCli(...args), undefined, args.join(' '))
+  }
+})
+
+test('the temporary password can be changed, and then the new one signs in', async () => {
+  runCli('create-user', 'new@example.org', 'Sam New')
+  const temp = /shown once[^:]*: (\S+)/.exec(runCli('reset', 'new@example.org'))?.[1]
+  const s1 = await api('POST', '/auth/v1/token?grant_type=password', { body: { email: 'new@example.org', password: temp } })
+  assert.equal(s1.status, 200)
+  assert.equal((await api('PUT', '/auth/v1/user', { auth: s1.body.access_token, body: { password: 'my-own-password' } })).status, 200)
+  const s2 = await api('POST', '/auth/v1/token?grant_type=password', { body: { email: 'new@example.org', password: 'my-own-password' } })
+  assert.equal(s2.status, 200)
+})
+
+test('sign-up is switched off, even for an invited address', async () => {
+  const out = runCli('approve', 'invited@example.org')
+  assert.match(out, /Sign-up is switched off/)
+  const r = await api('POST', '/auth/v1/signup', { body: { email: 'invited@example.org', password: 'test-password-1' } })
+  assert.equal(r.status, 403)
+  assert.equal(r.body.error_code, 'signup_disabled')
+  assert.equal((await api('GET', '/auth/v1/settings')).body.disable_signup, true)
+  const users = runCli('list')
+  assert.doesNotMatch(users.split('Invited:')[0], /invited@example\.org/, 'no account was made')
 })
 
 // ---- a) the key ----------------------------------------------------------------

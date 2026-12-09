@@ -10,7 +10,7 @@ and changes appear on the other computers as they are made.
 |---|---|---|
 | `/` | The app (`dist/`) | `index.js` |
 | `/healthz` | 200 when the database answers | `index.js` |
-| `/api/auth/v1` | Sign-in, sign-up, password change | `auth.js` |
+| `/api/auth/v1` | Sign-in, password change (sign-up is switched off) | `auth.js` |
 | `/api/rest/v1` | The app's tables (PostgREST's query language) | `rest.js` |
 | `/api/realtime/v1/websocket` | Live updates and who is online | `realtime.js` |
 | `/api/storage/v1` | Uploaded photos, receipts, recordings | `storage.js` |
@@ -25,22 +25,43 @@ hashes. The key that signs sign-in tokens is made on first start and kept in
 
 ## Accounts
 
-Sign-up is by invitation, as before: a lead adds an address in User
-Management, and that person picks **Create your account** on the sign-in
-screen. A lead can also create an account outright, with a temporary password
-the person must change.
+Leads make every account: in User Management, **Add Member** creates the
+login with a temporary password, and the person picks their own at their
+first sign-in. There is no sign-up: the sign-in screen has no Create account
+(since 1.4.1), and the server answers `/auth/v1/signup` with `signup_disabled`.
 
 No email leaves the robotics server, so **Forgot password** cannot send a
 link. A lead resets the password in User Management instead.
 
-The very first account has to be invited from the robotics server's shell,
-since nobody can sign in yet:
+### The first account on a fresh database
 
-    sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js approve someone@example.org Co-Founder
-    sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js reset someone@example.org   # temporary password
+Nobody can sign in yet, so the first lead is made from the robotics server's
+shell. It prints a temporary password **once**; hand it over in person. At the
+first sign-in they must choose their own, and then they add everyone else in
+User Management.
+
+    sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js create-user someone@example.org "Pat Lead" Co-Founder
+
+Roles are comma-separated, as in User Management (`Co-Founder`, `Mentor`,
+`Coach`, ...): any lead role lets them manage accounts. They are read the way
+an invitation's are (`src/lib/inviteRoles.js`): the account is a teammate with
+those roles, `member` or none gives a teammate with no roles, and `guest`
+alone gives guest access. Use `dev-scrum-1` for
+the preview, which has its own database and accounts.
+
+Getting a lead back in, and seeing who has an account:
+
+    sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js reset someone@example.org   # temporary password, shown once
     sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js list
 
-Use `dev-scrum-1` for the preview, which has its own database and accounts.
+### Turning sign-up back on
+
+Only if the app gets a Create account screen again: run the server with
+`ALLOW_SIGNUP=1` (in team-website-9082's `compose.yaml`, under the scrum
+service's `environment`). Then an address invited with
+`node server/cli.js approve <email> [roles]` (or in User Management) may sign
+up, the old rule, and gets the same access create-user would give those
+roles. Without it, an invitation lets nobody in.
 
 ## Suggestions and the suggestion agent
 

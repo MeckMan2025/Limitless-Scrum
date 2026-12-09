@@ -6,8 +6,11 @@
 // signed with HS256, one hour) and a refresh token that is swapped for a new
 // pair each time it is used.
 //
-// Nobody signs up without an invitation: the address must be on the
-// approved_emails list (User Management), the same rule the app has always had.
+// Nobody signs up: since 1.4.1 the app has no Create account, and a lead makes
+// each account in User Management (admin-create-user, functions.js); the very
+// first one is made with `node server/cli.js create-user`. /signup answers
+// signup_disabled unless the server runs with ALLOW_SIGNUP=1, which brings back
+// the old rule: an address on the approved_emails list may sign up.
 // No mail leaves the robotics server, so a forgotten password is reset by a
 // lead in User Management, who hands over a temporary one.
 
@@ -164,10 +167,12 @@ export async function findUserById(id) {
   return rows[0] || null
 }
 
+export const signupAllowed = () => process.env.ALLOW_SIGNUP === '1'
+
 // path is what follows /auth/v1. Returns { status, body }.
 export async function handleAuth(method, path, query, body, req) {
   if (method === 'GET' && path === '/settings') {
-    return { status: 200, body: { external: { email: true }, disable_signup: false, mailer_autoconfirm: true } }
+    return { status: 200, body: { external: { email: true }, disable_signup: !signupAllowed(), mailer_autoconfirm: true } }
   }
 
   if (method === 'POST' && path === '/token') {
@@ -205,6 +210,9 @@ export async function handleAuth(method, path, query, body, req) {
   }
 
   if (method === 'POST' && path === '/signup') {
+    if (!signupAllowed()) {
+      return authError(403, 'signup_disabled', 'Accounts are made by a lead, in User Management. Ask a lead to add you.')
+    }
     const email = String(body?.email || '').trim().toLowerCase()
     const password = String(body?.password || '')
     if (!email || !email.includes('@')) return authError(400, 'validation_failed', 'Enter an email address')
