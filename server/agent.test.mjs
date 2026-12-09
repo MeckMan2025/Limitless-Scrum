@@ -1,7 +1,7 @@
 // Tests for the suggestion agent's door (agent.js) and the reply stamping on
 // suggestions (rest.js), against a real server and a throwaway PostgreSQL.
 //
-//   node --test server/agent.test.mjs
+//   npm run test:server:db   (or: node --test server/agent.test.mjs)
 //
 // Needs PostgreSQL's initdb and pg_ctl (Homebrew postgresql@17 is found on its
 // own; otherwise put them on PATH or set PG_BIN) and `npm ci` in server/.
