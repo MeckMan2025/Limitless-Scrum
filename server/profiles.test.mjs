@@ -110,10 +110,11 @@ test("a member can't escalate through the account functions", async () => {
   assert.equal((await fn('admin-delete-user', { userId: lead.id })).status, 403)
 })
 
-test('names: no copying someone else, no reserved co-founder names for members', async () => {
+test('names: no copying someone else; names grant nothing', async () => {
   assert.equal((await patch(member, member.id, { display_name: 'pat lead ' })).status, 409)
-  assert.equal((await patch(member, member.id, { display_name: 'Kayden Smith' })).status, 403)
-  assert.equal((await get(member, member.id)).display_name, 'Mo Member')
+  assert.equal((await patch(member, member.id, { display_name: 'Kayden Smith' })).status, 200, 'no reserved names any more')
+  assert.deepEqual((await get(member, member.id)).function_tags, [], 'and the name made nobody a co-founder')
+  assert.equal((await patch(member, member.id, { display_name: 'Mo Member' })).status, 200)
 })
 
 // ---- account admins ---------------------------------------------------------------------
@@ -156,13 +157,35 @@ test('the last account admin cannot remove their own admin role', async () => {
   assert.equal((await patch(lead, lead.id, { function_tags: ['Co-Founder', 'Mentor'] })).status, 200)
 })
 
-test("an admin can't remove the last other admin either", async () => {
-  // Give pm admin back, then pm tries to strip the lead and themselves in turn.
-  assert.equal((await patch(lead, pm.id, { function_tags: ['Project Manager'] })).status, 200)
-  assert.equal((await patch(pm, lead.id, { function_tags: [] })).status, 200, 'pm is still an admin')
-  const r = await patch(pm, pm.id, { function_tags: [] })
-  assert.equal(r.status, 403, 'now pm is the last one')
-  assert.equal((await patch(pm, lead.id, { function_tags: ['Co-Founder'] })).status, 200)
+test('senior tags: only Co-Founders, Mentors and Coaches give or remove them, on anyone', async () => {
+  assert.equal((await patch(lead, pm.id, { function_tags: ['Project Manager'] })).status, 200, 'pm is an admin again')
+  for (const [why, r] of [
+    ['PM makes self Co-Founder by PATCH', await patch(pm, pm.id, { function_tags: ['Project Manager', 'Co-Founder'] })],
+    ['PM makes self Co-Founder by upsert', await upsert(pm, { id: pm.id, function_tags: ['Project Manager', 'Co-Founder'] })],
+    ['PM makes a member a Mentor', await patch(pm, member.id, { function_tags: ['Mentor'] })],
+    ['PM takes Co-Founder from the lead', await patch(pm, lead.id, { function_tags: ['Mentor'] })],
+    ['PM makes a member Guest, wiping a senior tag', await (async () => {
+      await patch(lead, other.id, { function_tags: ['Programming', 'Coach'] })
+      return patch(pm, other.id, { function_tags: ['Guest'], authority_tier: 'guest' })
+    })()],
+  ]) {
+    assert.equal(r.status, 403, why)
+    assert.match(r.body.message, /Only a mentor, coach or co-founder can give or remove/, why)
+  }
+  assert.deepEqual((await get(pm, pm.id)).function_tags, ['Project Manager'])
+  assert.equal((await patch(pm, member.id, { function_tags: ['Programming', 'Finance'] })).status, 200, 'other tags are fine')
+
+  assert.equal((await patch(lead, member.id, { function_tags: ['Programming', 'Mentor'] })).status, 200, 'a senior lead gives one')
+  assert.equal((await patch(lead, member.id, { function_tags: ['Programming'] })).status, 200, 'and takes it away')
+  assert.equal((await patch(lead, lead.id, { function_tags: ['Co-Founder', 'Mentor', 'Coach'] })).status, 200, 'on themselves too')
+  assert.equal((await patch(lead, other.id, { function_tags: ['Programming'] })).status, 200)
+})
+
+test('a Programming Lead is an account admin', async () => {
+  assert.equal((await patch(lead, other.id, { function_tags: ['Programming Lead'] })).status, 200)
+  assert.equal((await patch(other, member.id, { function_tags: ['Programming', 'CAD'], badge_id: 'B-200' })).status, 200)
+  assert.equal((await h.api('POST', '/functions/v1/admin-reset-password', { auth: other.token, body: { userId: member.id, newPassword: 'another-pass-1' } })).status, 200)
+  assert.equal((await patch(other, other.id, { function_tags: ['Programming Lead', 'Co-Founder'] })).status, 403, 'but not a senior one')
 })
 
 // ---- a visiting team's controller -------------------------------------------------------------

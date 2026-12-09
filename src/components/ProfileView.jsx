@@ -7,7 +7,7 @@ import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { usePresenceContext } from '../contexts/PresenceContext'
 import OnlineDot from './OnlineDot'
-import { usePermissions, ACCOUNT_ADMIN_TAGS } from '../hooks/usePermissions'
+import { usePermissions, ACCOUNT_ADMIN_TAGS, SENIOR_TAGS } from '../hooks/usePermissions'
 import { teamScope } from '../lib/teamScope'
 import NotificationBell from './NotificationBell'
 import { taskLabel } from '../lib/taskProject'
@@ -81,6 +81,11 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
   // change their own roles (server/profiles-rule.js).
   const isViewingOther = viewingProfileId && (viewingProfileId !== user?.id || canAdminAccounts)
   const isMe = viewingProfileId === user?.id
+  // Co-Founder, Mentor and Coach are given and taken away by senior leads only
+  // (server/profiles-rule.js); other admins see them greyed out.
+  const isSeniorLead = !effectiveIsTeam && (role === 'lead' || (functionTags || []).some(t => SENIOR_TAGS.includes(t)))
+  const seniorOnly = (r) => SENIOR_TAGS.includes(r) && !isSeniorLead
+  const SENIOR_ONLY_TIP = 'Only a Co-Founder, Mentor or Coach can give or remove this role'
   const [viewedProfile, setViewedProfile] = useState(null)
   const [viewedLoading, setViewedLoading] = useState(false)
   const [editName, setEditName] = useState('')
@@ -742,10 +747,10 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
                         {r}
                         <button
                           type="button"
-                          disabled={roleSaving === r}
+                          disabled={roleSaving === r || seniorOnly(r)}
                           onClick={() => toggleViewedRole(r)}
-                          className="hover:opacity-70 transition-opacity disabled:opacity-50"
-                          title={`Remove ${r}`}
+                          className="hover:opacity-70 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
+                          title={seniorOnly(r) ? SENIOR_ONLY_TIP : `Remove ${r}`}
                         >
                           <XCircle size={12} />
                         </button>
@@ -762,7 +767,9 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
                 >
                   <option value="">+ Add a role…</option>
                   {ROLE_OPTIONS.filter(r => !(vpTags || []).includes(r)).map(r => (
-                    <option key={r} value={r}>{r}</option>
+                    <option key={r} value={r} disabled={seniorOnly(r)} title={seniorOnly(r) ? SENIOR_ONLY_TIP : undefined}>
+                      {r}{seniorOnly(r) ? ' (senior leads only)' : ''}
+                    </option>
                   ))}
                 </select>
               </section>

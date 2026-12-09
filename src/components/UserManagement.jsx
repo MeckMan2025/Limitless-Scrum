@@ -30,8 +30,6 @@ const ROLE_GROUPS = [
   { label: 'Access', roles: ['Guest'] },
 ]
 
-const PERMANENT_COFOUNDER_NAMES = ['yukti', 'kayden']
-
 // Permanent accounts that NO ONE can delete (protected in the UI + delete guard).
 // everythingthatsscrum@gmail.com is the team's permanent Co-Founder account ("ETS").
 const PROTECTED_MEMBER_IDS = ['0c5bee06-ac67-42a0-a43b-50be4b20d984']
@@ -1575,8 +1573,8 @@ function UserManagement({ onViewProfile }) {
                   const isTeamAccount = (m) => (m.function_tags || []).includes('Team')
                   const regularMembers = visibleMembers.filter(m => !isTeamAccount(m))
 
-                  // Sort co-founders first
-                  const isCofounder = (m) => PERMANENT_COFOUNDER_NAMES.some(n => m.display_name?.toLowerCase().includes(n))
+                  // Sort co-founders first (by the tag, as everywhere else)
+                  const isCofounder = (m) => (m.function_tags || []).includes('Co-Founder')
                   const sorted = [...regularMembers].sort((a, b) => {
                     const aIsCo = isCofounder(a)
                     const bIsCo = isCofounder(b)
@@ -1740,7 +1738,7 @@ function UserManagement({ onViewProfile }) {
       {rolePickerOpen && (() => {
         const member = registeredMembers.find(m => m.id === rolePickerOpen)
         if (!member) return null
-        const isCofounder = PERMANENT_COFOUNDER_NAMES.some(n => member.display_name?.toLowerCase().includes(n))
+        const isCofounder = (member.function_tags || []).includes('Co-Founder')
         const memberRoles = member.function_tags || []
         const available = ALL_ROLES.filter(r => !memberRoles.includes(r) && !(isCofounder && r === 'Co-Founder'))
         return (

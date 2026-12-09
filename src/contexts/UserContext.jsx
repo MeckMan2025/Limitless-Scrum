@@ -151,7 +151,6 @@ export function UserProvider({ children }) {
     return { email: addr, role: data }
   }
 
-  const ADMIN_EMAILS = ['deshpandeyukti@pleasval.org', 'meckleykayden@pleasval.org']
 
   const TEAM_EMAIL_REGEX = /^team(\d+)@teams\.radical$/
 
@@ -220,7 +219,6 @@ export function UserProvider({ children }) {
       // same on every computer this person signs in on.
       const prefs = profile.app_prefs || {}
       const userEmail = (email || user?.email || '')?.toLowerCase()
-      const isAdmin = userEmail && ADMIN_EMAILS.includes(userEmail)
 
       // Detect team accounts by email pattern
       const teamMatch = userEmail && userEmail.match(TEAM_EMAIL_REGEX)
@@ -296,17 +294,8 @@ export function UserProvider({ children }) {
       // Authority fields
       let tier = profile.authority_tier || 'guest'
       let admin = !!profile.is_authority_admin
-      if (isAdmin) {
-        admin = true
-        tier = 'teammate'
-      }
       const roleLabel = profile.primary_role_label || ''
       let tags = profile.function_tags || []
-      // Auto-grant Co-Founder tag — persist to DB if missing
-      if (isAdmin && !tags.includes('Co-Founder')) {
-        tags = [...tags, 'Co-Founder']
-        supabase.from('profiles').update({ function_tags: tags }).eq('id', profile.id).then()
-      }
 
       const bio = profile.short_bio || ''
       setAuthorityTier(tier)
@@ -456,18 +445,6 @@ export function UserProvider({ children }) {
               if (cachedTags) { try { setFunctionTags(JSON.parse(cachedTags)) } catch (e) {} }
               const cachedRole = localStorage.getItem('scrum-role')
               if (cachedRole) { setRole(cachedRole); setIsLead(cachedRole === 'lead') }
-              if (userEmail && ADMIN_EMAILS.includes(userEmail)) {
-                setIsAuthorityAdmin(true)
-                setAuthorityTier('teammate')
-                const currentTags = JSON.parse(localStorage.getItem('scrum-function-tags') || '[]')
-                if (!currentTags.includes('Co-Founder')) {
-                  const newTags = [...currentTags, 'Co-Founder']
-                  setFunctionTags(newTags)
-                  localStorage.setItem('scrum-function-tags', JSON.stringify(newTags))
-                }
-                localStorage.setItem('scrum-is-authority-admin', 'true')
-                localStorage.setItem('scrum-authority-tier', 'teammate')
-              }
               if (mounted) setLoading(false)
             }
           }
@@ -541,19 +518,6 @@ export function UserProvider({ children }) {
             setTeamNumber(signInTeamMatch[1])
             localStorage.setItem('scrum-is-team', 'true')
             localStorage.setItem('scrum-team-number', signInTeamMatch[1])
-          }
-          // Auto-grant admin for specific emails
-          if (userEmail && ADMIN_EMAILS.includes(userEmail)) {
-            setIsAuthorityAdmin(true)
-            setAuthorityTier('teammate')
-            const currentTags = JSON.parse(localStorage.getItem('scrum-function-tags') || '[]')
-            if (!currentTags.includes('Co-Founder')) {
-              const newTags = [...currentTags, 'Co-Founder']
-              setFunctionTags(newTags)
-              localStorage.setItem('scrum-function-tags', JSON.stringify(newTags))
-            }
-            localStorage.setItem('scrum-is-authority-admin', 'true')
-            localStorage.setItem('scrum-authority-tier', 'teammate')
           }
           let profile = await fetchProfile(session.user.id)
           if (!profile) {
@@ -752,9 +716,6 @@ export function UserProvider({ children }) {
 
     // Create profile row
     if (data.user) {
-      const PERM_COFOUNDERS = ['yukti', 'kayden']
-      const isPermCofounder = PERM_COFOUNDERS.some(n => displayName.toLowerCase().includes(n))
-
       // Roles a lead assigned to this email before it had an account. They're
       // stored comma-separated in approved_emails.role, so 'member' (the plain
       // default) means "no roles".
@@ -762,15 +723,13 @@ export function UserProvider({ children }) {
         .split(',')
         .map(r => r.trim())
         .filter(r => r && r.toLowerCase() !== 'member')
-      const tags = isPermCofounder
-        ? [...new Set(['Co-Founder', ...preAssigned])]
-        : preAssigned
+      const tags = preAssigned
 
       const row = {
         id: data.user.id,
         display_name: displayName,
         role: role,
-        authority_tier: (isPermCofounder || tags.length > 0) ? 'teammate' : 'guest',
+        authority_tier: tags.length > 0 ? 'teammate' : 'guest',
         function_tags: tags,
       }
       let { error: profileError } = await supabase.from('profiles').insert(row)

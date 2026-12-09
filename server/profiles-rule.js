@@ -15,17 +15,17 @@
 //     authorizeAdmin defines them (and a visiting team's controller, for their
 //     own team). Admins may change roles on others and on themselves; handing
 //     out role 'lead' stays with mentors, coaches and co-founders, as in
-//     admin-create-user.
+//     admin-create-user, and so does giving or taking away the senior tags
+//     (Co-Founder, Mentor, Coach), from anyone including themselves.
 //   - Never a change that leaves the team with no account admin at all.
 //   - No deletes through REST: User Management deletes through
 //     /functions/v1/admin-delete-user.
-//   - A new display name may not be someone else's, nor one of the names that
-//     make a co-founder in the app (lib/cofounders.js), unless an admin sets it.
+//   - A new display name may not be someone else's. (Names grant nothing:
+//     Co-Founder comes only from the tag.)
 
 import { pool, readTable } from './db.js'
 import { approvedRole } from './auth.js'
 import { filterRows } from '../src/lib/restQuery.js'
-import { isPermanentCofounderName } from '../src/lib/cofounders.js'
 import { ADMIN_TAGS, SENIOR_TAGS, teamKey, isTeamLogin, authorizeAdmin } from './functions.js'
 
 // Fields that grant power or reach. Must cover everything UserContext.jsx,
@@ -73,14 +73,11 @@ async function keepsAnAdmin(all, changed) {
     : null
 }
 
-async function nameAllowed(all, row, next, asAdmin) {
+function nameAllowed(all, row, next) {
   if (!('display_name' in next) || normName(next.display_name) === normName(row?.display_name)) return null
   const name = normName(next.display_name)
   if (name && all.some((p) => String(p.id) !== String(next.id ?? row?.id) && normName(p.display_name) === name)) {
     return deny('Someone already has that name. Add an initial or a nickname to tell you apart.', 409)
-  }
-  if (!asAdmin && isPermanentCofounderName(next.display_name) && !isPermanentCofounderName(row?.display_name)) {
-    return deny('That name is reserved. Ask a lead to set it for you.')
   }
   return null
 }
@@ -93,6 +90,11 @@ function adminMay(who, target, next) {
   }
   if (!who.isSenior) {
     if (next.role === 'lead' && target?.role !== 'lead') return deny('Only a mentor, coach or co-founder can make someone a full lead')
+    if ('function_tags' in next) {
+      const before = tagsOf(target), after = tagsOf(next)
+      const moved = SENIOR_TAGS.filter((t) => before.includes(t) !== after.includes(t))
+      if (moved.length) return deny(`Only a mentor, coach or co-founder can give or remove ${moved.join(', ')}`)
+    }
   }
   return null
 }
@@ -146,7 +148,7 @@ export async function guardProfiles(method, query, body, req, claims) {
       const r = adminMay(asAdmin, row, next)
       if (r) return r
     }
-    const n = await nameAllowed(all, row, next, !!asAdmin)
+    const n = nameAllowed(all, row, next)
     if (n) return n
     if (touchesPower) changed.set(id, { ...(row || {}), ...next })
     return null

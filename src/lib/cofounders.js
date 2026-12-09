@@ -5,17 +5,11 @@
 // the Co-Founder tag. An idea they approve goes to the suggestion agent
 // (tools/suggestion-agent/), which writes a proposal for the app's maintainer.
 //
-// PERMANENT_COFOUNDERS is left from ETS and only still sets the authority tier
-// in usePermissions.
+// Co-Founder comes only from the tag: no name or address makes anyone one.
 export const REVIEWER_TAG = 'Co-Founder'
 
 export const isIdeaReviewer = (functionTags) =>
   Array.isArray(functionTags) && functionTags.includes(REVIEWER_TAG)
-
-export const PERMANENT_COFOUNDERS = ['yukti', 'kayden']
-
-export const isPermanentCofounderName = (name) =>
-  !!name && PERMANENT_COFOUNDERS.some(n => String(name).toLowerCase().includes(n))
 
 // Profile ids to notify about a new idea, from every team. Nothing on
 // failure: a missed ping is better than a thrown submit.
