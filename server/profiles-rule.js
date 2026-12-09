@@ -26,6 +26,7 @@
 import { pool, readTable } from './db.js'
 import { approvedRole } from './auth.js'
 import { filterRows } from '../src/lib/restQuery.js'
+import { inviteRoles } from '../src/lib/inviteRoles.js'
 import { ADMIN_TAGS, SENIOR_TAGS, teamKey, isTeamLogin, authorizeAdmin } from './functions.js'
 
 // Fields that grant power or reach. Must cover everything UserContext.jsx,
@@ -46,10 +47,10 @@ const normName = (s) => String(s ?? '').trim().toLowerCase()
 // the team it invites them to (a visiting team's controller sets one).
 async function invited(email) {
   const role = await approvedRole(email)
-  const tags = String(role || '').split(',').map((r) => r.trim()).filter((r) => r && r.toLowerCase() !== 'member')
+  const { tags, tier } = inviteRoles(role)
   const addr = String(email || '').trim().toLowerCase()
   const row = (await readTable(pool, 'approved_emails')).find((r) => String(r.email || '').trim().toLowerCase() === addr)
-  return { role: role || 'member', tags, team: teamKey(row?.team_number) }
+  return { role: role || 'member', tags, tier, team: teamKey(row?.team_number) }
 }
 
 async function emailsById() {
@@ -141,7 +142,7 @@ export async function guardProfiles(method, query, body, req, claims) {
       // Sign-up: powers come from the invitation, nothing else.
       const inv = await invited(claims.email)
       for (const f of POWER) delete next[f]
-      Object.assign(next, { function_tags: inv.tags, role: inv.role, authority_tier: inv.tags.length ? 'teammate' : 'guest' })
+      Object.assign(next, { function_tags: inv.tags, role: inv.role, authority_tier: inv.tier })
       if (inv.team) next.team_number = inv.team
     } else if (id === me && !asAdmin) {
       const r = await selfMay(row, next, claims.email)

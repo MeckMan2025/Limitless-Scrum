@@ -9,6 +9,7 @@ import { usePresenceContext } from '../contexts/PresenceContext'
 import OnlineDot from './OnlineDot'
 import { usePermissions, ACCOUNT_ADMIN_TAGS, SENIOR_TAGS } from '../hooks/usePermissions'
 import { teamScope } from '../lib/teamScope'
+import { inviteRoles } from '../lib/inviteRoles'
 import NotificationBell from './NotificationBell'
 import { taskLabel } from '../lib/taskProject'
 import { getSideStyle, getSideLabel, getSides, SIDE_HEX, SIDE_LABEL } from '../utils/sideColors'
@@ -139,7 +140,7 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
           id: viewingProfileId,
           __invite: row,
           display_name: local ? local.charAt(0).toUpperCase() + local.slice(1) : row.email,
-          function_tags: String(row.role || '').split(',').map(r => r.trim()).filter(r => r && r.toLowerCase() !== 'member'),
+          function_tags: inviteRoles(row.role).tags,
           status: '',
           avatar_url: '',
         })

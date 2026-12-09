@@ -116,3 +116,37 @@ test("a visiting team's controller invites to their own team only, and the invit
   const j = await joins('v1@example.org', 'Vic Visitor')
   assert.equal(j.profile.team_number, '1234', 'sign-up takes the team from the invitation')
 })
+
+test('only account admins read the invitation list; the sign-up question stays public', async () => {
+  const mine = await invites(member, 'GET', '?select=*')
+  assert.equal(mine.status, 200)
+  assert.deepEqual(mine.body, [], 'a member sees none')
+  assert.deepEqual((await invites(member, 'GET', `?email=eq.${encodeURIComponent('x@example.org')}`)).body, [], 'not even by address')
+  const all = (await invites(pm, 'GET', '?select=id,email,role,created_at')).body
+  assert.ok(all.some((r) => r.email === 'x@example.org'), "User Management's read, as an admin")
+  const one = await invites(lead, 'GET', `?team_number=is.null&id=eq.${await inviteId('x@example.org')}&select=*`)
+  assert.equal(one.body.length, 1, "ProfileView's invite page, as an admin")
+  const theirs = (await invites(coach, 'GET', '?select=*')).body
+  assert.ok(theirs.length > 0 && theirs.every((r) => r.team_number === '1234'), "a visiting team's controller sees only their team's")
+  assert.equal((await rpc('x@example.org')).body, 'member', 'signed-out sign-up check still answers')
+})
+
+test("'teammate' and 'guest' invitations are access levels, not roles", async () => {
+  const { inviteRoles } = await import('../src/lib/inviteRoles.js')
+  assert.deepEqual(inviteRoles('teammate'), { tags: [], tier: 'teammate' })
+  assert.deepEqual(inviteRoles('member'), { tags: [], tier: 'guest' })
+  assert.deepEqual(inviteRoles('guest'), { tags: ['Guest'], tier: 'guest' })
+  assert.deepEqual(inviteRoles('Programming, CAD'), { tags: ['Programming', 'CAD'], tier: 'teammate' })
+  assert.deepEqual(inviteRoles('teammate,Programming'), { tags: ['Programming'], tier: 'teammate' })
+  assert.deepEqual(inviteRoles(null), { tags: [], tier: 'guest' })
+
+  // As User Management writes them: "Member" is role 'teammate', "Guest" is 'guest'.
+  assert.equal((await invites(pm, 'POST', '', { body: { email: 'tm@example.org', role: 'teammate' } })).status, 201)
+  assert.equal((await invites(pm, 'POST', '', { body: { email: 'gu@example.org', role: 'guest' } })).status, 201)
+  const tm = await joins('tm@example.org', 'Tara Teammate')
+  assert.deepEqual(tm.profile.function_tags, [], 'no "teammate" tag')
+  assert.equal(tm.profile.authority_tier, 'teammate', 'but a full member')
+  const gu = await joins('gu@example.org', 'Gus Guest')
+  assert.deepEqual(gu.profile.function_tags, ['Guest'])
+  assert.equal(gu.profile.authority_tier, 'guest')
+})

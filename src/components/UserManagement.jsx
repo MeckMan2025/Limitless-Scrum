@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { onlyMyTeam, stampStored, teamScope } from '../lib/teamScope'
 import { restHeaders, AUTH_STORAGE_KEY } from '../lib/restHeaders'
+import { inviteRoles as rolesInInvite } from '../lib/inviteRoles'
 import { notifyRequestReviewers } from '../utils/requestRouting'
 import { Pencil, UserPlus, Trash2, Upload, Shield, Users, KeyRound, Info, X, Plus, Send, ChevronRight, GraduationCap } from 'lucide-react'
 import { supabase } from '../supabase'
@@ -107,12 +108,8 @@ const INVITE_NAMES = {
   'andrew.meckley1981@gmail.com': 'Andrew Meckley',
 }
 
-// Roles pre-assigned to an approved email (comma-separated in .role;
-// 'member' is the no-roles default).
-const inviteRoles = (w) => String(w?.role || '')
-  .split(',')
-  .map(r => r.trim())
-  .filter(r => r && r.toLowerCase() !== 'member')
+// Roles pre-assigned to an approved email (see lib/inviteRoles).
+const inviteRoles = (w) => rolesInInvite(w?.role).tags
 
 const inviteName = (email) => {
   const key = (email || '').toLowerCase()

@@ -9,8 +9,10 @@
 //     controller only for invitations to their own team.
 //   - Co-Founder, Mentor, Coach (and the old full-lead role 'lead') in .role
 //     are given or removed only by a senior lead, as on profiles.
-//   - Reading stays as it was, and the sign-up screen's question (the
-//     check_approved_email RPC) needs no sign-in at all.
+//   - Reading the list is for account admins too (a visiting team's
+//     controller sees their own team's); anyone else reads an empty list, the
+//     way row security answers. The sign-up screen's question (the
+//     check_approved_email RPC) still needs no sign-in at all.
 //   - cli.js approve writes the database directly and is not affected.
 
 import { pool, readTable } from './db.js'
@@ -28,8 +30,12 @@ const sameEmail = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ??
 
 // null to go ahead, or a response to send instead.
 export async function guardInvites(method, query, body, req, claims) {
-  if (method === 'GET' || method === 'HEAD') return null
   const who = await authorizeAdmin(claims)
+  if (method === 'GET' || method === 'HEAD') {
+    if (!who) return { status: 200, body: method === 'HEAD' ? undefined : [], headers: { 'Content-Range': '*/0' } }
+    if (who.team) query.append('team_number', `eq.${who.team}`)
+    return null
+  }
   if (!who) return deny('Only account admins can invite people or change invitations. Ask a lead in User Management.')
 
   const may = (row, next) => {
