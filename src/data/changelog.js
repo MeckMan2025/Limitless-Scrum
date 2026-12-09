@@ -11,6 +11,24 @@
 
 export const CHANGELOG = [
   {
+    version: '1.4.1',
+    date: '2026-12-08',
+    items: [
+      "💾 Tasks have a Save button at the top too, next to the close button, so you don't have to scroll to the bottom of a long task to save it.",
+      '⭐ A task can have a Task lead: the one person who leads it while the assignees do the work. It shows as ★ Lead on the card, and the lead gets a notification.',
+      '🗳️ Polls on the Home page: leads ask a question, everyone votes, and everyone can see who voted for what. First up: should Franz buy Caleb a pizza?',
+      '📌 A task added while looking at Main now lands on a board, instead of disappearing, and tasks that went missing that way are back on Main.',
+      '🎯 My Tasks shows only your tasks again: people on two or more sides were seeing every task.',
+      '🔧 In tasks, the Hardware team is now called the Technical team, matching its board.',
+      "⚙️ Switching a feature on or off in Settings no longer turns off the team's other features, even right after opening the app, and two leads changing settings at once both keep their change. The switches wait until the team's settings have loaded.",
+      "🔐 The sign-in screen no longer has a Create account button. New team members get their account from a lead, in User Management's Add Member.",
+      '📊 Attendance is right in the sidebar instead of inside a Data folder.',
+      '🔤 The Scouting and AI Manual titles are easy to read on the dark background.',
+      "🔎 A mistyped scouting address now says it isn't found, instead of opening Limitless Scrum inside the scouting app.",
+      '🛠️ Live updates are sturdier: a bad connection can no longer knock the app offline for everyone.',
+    ],
+  },
+  {
     version: '1.4.0',
     date: '2026-12-08',
     items: [
