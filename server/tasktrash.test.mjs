@@ -14,7 +14,7 @@ const SERVER_DIR = dirname(fileURLToPath(import.meta.url))
 const { RealtimeClient } = await import(join(SERVER_DIR, '..', 'node_modules/@supabase/realtime-js/dist/main/index.js'))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-let h, lead, pm, member, team
+let h, lead, pm, member, team, visitor
 const task = (title, extra = {}) => ({
   title, description: 'd', board_id: 'business', sides: ['business', 'software'], assignee: 'Mo Member', assignees: ['Mo Member', 'Pat Lead'],
   lead: 'Pat Lead', status: '50', due_date: '2026-12-20', ...extra,
@@ -37,6 +37,7 @@ before(async () => {
   pm = await make('pm@example.org', 'Paula PM', 'Project Manager')
   member = await make('member@example.org', 'Mo Member', 'Programming')
   team = await make('team9082@teams.radical', 'Team Login', 'Team')
+  visitor = await make('team1234@teams.radical', 'Visiting Team', 'Team', { team_number: '1234' })
 })
 after(() => h?.stop())
 
@@ -150,4 +151,42 @@ test('the purge removes only tasks in the Trash for over 30 days', async () => {
   assert.equal(await one(old.id), undefined, 'over 30 days: gone')
   assert.ok((await one(young.id))?.deleted_at, '29 days: still in the Trash')
   assert.equal((await one(live.id))?.deleted_at, undefined, 'live task untouched')
+})
+
+test('a trashed task cannot be edited, however the request is put (review S1)', async () => {
+  const t = await add('In the bin')
+  await trash(lead, t.id)
+  const seen = []
+  const c = new RealtimeClient(`${h.base.replace('http', 'ws')}/api/realtime/v1`, { params: { apikey: 'anon' } })
+  c.setAuth(member.token)
+  c.channel('s1').on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, (p) => seen.push(p.eventType)).subscribe()
+  await sleep(800)
+  const a = await h.rest(member.token, 'PATCH', `/tasks?id=eq.${t.id}&deleted_at=not.is.null`, { body: { title: 'edited 1' } })
+  assert.equal(a.body.length, 0, 'naming deleted_at does not let an edit in')
+  const b = await h.rest(member.token, 'PATCH', `/tasks?or=(id.eq.${t.id},title.eq.deleted_at)`, { body: { title: 'edited 2' } })
+  assert.equal(b.body.length, 0, 'nor does the word inside or=()')
+  const c1 = await h.rest(member.token, 'POST', '/tasks', { body: { id: t.id, title: 'edited 3' }, headers: { Prefer: 'resolution=merge-duplicates,return=representation' } })
+  assert.equal(c1.status, 409, 'an upsert onto it is refused')
+  const c2 = await h.rest(member.token, 'POST', '/tasks?on_conflict=title', { body: { title: 'In the bin', description: 'edited 4' }, headers: { Prefer: 'resolution=merge-duplicates,return=representation' } })
+  assert.equal(c2.status, 409, 'whatever column it matches on')
+  await sleep(400)
+  c.disconnect()
+  assert.deepEqual(seen, [], 'nothing went out over realtime')
+  const row = await one(t.id)
+  assert.equal(row.title, 'In the bin')
+  assert.equal(row.description, 'd')
+  // A read that names the Trash still sees it; a read that only mentions the word does not.
+  assert.equal((await get(member, `or=(id.eq.${t.id},title.eq.deleted_at)`)).length, 0)
+  assert.equal((await get(member, `or=(deleted_at.not.is.null,id.eq.none)&id=eq.${t.id}`)).length, 1)
+})
+
+test('only your own team\'s tasks are trashed, restored or deleted (review N1)', async () => {
+  const t = await add('Home team task')
+  const r = await trash(visitor, t.id)
+  assert.equal((r.body || []).length, 0, 'a visiting team login matches nothing of ours')
+  assert.equal((await one(t.id)).deleted_at ?? null, null)
+  await trash(lead, t.id)
+  assert.equal(((await restore(visitor, t.id)).body || []).length, 0)
+  assert.ok((await one(t.id)).deleted_at, 'still in the Trash')
+  await restore(lead, t.id)
 })

@@ -20,7 +20,8 @@
 //   INSERT, so every board that listens for those already does the right thing.
 
 import { pool, readTable, lockTable, putRow, deleteRow, transaction } from './db.js'
-import { filterRows } from '../src/lib/restQuery.js'
+import { filterRows, looseEq } from '../src/lib/restQuery.js'
+import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 import { publish } from './realtime.js'
 
 export const TRASH_DAYS = 30
@@ -38,14 +39,22 @@ async function caller(claims) {
   const p = (await readTable(pool, 'profiles', new URLSearchParams({ id: `eq.${claims.sub}` })))
     .find((r) => String(r.id) === String(claims.sub))
   const tags = Array.isArray(p?.function_tags) ? p.function_tags : []
-  const teamLogin = tags.includes('Team') || /^team\d+@teams\.radical$/i.test(claims.email || '')
-  // A visiting team's full-access controller leads their own team.
-  const controller = (await readTable(pool, 'team_accounts')).some((r) => String(r.user_id) === String(claims.sub) && r.full_access)
-  const lead = !teamLogin && (p?.role === 'lead' || tags.some((t) => LEAD_TAGS.includes(t)) || controller)
-  return { id: String(claims.sub), name: p?.display_name || claims.email || 'Someone', lead, canTrash: lead || teamLogin }
+  const loginTeam = /^team(\d+)@teams\.radical$/i.exec(claims.email || '')?.[1]
+  const teamLogin = tags.includes('Team') || !!loginTeam
+  // A team login (a visiting team's controller included) trashes but is not a lead.
+  const lead = !teamLogin && (p?.role === 'lead' || tags.some((t) => LEAD_TAGS.includes(t)))
+  // Whose tasks these are: owner_team null is the home team (App.jsx sessionTeam).
+  const t = String(p?.team_number ?? loginTeam ?? '').trim()
+  const team = t === '' || t === HOME_TEAM_NUMBER ? null : t
+  return { id: String(claims.sub), name: p?.display_name || claims.email || 'Someone', lead, canTrash: lead || teamLogin, team }
 }
 
-const names = (query, col) => [...query.keys()].includes(col) || /deleted_at/.test(query.get('or') || '')
+// Only your own team's tasks can be trashed, restored or deleted for good.
+const ownTeam = (query, me) => query.append('owner_team', me.team == null ? 'is.null' : `eq.${me.team}`)
+
+// Does a read ask about the Trash? A filter on the column itself, or one
+// inside or=(…) written as deleted_at.<op> (not just the word somewhere).
+const names = (query, col) => [...query.keys()].includes(col) || new RegExp(`(^|[(,])${col}\\.`).test(query.get('or') || '')
 
 // Runs before rest.js's own handling of the tasks table. Returns a response
 // when it answers the request itself (or refuses it); otherwise null, having
@@ -58,8 +67,19 @@ export async function guardTasks(method, query, body, req, claims) {
 
   if (method === 'POST') {
     // New tasks (and upserts onto old ones) can't arrive trashed or name a deleter.
-    for (const row of Array.isArray(body) ? body : body && typeof body === 'object' ? [body] : []) {
+    const rows = Array.isArray(body) ? body : body && typeof body === 'object' ? [body] : []
+    for (const row of rows) {
       for (const k of STAMPS) delete row[k]
+    }
+    // An upsert can't land on a task in the Trash: that would edit it there and
+    // send it to every board as a live task. Same matching as rest.js.
+    const prefer = String(req.headers.prefer || '')
+    if (prefer.includes('resolution=merge-duplicates') || prefer.includes('resolution=ignore-duplicates')) {
+      const cols = (query.get('on_conflict') || 'id').split(',').map((c) => c.trim())
+      const trashed = (await readTable(pool, 'tasks')).filter((t) => t.deleted_at)
+      if (rows.some((row) => trashed.some((t) => cols.every((c) => row[c] !== undefined && looseEq(t[c], row[c]))))) {
+        return refuse(409, 'That task is in the Trash. Restore it first.')
+      }
     }
     return null
   }
@@ -68,7 +88,8 @@ export async function guardTasks(method, query, body, req, claims) {
     const patch = body && typeof body === 'object' && !Array.isArray(body) ? body : {}
     if (!('deleted_at' in patch)) {
       for (const k of STAMPS) delete patch[k]
-      if (!names(query, 'deleted_at')) query.append('deleted_at', 'is.null')
+      // Always, whatever else the query says: an edit never reaches the Trash.
+      query.append('deleted_at', 'is.null')
       return null
     }
     return trashOrRestore(query, patch.deleted_at != null, req, claims)
@@ -77,6 +98,7 @@ export async function guardTasks(method, query, body, req, claims) {
   if (method === 'DELETE') {
     const me = await caller(claims)
     if (!me.lead) return refuse(403, 'Only a lead can delete a task for good. Move it to the Trash instead.')
+    ownTeam(query, me)
     return null
   }
   return null
@@ -88,7 +110,10 @@ async function trashOrRestore(query, trash, req, claims) {
   const now = new Date().toISOString()
   // Trashing reaches live tasks, restoring reaches trashed ones.
   const q = new URLSearchParams(query)
-  if (!names(q, 'deleted_at')) q.append('deleted_at', trash ? 'is.null' : 'not.is.null')
+  // Exactly the side of the Trash this acts on, and only this team's tasks.
+  q.delete('deleted_at')
+  q.append('deleted_at', trash ? 'is.null' : 'not.is.null')
+  ownTeam(q, me)
   let refused = null
   const changes = []
   const out = await transaction(async (db) => {

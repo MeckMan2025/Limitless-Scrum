@@ -97,6 +97,16 @@ async function restUpdate(table, filter, data) {
   })
   if (!res.ok) throw new Error(await res.text())
 }
+// The same, but says how many rows it changed: an edit that matches nothing
+// hit a task someone moved to the Trash meanwhile.
+async function restUpdateCount(table, filter, data) {
+  const res = await fetch(`${REST_URL}/rest/v1/${table}?${filter}&select=id`, {
+    method: 'PATCH', headers: lazyHeadersWith({ 'Content-Type': 'application/json', 'Prefer': 'return=representation' }), body: JSON.stringify(data),
+  })
+  if (!res.ok) throw new Error(await res.text())
+  const rows = await res.json().catch(() => [])
+  return Array.isArray(rows) ? rows.length : 0
+}
 // Postgres rejects the whole write when a column is missing, so a task saved
 // with several people on it just silently reverts. Say which file to run
 // instead of the generic failure — otherwise it looks like the feature is broken.
@@ -1399,7 +1409,7 @@ function App() {
     setEditingTask(null)
 
     try {
-      await restUpdate('tasks', `id=eq.${updatedTask.id}`, {
+      const changed = await restUpdateCount('tasks', `id=eq.${updatedTask.id}`, {
         title: updatedTask.title,
         project: updatedTask.project || '',
         description: updatedTask.description || '',
@@ -1418,6 +1428,11 @@ function App() {
           ? { board_id: updatedTask.boardIds[0] }
           : {}),
       })
+      if (changed === 0) {
+        const gone = new Error('This task was moved to the Trash while you were editing it, so the change wasn\'t saved. Restore it from Trash first.')
+        gone.trashed = true
+        throw gone
+      }
       // Only people who weren't already on it get told, so an edit that
       // changes the due date doesn't re-notify the whole list.
       const before = new Set(oldTask?.assignees?.length
@@ -1433,7 +1448,7 @@ function App() {
       if (newLead) notifyLead(newLead, taskLabel(updatedTask))
     } catch (err) {
       console.error('Failed to update task:', err.message)
-      const msg = saveError(err, 'Failed to update task.')
+      const msg = err.trashed ? err.message : saveError(err, 'Failed to update task.')
       setTasksByTab(() => {
         syncCache(prevByTab)
         return prevByTab
@@ -2129,7 +2144,7 @@ function App() {
           boards={tabs.filter(t => !t.type && !t.readOnly)}
           fallbackBoardId={tabs.find(t => !t.type && !t.readOnly)?.id}
           myId={user?.id}
-          isLead={hasLeadTag}
+          isLead={hasLeadTag || isLead}
           onClose={() => setTrashOpen(false)}
           onRestored={(row) => setTasksByTab(prev => placeTask(prev, mapTask(row)))}
           onToast={addToast}

@@ -105,7 +105,7 @@ export default function TaskTrash({ scope, boards, fallbackBoardId, myId, isLead
           <button type="button" onClick={onClose} aria-label="Close" className="p-1.5 rounded-lg text-gray-600 hover:bg-gray-100"><X size={20} /></button>
         </div>
         <p className="px-4 pt-3 text-xs text-gray-600">Deleted tasks stay here for {TRASH_DAYS} days, then they're gone for good.</p>
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2">
           {error && <p className="text-sm text-red-700">{error} <button type="button" onClick={load} className="underline font-semibold">Retry</button></p>}
           {items == null && !error && <p className="text-sm text-gray-600">Loading…</p>}
           {items?.length === 0 && !error && <p className="text-sm text-gray-600 py-6 text-center">The Trash is empty.</p>}
