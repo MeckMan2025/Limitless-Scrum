@@ -32,3 +32,20 @@ export const PREVIOUS_SEASON = (() => {
 
 // The season an entry belongs to (falls back to the previous season for untagged/legacy entries)
 export const seasonOf = (entry) => (entry && entry.season) || PREVIOUS_SEASON
+
+// FRC games by year. The game, and its Competition Manual, changes at kickoff
+// in January, partway through the season above. Add next year's game here once
+// FIRST names it; everything that shows the game (the AI Manual tab) switches
+// over at the kickoff time by itself.
+export const GAMES = [
+  { year: 2026, name: 'REBUILT', kickoff: '2026-01-10T12:00:00-05:00' },
+  { year: 2027, name: 'BIOCORE', kickoff: '2027-01-09T12:00:00-05:00' },
+]
+
+// The game being played now: the newest one whose kickoff has passed.
+export const currentGame = (now = new Date()) =>
+  [...GAMES].reverse().find(g => new Date(g.kickoff) <= now) || GAMES[0]
+
+// The next game still to be revealed, or null once the newest listed one is out.
+export const nextGame = (now = new Date()) =>
+  GAMES.find(g => new Date(g.kickoff) > now) || null
