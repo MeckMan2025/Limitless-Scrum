@@ -54,3 +54,23 @@ test('a senior lead can make an account with a senior role', async () => {
   assert.equal(p.role, 'lead', 'kept, not quietly lowered')
   assert.equal((await create(P.mentor, 's2@example.org', 'Coach')).status, 200)
 })
+
+// An account made from an invitation gets what signing up from it would
+// (inviteRoles.js accountRoles), not a bare profile.
+test('"Create account" from an invitation gives its roles and access', async () => {
+  const profileOf = async (id) => (await h.rest(P.mentor.token, 'GET', `/profiles?id=eq.${id}`)).body[0]
+  const prog = await create(P.pm, 'prog@example.org', 'Programming')
+  assert.equal(prog.status, 200, JSON.stringify(prog.body))
+  const p = await profileOf(prog.body.userId)
+  assert.deepEqual(p.function_tags, ['Programming'], 'a Programming invitation gives the Programming role')
+  assert.equal(p.authority_tier, 'teammate')
+  assert.equal(p.role, 'member')
+
+  const g = await profileOf((await create(P.pm, 'gina@example.org', 'guest')).body.userId)
+  assert.deepEqual(g.function_tags, ['Guest'])
+  assert.equal(g.authority_tier, 'guest')
+
+  const both = await profileOf((await create(P.mentor, 'lc@example.org', 'lead, CAD')).body.userId)
+  assert.equal(both.role, 'lead', "'lead' is the profile's role")
+  assert.deepEqual(both.function_tags, ['CAD'], 'never a role tag')
+})

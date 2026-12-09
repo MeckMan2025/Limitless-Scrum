@@ -24,3 +24,12 @@ export function inviteRoles(role) {
   const tier = onlyGuest || !member ? 'guest' : 'teammate'
   return { tags, tier }
 }
+
+// An account a lead makes from an invitation (admin-create-user): the same
+// roles and access a sign-up from it gets, plus 'lead', the old full-lead
+// flag, which is the profile's role and never a role tag.
+export function accountRoles(role) {
+  const words = String(role ?? '').split(',').map((r) => r.trim()).filter(Boolean)
+  const { tags, tier } = inviteRoles(words.filter((r) => r !== 'lead').join(',') || 'member')
+  return { role: words.includes('lead') ? 'lead' : 'member', tags, tier }
+}
