@@ -7,6 +7,9 @@
 //
 // Only signed-in people may read or write. The one exception is the question
 // the sign-up screen asks before an account exists: is this email invited?
+//
+// Every table is open to everyone signed in, except direct_messages: who may
+// read and write those is decided in dm.js, and nowhere else.
 
 import { randomUUID } from 'node:crypto'
 import { looseEq, filterRows, orderRows, project } from '../src/lib/restQuery.js'
@@ -16,6 +19,7 @@ import { publish } from './realtime.js'
 import { guardProfiles } from './profiles-rule.js'
 import { guardInvites } from './invites-rule.js'
 import { attendanceWriteRefusal } from './attendanceRules.js'
+import * as dm from './dm.js'
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 
@@ -54,7 +58,7 @@ export async function handleRest(method, path, query, body, req, claims) {
 
   const table = decodeURIComponent(path.replace(/^\//, '').split('/')[0])
   if (!validTable(table)) return pgError(404, 'PGRST205', `Could not find the table 'public.${table}'`)
-  const refused = table === 'profiles' && await guardProfiles(method, query, body, req, claims); if (refused) return refused
+  const refusedProfile = table === 'profiles' && await guardProfiles(method, query, body, req, claims); if (refusedProfile) return refusedProfile
   const refusedInvite = table === 'approved_emails' && await guardInvites(method, query, body, req, claims); if (refusedInvite) return refusedInvite
   const attendanceRefusal = await attendanceWriteRefusal(method, table, claims); if (attendanceRefusal) return attendanceRefusal
 
@@ -80,13 +84,19 @@ export async function handleRest(method, path, query, body, req, claims) {
     return json(status, page, { 'Content-Range': range })
   }
 
+  // direct_messages: only your own conversations, for reads and writes alike.
+  const priv = dm.isPrivate(table)
+  const tableRows = (db) => (priv ? dm.visibleRows(db, claims) : readTable(db, table, query))
+  const refused = (e) => { if (e.pgrst) return e; throw e }
+
   if (method === 'GET' || method === 'HEAD') {
-    const rows = await readTable(pool, table, query)
+    const rows = await tableRows(pool)
     const r = finish(orderRows(filterRows(rows, query), query.get('order')))
     return method === 'HEAD' ? { ...r, body: undefined } : r
   }
 
   if (method === 'POST') {
+    if (priv) { try { dm.checkWrite('POST', prefer) } catch (e) { return refused(e).pgrst } }
     const incoming = Array.isArray(body) ? body : (body && typeof body === 'object' ? [body] : [])
     const ignore = prefer.includes('resolution=ignore-duplicates')
     const upsert = ignore || prefer.includes('resolution=merge-duplicates')
@@ -101,7 +111,7 @@ export async function handleRest(method, path, query, body, req, claims) {
       const rows = upsert || UNIQUE[table] ? await readTable(db, table) : []
       const out = []
       for (const r of incoming) {
-        const row = { ...r }
+        const row = priv ? await dm.newMessage(db, r, claims, now) : { ...r }
         const idx = upsert ? rows.findIndex((x) => conflictCols.every((c) => row[c] !== undefined && looseEq(x[c], row[c]))) : -1
         if (idx >= 0) {
           if (ignore) { out.push(rows[idx]); continue }
@@ -113,7 +123,7 @@ export async function handleRest(method, path, query, body, req, claims) {
           out.push(merged)
           continue
         }
-        if (row.id == null) row.id = randomUUID()
+        if (row.id == null) row.id = randomUUID()  // direct_messages too: newMessage leaves it null unless the sender chose one
         if (!('created_at' in row)) row.created_at = now
         if (table === 'suggestions') Object.assign(row, stampReply(table, row, null))
         if (!upsert) {
@@ -131,7 +141,7 @@ export async function handleRest(method, path, query, body, req, claims) {
         out.push(row)
       }
       return out
-    }).catch((e) => { if (e.pgrst) return e; throw e })
+    }).catch(refused)
     if (written instanceof Error) return written.pgrst
     publish(changes)
     if (!wantRows && !single) return json(201, undefined)
@@ -145,16 +155,26 @@ export async function handleRest(method, path, query, body, req, claims) {
     const name = table === 'suggestions' ? await callerName(claims) : null
     const updated = await transaction(async (db) => {
       await lockTable(db, table)
-      const matched = filterRows(await readTable(db, table, query), query)
+      const matched = filterRows(await tableRows(db), query)
       const out = []
       for (const r of matched) {
+        if (priv) {
+          const u = dm.updatedMessage(r, patch, claims, now)
+          if (u !== r) {
+            await putRow(db, table, u)
+            changes.push({ table, type: 'UPDATE', record: u, old_record: r })
+          }
+          out.push(u)
+          continue
+        }
         const u = stampReply(table, { ...r, ...patch, id: r.id, updated_at: patch.updated_at ?? now }, r, name, now)
         await putRow(db, table, u)
         changes.push({ table, type: 'UPDATE', record: u, old_record: r })
         out.push(u)
       }
       return out
-    })
+    }).catch(refused)
+    if (updated instanceof Error) return updated.pgrst
     publish(changes)
     if (!wantRows && !single) return json(204, undefined)
     return finish(updated)
@@ -164,13 +184,15 @@ export async function handleRest(method, path, query, body, req, claims) {
     const changes = []
     const removed = await transaction(async (db) => {
       await lockTable(db, table)
-      const matched = filterRows(await readTable(db, table, query), query)
+      const matched = filterRows(await tableRows(db), query)
+      if (priv) for (const r of matched) dm.checkDelete(r, claims)
       for (const r of matched) {
         await deleteRow(db, table, r.id)
         changes.push({ table, type: 'DELETE', old_record: r })
       }
       return matched
-    })
+    }).catch(refused)
+    if (removed instanceof Error) return removed.pgrst
     publish(changes)
     if (!wantRows && !single) return json(204, undefined)
     return finish(removed)

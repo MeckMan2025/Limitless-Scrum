@@ -14,8 +14,9 @@
     "cap:ios": "node scripts/bump-ios-build.mjs && vite build && npx cap sync ios && npx cap open ios",
     "ship:ios": "node scripts/ship-ios.mjs",
     "release": "node scripts/release.mjs",
-    "test:server": "node --experimental-test-module-mocks --test server/realtime.test.mjs",
-    "test:server:db": "node --test server/agent.test.mjs server/profiles.test.mjs server/invites.test.mjs server/attendance.test.mjs"
+    "test:server": "node --experimental-test-module-mocks --test-force-exit --test server/realtime.test.mjs server/static.test.mjs",
+    "update:scouting": "node scripts/update-scouting.mjs",
+    "test:server:db": "node --test server/agent.test.mjs server/profiles.test.mjs server/invites.test.mjs server/attendance.test.mjs server/dm.test.mjs server/dm-security.test.mjs"
   },
   "dependencies": {
     "@capacitor/app": "^8.0.1",

@@ -20,6 +20,7 @@ import { WebSocketServer } from 'ws'
 import { filterRows } from '../src/lib/restQuery.js'
 import { verifyJwt } from './auth.js'
 import { readAllowed, primeReadAccess } from './readRules.js'
+import { isPrivate, canSee } from './dm.js'
 
 const sockets = new Set()
 const presence = new Map() // topic -> Map(socket -> { key, ref, meta })
@@ -179,6 +180,8 @@ export function publish(changes) {
       const row = c.type === 'DELETE' ? c.old_record : c.record
       // Only what this person could read over REST (readRules.js).
       if (!readAllowed(c.table, row, s.claims)) continue
+      // A direct message goes only to its sender and its recipient (dm.js).
+      if (isPrivate(c.table) && !canSee(s.claims, row)) continue
       for (const [topic, ch] of s.channels) {
         const ids = ch.bindings.filter((b) => matches(b, c.table, c.type, row)).map((b) => b.id)
         if (!ids.length) continue
