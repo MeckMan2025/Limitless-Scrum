@@ -19,7 +19,7 @@ const ADMIN_TAGS = [
 const SENIOR_TAGS = ['Co-Founder', 'Mentor', 'Coach']
 
 // NULL, '' and our own number all mean the home team.
-const teamKey = (t) => {
+export const teamKey = (t) => {
   const s = String(t ?? '').trim()
   return s === '' || s === HOME_TEAM_NUMBER ? null : s
 }
@@ -32,7 +32,7 @@ async function profileOf(id) {
 }
 
 // null: not allowed to use the account tools at all.
-async function authorizeAdmin(caller) {
+export async function authorizeAdmin(caller) {
   const profile = await profileOf(caller.sub)
   const tags = profile?.function_tags || []
   const onHome = !!profile && teamKey(profile.team_number) === null && !isTeamLogin(tags, caller.email)

@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url'
 import { pool, migrate } from './db.js'
 import { handleAuth, callerFrom } from './auth.js'
 import { handleRest } from './rest.js'
+import { seedPolls } from './pollRules.js'
 import { handleStorage, openFile } from './storage.js'
 import { handleFunction } from './functions.js'
 import { attachRealtime } from './realtime.js'
@@ -164,6 +165,7 @@ const server = http.createServer(async (req, res) => {
 attachRealtime(server, `${API}/realtime/v1/websocket`)
 
 await migrate()
+await seedPolls()
 server.listen(PORT, () => console.log(`Limitless Scrum on :${PORT}${BASE}/`))
 
 for (const sig of ['SIGTERM', 'SIGINT']) {

@@ -12,6 +12,8 @@ import { uploadImageFile } from '../lib/photos'
 import { HOME_TEAM_NUMBER } from '../data/team'
 import { HOME_WIDGETS, BACKGROUND_PRESETS, useHomeScreen, setWidgetHidden, setBackground, backgroundStyle } from '../lib/homeScreen'
 import { taskLabel } from '../lib/taskProject'
+import { useFeatures } from '../lib/features'
+import PollsCard from './PollsCard'
 
 const STATUS_STYLES = {
   pending: 'bg-yellow-100 text-yellow-700',
@@ -164,6 +166,7 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
   // change both here, in edit mode.
   const { hidden = {}, background } = useHomeScreen()
   const [editing, setEditing] = useState(false)
+  const features = useFeatures()
 
   const [nextEvent, setNextEvent] = useState(null)
   const [eventLoading, setEventLoading] = useState(true)
@@ -429,6 +432,9 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
         {editing && <BackgroundEditor background={background} onDone={() => setEditing(false)} />}
 
         {/* Mini Week Calendar */}
+        {/* Polls: a feature switch of their own (on unless a lead turns it off). */}
+        {features.polls && !editing && <PollsCard />}
+
         <Widget id="week" hidden={hidden} editing={editing}>
         <div className="bg-white rounded-xl shadow-sm p-3">
           <div className="flex items-center justify-between mb-2">
