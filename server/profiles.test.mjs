@@ -41,7 +41,7 @@ test('sign-up: a new profile gets the powers its invitation gave, whatever it as
   const p = await get(member, member.id)
   assert.deepEqual(p.function_tags, [])
   assert.equal(p.role, 'member')
-  assert.equal(p.authority_tier, 'guest')
+  assert.equal(p.authority_tier, 'teammate', "invited as a plain member (cli approve's default)")
   for (const f of ['is_authority_admin', 'team_number', 'badge_id']) assert.equal(p[f], undefined, f)
   assert.equal(p.display_name, 'Mo Member')
 
@@ -82,7 +82,7 @@ test("a member can't change their own roles or other powers (403)", async () => 
 })
 
 test('a member may resend unchanged powers, and clear must_change_password', async () => {
-  assert.equal((await patch(member, member.id, { function_tags: [], authority_tier: 'guest', role: 'member', short_bio: 'x' })).status, 200)
+  assert.equal((await patch(member, member.id, { function_tags: [], authority_tier: 'teammate', role: 'member', short_bio: 'x' })).status, 200)
   assert.equal((await patch(member, member.id, { must_change_password: false })).status, 200)
 })
 

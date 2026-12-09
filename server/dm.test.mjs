@@ -93,8 +93,10 @@ before(async () => {
   // Each account the way a real one is made: invited, signs up, has a profile.
   // A new profile takes its access, roles and team from the invitation
   // (profiles-rule.js), so that is where they are set: 'teammate' is User
-  // Management's "Member", 'member' alone leaves a guest (gail), and vic's
-  // invitation, to a visiting team, comes from a lead (lena).
+  // Management's "Member", and vic's invitation, to a visiting team, comes
+  // from a lead (lena). Every invitation makes at least a member, so gail, a
+  // guest without the Guest role (a profile from before), is a member a lead
+  // then sets to guest access.
   const enrol = async (who, email) => {
     const signup = await api('POST', '/auth/v1/signup', { body: { email, password: `test-password-${who}` } })
     assert.equal(signup.status, 200, `signup ${who}`)
@@ -105,7 +107,7 @@ before(async () => {
   runCli('approve', 'lena@example.org', 'Co-Founder')
   await enrol('lena', 'lena@example.org')
   for (const [who, invite, team] of [['alice', 'teammate'], ['bob', 'teammate'], ['carol', 'teammate'], ['vic', 'teammate', '38350'],
-    ['gail', 'member'], ['gus', 'Guest'], ['tom', 'Team']]) {
+    ['gail', 'teammate'], ['gus', 'Guest'], ['tom', 'Team']]) {
     const email = `${who}@example.org`
     if (team) {
       const inv = await as('lena')('POST', '/approved_emails', { body: { email, role: invite, team_number: team } })
@@ -113,6 +115,8 @@ before(async () => {
     } else runCli('approve', email, invite)
     await enrol(who, email)
   }
+  const lowered = await as('lena')('PATCH', `/profiles?id=eq.${people.gail.id}`, { body: { authority_tier: 'guest' } })
+  assert.equal(lowered.status, 200, 'gail set to guest access')
 })
 
 after(async () => {

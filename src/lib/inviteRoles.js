@@ -4,9 +4,11 @@
 //
 // .role is comma-separated. Most entries are roles (tags): "Programming,CAD".
 // Three words are access levels, not roles, and never become tags:
-//   member    the plain default
-//   teammate  what User Management's "Member" choice writes
+//   member    what `cli.js approve <email>` writes with no roles: a member
+//   teammate  what User Management's "Member" choice writes: the same
 //   guest     what its "Guest" choice writes: the Guest role, limited access
+// Only "guest" (or the Guest role alone) gives guest access. An empty role
+// is no invitation at all, so it gives guest access too: nothing is assumed.
 // Before this, "teammate" and "guest" turned into tags of those names, and a
 // guest invitation made a full teammate.
 
@@ -18,6 +20,7 @@ export function inviteRoles(role) {
   const tags = words.filter((w) => !LEVELS.includes(w.toLowerCase()))
   if (lower.includes('guest') && !tags.includes('Guest')) tags.push('Guest')
   const onlyGuest = tags.length === 1 && tags[0] === 'Guest'
-  const tier = onlyGuest ? 'guest' : (tags.length > 0 || lower.includes('teammate') ? 'teammate' : 'guest')
+  const member = tags.length > 0 || lower.includes('teammate') || lower.includes('member')
+  const tier = onlyGuest || !member ? 'guest' : 'teammate'
   return { tags, tier }
 }

@@ -72,8 +72,10 @@ async function stopServer() {
 // Each account the way a real one is made: invited, signs up, makes its
 // profile. A new profile takes its roles, access and team from the
 // invitation (profiles-rule.js), so that is where they are set: 'teammate' is
-// User Management's "Member", 'member' alone leaves a guest. A visiting
-// team's invitation comes from a lead, with its team.
+// User Management's "Member". A visiting team's invitation comes from a lead,
+// with its team. Every invitation makes at least a member, so 'nobody' (a
+// profile from before, with no access level) is a member whose level a lead
+// then clears.
 async function account(key, name, invite, team) {
   const email = `${key}@example.org`
   if (team) {
@@ -107,7 +109,8 @@ before(async () => {
   await account('ben', 'Ben Member', 'teammate')
   await account('gus', 'Gus Guest', 'Guest')
   await account('team', 'Team Login', 'Team')
-  await account('nobody', 'No Tier', 'member')
+  await account('nobody', 'No Tier', 'teammate')
+  assert.equal((await as('lead')('PATCH', `/profiles?id=eq.${U.nobody.id}`, { authority_tier: null })).status, 200, 'nobody: no access level')
   await account('far', 'Far Member', 'teammate', '1234')
   await account('coach', 'Far Coach', 'teammate', '1234')
   // A visiting team's full-access controller is an admin of their own team.

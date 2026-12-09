@@ -66,7 +66,7 @@ test("a member who invites themselves as Co-Founder doesn't become one", async (
   const j = await joins('mo2@example.org', 'Mo Two')
   assert.equal(j.status, 200)
   assert.deepEqual(j.profile.function_tags, [])
-  assert.equal(j.profile.authority_tier, 'guest')
+  assert.equal(j.profile.authority_tier, 'teammate', 'a member, nothing more')
 })
 
 test('a PM invites members and manages ordinary roles on invitations', async () => {
@@ -134,7 +134,9 @@ test('only account admins read the invitation list; the sign-up question stays p
 test("'teammate' and 'guest' invitations are access levels, not roles", async () => {
   const { inviteRoles } = await import('../src/lib/inviteRoles.js')
   assert.deepEqual(inviteRoles('teammate'), { tags: [], tier: 'teammate' })
-  assert.deepEqual(inviteRoles('member'), { tags: [], tier: 'guest' })
+  assert.deepEqual(inviteRoles('member'), { tags: [], tier: 'teammate' }, "cli.js approve's default")
+  assert.deepEqual(inviteRoles(''), { tags: [], tier: 'guest' }, 'no invitation: nothing assumed')
+  assert.deepEqual(inviteRoles(null), { tags: [], tier: 'guest' })
   assert.deepEqual(inviteRoles('guest'), { tags: ['Guest'], tier: 'guest' })
   assert.deepEqual(inviteRoles('Programming, CAD'), { tags: ['Programming', 'CAD'], tier: 'teammate' })
   assert.deepEqual(inviteRoles('teammate,Programming'), { tags: ['Programming'], tier: 'teammate' })
@@ -211,4 +213,40 @@ test('losing admin roles stops live invitations at once', async () => {
     await settle()
     assert.equal(l.got.length, 1, 'nothing once the role is gone')
   } finally { l.close() }
+})
+
+// What each kind of invitation gives (inviteRoles.js). Only 'guest' gives
+// guest access; a Member invitation, from the CLI or from User Management,
+// gives a member's.
+test("invitations give what they say: the CLI's and User Management's Member are members, Guest is a guest", async () => {
+  const made = async (email, name) => {
+    const r = await h.api('POST', '/auth/v1/signup', { body: { email, password: 'test-password-1' } })
+    assert.equal(r.status, 200, `signup ${email}`)
+    const who = { token: r.body.access_token, id: r.body.user.id }
+    assert.equal((await h.rest(who.token, 'POST', '/profiles', { body: { id: who.id, display_name: name } })).status, 201)
+    return profileOf(who)
+  }
+  h.cli('approve', 'cli-plain@example.org') // no roles: role 'member'
+  const cli = await made('cli-plain@example.org', 'Cleo Plain')
+  assert.equal(cli.authority_tier, 'teammate', 'cli approve with no roles makes a member')
+  assert.deepEqual(cli.function_tags, [])
+
+  // User Management's invite form: "Member" writes 'teammate', "Guest" 'guest'.
+  assert.equal((await invites(lead, 'POST', '', { body: { email: 'ui-member@example.org', role: 'teammate' } })).status, 201)
+  assert.equal((await invites(lead, 'POST', '', { body: { email: 'ui-guest@example.org', role: 'guest' } })).status, 201)
+  const ui = await made('ui-member@example.org', 'Uma Member')
+  assert.equal(ui.authority_tier, 'teammate', 'User Management "Member"')
+  const guest = await made('ui-guest@example.org', 'Gil Guest')
+  assert.equal(guest.authority_tier, 'guest', 'User Management "Guest"')
+  assert.deepEqual(guest.function_tags, ['Guest'])
+})
+
+test('the first account, invited from the CLI as Co-Founder, is a full account admin', async () => {
+  const first = await profileOf(lead)
+  assert.deepEqual(first.function_tags, ['Co-Founder'])
+  assert.equal(first.authority_tier, 'teammate')
+  // An admin's powers: inviting, and making accounts.
+  assert.equal((await invites(lead, 'POST', '', { body: { email: 'by-first@example.org', role: 'teammate' } })).status, 201)
+  const r = await h.api('POST', '/functions/v1/admin-create-user', { auth: lead.token, body: { email: 'made-by-first@example.org', password: 'test-password-1', displayName: 'Made First' } })
+  assert.equal(r.status, 200, JSON.stringify(r.body))
 })
