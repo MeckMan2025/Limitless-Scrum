@@ -1,20 +1,20 @@
-// The team's settings documents: rows in scouting_schedule whose data is one
-// JSON object shared by everyone (src/lib/teamDoc.js). Today the feature
-// switches and the home screen.
+// The team's shared documents: rows in scouting_schedule whose data is one
+// JSON object everyone on the team works on (feature switches, the home
+// screen, the role dashboards, the meeting log, idea votes, ...).
 //
-// A write to one of them is a change, not the whole document: its data is
-// merged into what the server holds (src/lib/mergePatch.js), under the table
-// lock, so
-//   - a browser that hasn't loaded the switches yet, and sends only the one it
-//     flipped, can't switch the others off;
-//   - two leads saving at the same moment both keep their change.
-// This holds for a POST (insert or upsert) and a PATCH alike, so no way of
-// writing replaces the document wholesale.
+// 1. A write to a known document is a change, not the whole document: it is
+//    merged into what the server holds (src/lib/mergePatch.js), under the
+//    table lock. So a browser that hasn't loaded the document yet, or has an
+//    old copy, can't undo what others did, and two people saving at once both
+//    keep their change. Items in lists go one at a time and only ever leave
+//    when a change says so, even from a browser still on the old code.
+// 2. Who may write each one is below (WRITERS). Always someone on our own
+//    team: these rows have one id for everyone, so a visiting team's write
+//    would land on ours. Never a guest. Nobody deletes a known document.
+// 3. Reading stays open: every screen needs them.
 //
-// Only a lead on our own team may change them: the same people Settings and
-// the home screen's Edit offer it to (hasLeadTag in usePermissions.js), but
-// not a visiting team's login, since these settings are ours, not theirs.
-// They are never deleted. Reading stays open: every screen needs them.
+// Any other id in the table: written whole, as before, by non-guest members
+// of our own team.
 
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { publish } from './realtime.js'
@@ -22,29 +22,99 @@ import { filterRows } from '../src/lib/restQuery.js'
 import { mergePatch } from '../src/lib/mergePatch.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 
-export const TEAM_DOCS = ['feature_switches', 'home_screen']
 const TABLE = 'scouting_schedule'
 
 // Must match LEAD_TAGS in src/hooks/usePermissions.js.
 const LEAD_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
   'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
+// The roles with a dashboard: DASHBOARD_ROLES in src/data/roleTrackers.js.
+const DASHBOARD_ROLES = ['Communications', 'Finance', 'Outreach', 'CAD', 'Assembly/Building', 'Wiring', 'Programming', 'Scouting']
 
+const tagsOf = (p) => (Array.isArray(p?.function_tags) ? p.function_tags : [])
+const isLead = (p) => p.role === 'lead' || tagsOf(p).some((t) => LEAD_TAGS.includes(t))
+const holds = (...roles) => (p) => isLead(p) || tagsOf(p).some((t) => roles.includes(t))
+const leads = (p) => isLead(p)
+
+// Who may change each document, given their stored profile (already known to
+// be on our team and not a guest). These follow the screens that edit them
+// (RoleSpec: a lead, or the dashboard's own role).
+const WRITERS = {
+  feature_switches: leads,
+  home_screen: leads,
+  finance_ledger: holds('Finance'),
+  comms_board: holds('Communications'),
+  // TODO: add 'Pit Crew' and the drive roles once the FRC role catalog
+  // (src/data/orgRoles.js on feature-frc-people) is on main.
+  robot_status: holds('CAD', 'Assembly/Building', 'Wiring'),
+  software_status: holds('Programming'),
+  // Anyone with a dashboard role; which trackers they may touch is checked
+  // item by item (trackersRefusal).
+  role_trackers: holds(...DASHBOARD_ROLES),
+  meeting_log: leads,
+  app_settings: leads,
+  season_goals: leads,
+  // Reviewing ideas is the co-founders' (the bell's Ideas panel). Each changes
+  // only their own vote (votes).
+  idea_votes: (p) => tagsOf(p).includes('Co-Founder'),
+}
+const CONTRACT = 'team_contract_v1::' // + the user's id: only that user
+
+const known = (id) => Object.hasOwn(WRITERS, id) || String(id).startsWith(CONTRACT)
 const json = (status, body) => ({ status, body, headers: {} })
 const refuse = (status, code, message) => json(status, { code, message, details: null, hint: null })
-const isTeamDoc = (id) => TEAM_DOCS.includes(String(id ?? ''))
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
-async function isHomeLead(claims) {
-  const p = (await readTable(pool, 'profiles', new URLSearchParams({ id: `eq.${claims.sub}` })))
-    .find((r) => String(r.id) === String(claims.sub))
-  if (!p) return false
-  const team = String(p.team_number ?? '').trim()
-  const tags = Array.isArray(p.function_tags) ? p.function_tags : []
-  if ((team && team !== HOME_TEAM_NUMBER) || tags.includes('Team')) return false
-  return p.role === 'lead' || tags.some((t) => LEAD_TAGS.includes(t))
+async function profileOf(claims) {
+  return (await readTable(pool, 'profiles', new URLSearchParams({ id: `eq.${claims.sub}` })))
+    .find((r) => String(r.id) === String(claims.sub)) || null
 }
 
-const NOT_LEAD = "Only a lead can change the team's settings"
+// Why this person may not write this document, or null.
+function refusal(p, claims, id) {
+  if (!p) return 'Make your profile first'
+  const team = String(p.team_number ?? '').trim()
+  if ((team && team !== HOME_TEAM_NUMBER) || tagsOf(p).includes('Team')) return "Only our own team's members can change this"
+  if (p.authority_tier === 'guest' || tagsOf(p).includes('Guest')) return "Guests can't change this"
+  if (String(id).startsWith(CONTRACT)) return id === CONTRACT + claims.sub ? null : 'You can only answer for yourself'
+  const may = WRITERS[id]
+  if (may && !may(p)) return id === 'idea_votes' ? 'Only a co-founder votes on ideas'
+    : (id === 'feature_switches' || id === 'home_screen') ? "Only a lead can change the team's settings"
+      : "Only a lead, or someone in this role, can change this"
+  return null
+}
+
+// role_trackers: someone who isn't a lead may add, change or remove only
+// trackers of a role they hold, and the change can't move one out of it.
+function trackersRefusal(p, before, after) {
+  if (isLead(p)) return null
+  const mine = (t) => !!t && tagsOf(p).includes(t.role)
+  const was = new Map((before?.trackers || []).map((t) => [String(t.id), t]))
+  const now = new Map((after?.trackers || []).map((t) => [String(t.id), t]))
+  for (const id of new Set([...was.keys(), ...now.keys()])) {
+    const a = was.get(id), b = now.get(id)
+    if (same(a, b)) continue
+    if ((a && !mine(a)) || (b && !mine(b))) return "You can only change your own role's trackers"
+  }
+  return null
+}
+
+// idea_votes: { suggestionId: '+' | '-' } adds or takes away the caller's own
+// vote. A whole list (the old code) counts only for the caller's own name in
+// it. Nobody else's vote changes.
+function votes(before, patch, name) {
+  const out = isPlain(before) ? { ...before } : {}
+  for (const [sid, v] of Object.entries(isPlain(patch) ? patch : {})) {
+    const cur = Array.isArray(out[sid]) ? out[sid] : []
+    const want = v === '+' || (Array.isArray(v) && v.includes(name)) ? true
+      : v === '-' || Array.isArray(v) ? false : null
+    if (want === null) continue
+    const has = cur.includes(name)
+    if (want && !has) out[sid] = [...cur, name]
+    if (!want && has) out[sid] = cur.filter((n) => n !== name)
+  }
+  return out
+}
 
 // null to let rest.js go ahead, or the response to send.
 export async function guardTeamDocs(method, query, body, req, claims) {
@@ -52,35 +122,49 @@ export async function guardTeamDocs(method, query, body, req, claims) {
   const prefer = String(req.headers.prefer || '')
   const wantRows = prefer.includes('return=representation')
 
+  let targets // [{ id, patch }]
   if (method === 'POST') {
     const incoming = Array.isArray(body) ? body : (isPlain(body) ? [body] : [])
-    const ours = incoming.filter((r) => isTeamDoc(r?.id))
-    if (!ours.length) return null
-    if (ours.length !== incoming.length) return refuse(400, '22023', "Save the team's settings on their own, not with other rows")
-    if (!(await isHomeLead(claims))) return refuse(403, '42501', NOT_LEAD)
-    if (ours.some((r) => r.data !== undefined && !isPlain(r.data))) return refuse(400, '22023', "The team's settings are an object")
-    const { written, changes } = await merge(ours.map((r) => ({ id: String(r.id), patch: r })))
-    publish(changes)
-    return wantRows ? json(201, written) : json(201, undefined)
+    if (!incoming.length) return null
+    targets = incoming.map((r) => ({ id: String(r?.id ?? ''), patch: r }))
+  } else {
+    const matched = filterRows(await readTable(pool, TABLE, query), query)
+    if (!matched.length) return null
+    targets = matched.map((r) => ({ id: String(r.id), patch: isPlain(body) ? body : {} }))
   }
 
-  const matched = filterRows(await readTable(pool, TABLE, query), query)
-  const ours = matched.filter((r) => isTeamDoc(r.id))
-  if (!ours.length) return null
-  if (method === 'DELETE') return refuse(403, '42501', "The team's settings can't be deleted")
-  if (method !== 'PATCH') return null
-  if (ours.length !== matched.length) return refuse(400, '22023', "Change the team's settings on their own, not with other rows")
-  if (!(await isHomeLead(claims))) return refuse(403, '42501', NOT_LEAD)
-  const patch = isPlain(body) ? body : {}
-  if (patch.data !== undefined && !isPlain(patch.data)) return refuse(400, '22023', "The team's settings are an object")
-  const { written, changes } = await merge(ours.map((r) => ({ id: String(r.id), patch })))
-  publish(changes)
-  return wantRows ? json(200, written) : json(204, undefined)
+  const p = await profileOf(claims)
+  for (const t of targets) {
+    const why = refusal(p, claims, t.id)
+    if (why) return refuse(403, '42501', why)
+  }
+  const ours = targets.filter((t) => known(t.id))
+  if (!ours.length) return null // other documents: written as before
+  if (ours.length !== targets.length) return refuse(400, '22023', 'Save these documents on their own, not with other rows')
+  if (method === 'DELETE') return refuse(403, '42501', "The team's shared documents can't be deleted")
+  if (method !== 'POST' && method !== 'PATCH') return null
+  if (ours.some((t) => t.patch.data !== undefined && t.patch.data !== null && !isPlain(t.patch.data))) {
+    return refuse(400, '22023', 'A shared document is an object')
+  }
+
+  const name = p.display_name || claims.email || ''
+  const result = await merge(ours, (id, before, change) => {
+    const after = id === 'idea_votes' ? votes(before, change, name) : mergePatch(before, change)
+    if (id === 'role_trackers') {
+      const why = trackersRefusal(p, before, after)
+      if (why) { const e = new Error(why); e.refuse = refuse(403, '42501', why); throw e }
+    }
+    return after
+  }).catch((e) => { if (e.refuse) return e; throw e })
+  if (result instanceof Error) return result.refuse
+  publish(result.changes)
+  if (method === 'POST') return wantRows ? json(201, result.written) : json(201, undefined)
+  return wantRows ? json(200, result.written) : json(204, undefined)
 }
 
-// Each { id, patch }: the patch's data is merged into the stored data; any other
-// column it names is set; the id stays.
-async function merge(items) {
+// Each { id, patch }: data is changed by `apply`; any other column it names is
+// set, except id and team_number.
+async function merge(items, apply) {
   const now = new Date().toISOString()
   const changes = []
   const written = await transaction(async (db) => {
@@ -89,12 +173,9 @@ async function merge(items) {
     const out = []
     for (const { id, patch } of items) {
       const old = rows.find((r) => String(r.id) === id)
-      const { data, ...cols } = patch
-      const next = {
-        ...(old || { created_at: now }), ...cols, id,
-        data: mergePatch(isPlain(old?.data) ? old.data : {}, data ?? {}),
-        updated_at: now,
-      }
+      const { data, id: _id, team_number: _team, ...cols } = patch
+      const before = isPlain(old?.data) ? old.data : {}
+      const next = { ...(old || { created_at: now }), ...cols, id, data: apply(id, before, data ?? {}), updated_at: now }
       await putRow(db, TABLE, next)
       changes.push(old ? { table: TABLE, type: 'UPDATE', record: next, old_record: old } : { table: TABLE, type: 'INSERT', record: next })
       if (old) rows[rows.indexOf(old)] = next; else rows.push(next)

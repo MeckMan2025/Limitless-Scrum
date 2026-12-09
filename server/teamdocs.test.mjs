@@ -6,9 +6,9 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { start } from './test-harness.mjs'
-import { mergePatch } from '../src/lib/mergePatch.js'
+import { mergePatch, diffPatch } from '../src/lib/mergePatch.js'
 
-let h, lead, pm, member, visitor
+let h, lead, pm, member, visitor, finance, cad, guest, cf2
 const ON = ['home', 'calendar', 'attendance', 'onlineNow']
 const doc = async (id = 'feature_switches') => (await h.rest(lead.token, 'GET', `/scouting_schedule?id=eq.${id}&select=data`)).body[0]?.data
 // Exactly what teamDoc.set sends: only the change.
@@ -20,7 +20,7 @@ before(async () => {
   h = await start('scrum-teamdocs-test-')
   const make = async (email, name, roles, extra = {}) => {
     const who = await h.signup(email, roles)
-    const r = await h.rest(who.token, 'POST', '/profiles', { body: { id: who.id, display_name: name, function_tags: roles ? roles.split(',') : [], ...extra } })
+    const r = await h.rest(who.token, 'POST', '/profiles', { body: { id: who.id, display_name: name, function_tags: roles ? roles.split(',') : [], authority_tier: roles ? 'teammate' : 'guest', ...extra } })
     assert.equal(r.status, 201, name)
     return who
   }
@@ -28,6 +28,10 @@ before(async () => {
   pm = await make('pm@example.org', 'Paula PM', 'Project Manager')
   member = await make('member@example.org', 'Mo Member', 'Programming')
   visitor = await make('visitor@example.org', 'Vee Visitor', 'Project Manager', { team_number: '1234' })
+  finance = await make('finance@example.org', 'Fin Finance', 'Finance')
+  cad = await make('cad@example.org', 'Cass CAD', 'CAD')
+  cf2 = await make('cf2@example.org', 'Cora Cofounder', 'Co-Founder')
+  guest = await make('guest@example.org', 'Gil Guest', null, { authority_tier: 'guest' })
   // A visiting team's lead: on main their profile says team 1234 directly.
   await h.rest(lead.token, 'PATCH', `/profiles?id=eq.${visitor.id}`, { body: { team_number: '1234' } })
 })
@@ -93,13 +97,117 @@ test("only our own leads change the team's settings; nobody deletes them", async
 
 test('everyone still reads them, and the rest of scouting_schedule is as before', async () => {
   assert.equal((await h.rest(member.token, 'GET', '/scouting_schedule?id=eq.feature_switches&select=data')).body[0].data.home, true)
-  // Other documents in the same table keep their old behaviour: replaced whole, by anyone signed in.
-  const put = (data) => h.rest(member.token, 'POST', '/scouting_schedule', { body: { id: 'role_trackers', data }, headers: { Prefer: 'resolution=merge-duplicates, return=representation' } })
+  // A document the server doesn't know: written whole, as before, by our members.
+  const put = (data) => h.rest(member.token, 'POST', '/scouting_schedule', { body: { id: 'some_other_doc', data }, headers: { Prefer: 'resolution=merge-duplicates, return=representation' } })
   assert.equal((await put({ a: 1, b: 2 })).status, 201)
   assert.equal((await put({ c: 3 })).status, 201)
-  assert.deepEqual((await h.rest(member.token, 'GET', '/scouting_schedule?id=eq.role_trackers&select=data')).body[0].data, { c: 3 })
+  assert.deepEqual((await h.rest(member.token, 'GET', '/scouting_schedule?id=eq.some_other_doc&select=data')).body[0].data, { c: 3 })
   // A team setting can't ride along with another row.
-  const mixed = await h.rest(lead.token, 'POST', '/scouting_schedule', { body: [{ id: 'feature_switches', data: { home: false } }, { id: 'role_trackers', data: {} }], headers: { Prefer: 'resolution=merge-duplicates' } })
+  const mixed = await h.rest(lead.token, 'POST', '/scouting_schedule', { body: [{ id: 'feature_switches', data: { home: false } }, { id: 'some_other_doc', data: {} }], headers: { Prefer: 'resolution=merge-duplicates' } })
   assert.equal(mixed.status, 400)
   assert.equal((await doc()).home, true)
+})
+
+
+// ---- the other shared documents ---------------------------------------------
+
+const item = (id, extra = {}) => ({ id, text: id, ...extra })
+const read = async (id) => (await h.rest(member.token, 'GET', `/scouting_schedule?id=eq.${encodeURIComponent(id)}&select=data`)).body[0]?.data
+
+test('lists of items: one at a time, and an old full copy never removes anything', () => {
+  const t = { list: [item('a'), item('b')] }
+  assert.deepEqual(mergePatch(t, { list: { $items: { c: item('c') } } }).list.map((x) => x.id), ['a', 'b', 'c'])
+  assert.deepEqual(mergePatch(t, { list: { $items: { a: null } } }).list.map((x) => x.id), ['b'])
+  assert.deepEqual(mergePatch(t, { list: { $items: { b: item('b', { done: true }) } } }).list[1], item('b', { done: true }))
+  // A browser on the old code sends its whole list, which lacks b: b stays.
+  assert.deepEqual(mergePatch(t, { list: [item('a', { done: true }), item('d')] }).list.map((x) => x.id), ['a', 'b', 'd'])
+  assert.deepEqual(mergePatch({}, { list: { $items: { a: item('a') } } }), { list: [item('a')] })
+  assert.deepEqual(mergePatch({ tags: ['x', 'y'] }, { tags: ['z'] }), { tags: ['z'] }, 'a plain list still replaces')
+  // diffPatch then mergePatch gets back to the same place.
+  for (const [before, after] of [
+    [{ list: [item('a'), item('b')], n: 1 }, { list: [item('b'), item('c')], n: 2 }],
+    [{ deadline: { label: 'x', date: '1' } }, { deadline: { label: 'y', date: '1' } }],
+    [{ a: 1, b: 2 }, { a: 1 }],
+    [{ promoted: ['x'] }, { promoted: [] }],
+  ]) assert.deepEqual(mergePatch(before, diffPatch(before, after)), after)
+  assert.deepEqual(diffPatch({ list: [item('a'), item('b')] }, { list: [item('a'), item('b', { done: true })] }), { list: { $items: { b: item('b', { done: true }) } } }, 'sends only the changed item')
+})
+
+test('who writes each document: leads and the dashboard role; never guests or other teams', async () => {
+  const cases = [
+    ['finance_ledger', [lead, pm, finance], [member, cad]],
+    ['comms_board', [lead, pm], [member, finance]],
+    ['robot_status', [lead, pm, cad], [member, finance]],
+    ['software_status', [lead, pm, member], [cad, finance]], // member holds Programming
+    ['meeting_log', [lead, pm], [member, finance]],
+    ['app_settings', [lead, pm], [member, cad]],
+    ['season_goals', [lead, pm], [member, cad]],
+  ]
+  for (const [id, yes, no] of cases) {
+    for (const who of yes) assert.equal((await save(who, { [`by_${who.id.slice(0, 6)}`]: 1 }, id)).status, 201, `${id}: allowed`)
+    for (const who of [...no, guest, visitor]) assert.equal((await save(who, { sneaky: 1 }, id)).status, 403, `${id}: refused`)
+    assert.equal((await read(id)).sneaky, undefined, `${id}: nothing from the refused`)
+    assert.equal((await h.rest(lead.token, 'DELETE', `/scouting_schedule?id=eq.${id}`)).status, 403, `${id}: not deleted`)
+  }
+})
+
+test('two people adding at once both keep theirs; an old browser removes nothing; null does', async () => {
+  const add = (who, id) => save(who, { transactions: { $items: { [id]: item(id) } } }, 'finance_ledger')
+  const results = await Promise.all([add(finance, 't1'), add(pm, 't2'), add(finance, 't3'), add(lead, 't4')])
+  assert.ok(results.every((r) => r.status === 201))
+  assert.deepEqual((await read('finance_ledger')).transactions.map((t) => t.id).sort(), ['t1', 't2', 't3', 't4'])
+  // The old code: its whole list, from before t3 and t4 were added.
+  assert.equal((await save(finance, { transactions: [item('t1'), item('t2', { amount: 5 })] }, 'finance_ledger')).status, 201)
+  const after = (await read('finance_ledger')).transactions
+  assert.deepEqual(after.map((t) => t.id).sort(), ['t1', 't2', 't3', 't4'], 'nothing wiped')
+  assert.equal(after.find((t) => t.id === 't2').amount, 5)
+  assert.equal((await save(finance, { transactions: { $items: { t1: null } } }, 'finance_ledger')).status, 201)
+  assert.deepEqual((await read('finance_ledger')).transactions.map((t) => t.id).sort(), ['t2', 't3', 't4'])
+  // A fresh browser sending only its own field keeps the lists.
+  assert.equal((await save(finance, { budgetTarget: 500 }, 'finance_ledger')).status, 201)
+  assert.equal((await read('finance_ledger')).transactions.length, 3)
+})
+
+test("role trackers: your own role's trackers only, unless you're a lead", async () => {
+  const tr = (id, role, value = 0) => ({ id, role, name: id, type: 'number', value, visibility: 'public' })
+  assert.equal((await save(lead, { trackers: [tr('prog-1', 'Programming'), tr('fin-1', 'Finance')], seedVersion: 2 }, 'role_trackers')).status, 201)
+  const set = (who, t) => save(who, { trackers: { $items: { [t.id]: t } } }, 'role_trackers')
+  assert.equal((await set(member, tr('prog-1', 'Programming', 7))).status, 201, 'Programming changes a Programming tracker')
+  assert.equal((await set(member, tr('fin-1', 'Finance', 9))).status, 403, "but not Finance's")
+  assert.equal((await set(member, tr('prog-1', 'Finance', 7))).status, 403, 'nor moves theirs to Finance')
+  assert.equal((await save(member, { trackers: { $items: { 'fin-1': null } } }, 'role_trackers')).status, 403, "nor removes Finance's")
+  assert.equal((await set(member, tr('prog-2', 'Programming'))).status, 201, 'adds one for their role')
+  assert.equal((await set(guest, tr('prog-3', 'Programming'))).status, 403, 'guests: no')
+  assert.equal((await set(pm, tr('fin-1', 'Finance', 3))).status, 201, 'a lead changes any')
+  const t = (await read('role_trackers')).trackers
+  assert.deepEqual(t.map((x) => [x.id, x.value]), [['prog-1', 7], ['fin-1', 3], ['prog-2', 0]])
+})
+
+test('idea votes: co-founders only, each their own vote, none lost at once', async () => {
+  const vote = (who, v) => save(who, { s1: v }, 'idea_votes')
+  const both = await Promise.all([vote(lead, '+'), vote(cf2, '+')])
+  assert.ok(both.every((r) => r.status === 201))
+  assert.deepEqual((await read('idea_votes')).s1.sort(), ['Cora Cofounder', 'Pat Lead'])
+  // The old code sends the whole list; Cora's copy lacks Pat and adds "Someone": only Cora's own name counts.
+  assert.equal((await vote(cf2, ['Cora Cofounder', 'Someone'])).status, 201)
+  assert.deepEqual((await read('idea_votes')).s1.sort(), ['Cora Cofounder', 'Pat Lead'])
+  assert.equal((await vote(cf2, '-')).status, 201)
+  assert.deepEqual((await read('idea_votes')).s1, ['Pat Lead'])
+  assert.equal((await vote(pm, '+')).status, 403, 'reviewing ideas is for co-founders')
+  assert.equal((await vote(member, '+')).status, 403)
+})
+
+test('team contract answers: only your own', async () => {
+  const id = (who) => `team_contract_v1::${who.id}`
+  assert.equal((await save(member, { answers: [1] }, id(member))).status, 201)
+  assert.equal((await save(pm, { answers: [2] }, id(member))).status, 403, "not someone else's, even a lead")
+  assert.equal((await save(visitor, { answers: [3] }, id(visitor))).status, 403, 'not a visiting team (one id space for both teams)')
+})
+
+test('any other document: our non-guest members, as before; not guests or other teams', async () => {
+  const put = (who) => h.rest(who.token, 'POST', '/scouting_schedule', { body: { id: 'misc_doc', data: { x: 1 } }, headers: { Prefer: 'resolution=merge-duplicates' } })
+  assert.equal((await put(member)).status, 201)
+  assert.equal((await put(guest)).status, 403)
+  assert.equal((await put(visitor)).status, 403)
+  assert.equal((await h.rest(member.token, 'DELETE', '/scouting_schedule?id=eq.misc_doc')).status, 200, 'members may still remove them')
 })
