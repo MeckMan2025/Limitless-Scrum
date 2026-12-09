@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom'
 import { assigneeLabel } from '../lib/taskTeams'
 import { X, Calendar, User, Pencil, Zap, LifeBuoy, UserPlus, Star } from 'lucide-react'
+import { signoffSummary } from '../lib/taskSignoff'
 import { taskLabel } from '../lib/taskProject'
 
 // Read-only task details — anyone can open a task and read everything; the
@@ -40,6 +41,16 @@ export default function TaskDetailModal({ task, onClose, onEdit, onMove }) {
                 {STATUS_LABEL[task.status] || task.status}
               </span>
             </div>
+            {task.status === 'done' && (
+              <p className="text-xs text-gray-700" data-signoff>
+                <span className="font-semibold">Waiting for sign-off:</span> {signoffSummary(task)}
+              </p>
+            )}
+            {task.status === 'completed' && Object.keys(task.doneSignoffs || {}).length > 0 && (
+              <p className="text-xs text-gray-700">
+                <span className="font-semibold">Signed off:</span> {signoffSummary(task)}
+              </p>
+            )}
 
             <div className="text-sm text-gray-600 space-y-1.5">
               {task.lead && (

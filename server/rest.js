@@ -27,6 +27,7 @@ import { guardTeamDocs } from './teamDocs.js'
 import { POLL_TABLES, handlePolls } from './pollRules.js'
 import { ANNOUNCEMENT_TABLE, handleAnnouncements } from './announcementRules.js'
 import { guardTasks } from './taskTrash.js'
+import { signoffCaller, stampTask, notifySignoff } from './taskSignoff.js'
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 
@@ -118,6 +119,8 @@ export async function handleRest(method, path, query, body, req, claims) {
     // An upsert onto an existing suggestion is an edit like PATCH, so its reply
     // is stamped the same way (a forged replied_by is ignored).
     const name = table === 'suggestions' && upsert ? await callerName(claims) : null
+    // Tasks: sign-offs and completion are the server's (taskSignoff.js).
+    const tw = table === 'tasks' ? await signoffCaller(claims, method, query) : null
     const written = await transaction(async (db) => {
       await lockTable(db, table)
       const rows = upsert || UNIQUE[table] ? await readTable(db, table) : []
@@ -128,7 +131,8 @@ export async function handleRest(method, path, query, body, req, claims) {
         if (idx >= 0) {
           if (ignore) { out.push(rows[idx]); continue }
           // The row keeps its own id whatever the conflict was matched on.
-          const merged = stampReply(table, { ...rows[idx], ...row, id: rows[idx].id, updated_at: now }, rows[idx], name, now)
+          let merged = stampReply(table, { ...rows[idx], ...row, id: rows[idx].id, updated_at: now }, rows[idx], name, now)
+          if (tw) merged = stampTask(merged, rows[idx], tw, now)
           await putRow(db, table, merged)
           changes.push({ table, type: 'UPDATE', record: merged, old_record: rows[idx] })
           if (table === 'profiles') await cascadeRename(db, rows[idx], merged, changes)
@@ -139,6 +143,7 @@ export async function handleRest(method, path, query, body, req, claims) {
         if (row.id == null) row.id = randomUUID()  // direct_messages too: newMessage leaves it null unless the sender chose one
         if (!('created_at' in row)) row.created_at = now
         if (table === 'suggestions') Object.assign(row, stampReply(table, row, null))
+        if (tw) Object.assign(row, stampTask(row, null, tw, now))
         // A new row, upsert or not: it may not take another row's id (that
         // would replace it whole) or a UNIQUE value another row holds.
         {
@@ -158,6 +163,7 @@ export async function handleRest(method, path, query, body, req, claims) {
     }).catch(refused)
     if (written instanceof Error) return written.pgrst
     publish(changes)
+    if (tw) await notifySignoff(tw).catch((e) => console.error('sign-off notifications:', e.message))
     if (!wantRows && !single) return json(201, undefined)
     return finish(written, 201)
   }
@@ -167,6 +173,7 @@ export async function handleRest(method, path, query, body, req, claims) {
     const now = new Date().toISOString()
     const changes = []
     const name = table === 'suggestions' ? await callerName(claims) : null
+    const tw = table === 'tasks' ? await signoffCaller(claims, method, query) : null
     const updated = await transaction(async (db) => {
       await lockTable(db, table)
       const matched = filterRows(await tableRows(db), query)
@@ -187,7 +194,8 @@ export async function handleRest(method, path, query, body, req, claims) {
           out.push(u)
           continue
         }
-        const u = stampReply(table, { ...r, ...patch, id: r.id, updated_at: patch.updated_at ?? now }, r, name, now)
+        let u = stampReply(table, { ...r, ...patch, id: r.id, updated_at: patch.updated_at ?? now }, r, name, now)
+        if (tw) u = stampTask(u, r, tw, now)
         await putRow(db, table, u)
         changes.push({ table, type: 'UPDATE', record: u, old_record: r })
         // A new display name: their rows recorded by name move with it.
@@ -198,6 +206,7 @@ export async function handleRest(method, path, query, body, req, claims) {
     }).catch(refused)
     if (updated instanceof Error) return updated.pgrst
     publish(changes)
+    if (tw) await notifySignoff(tw).catch((e) => console.error('sign-off notifications:', e.message))
     if (!wantRows && !single) return json(204, undefined)
     return finish(updated)
   }

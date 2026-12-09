@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { taskLabel, activeProjects } from './lib/taskProject'
 import { completionFields, daysLate, latenessLabel, prettyDone } from './lib/taskDone'
+import { signoffSummary } from './lib/taskSignoff'
 import { onlyMyTeam, scopeQuery, stampStored, storedTeamScope, teamScope } from './lib/teamScope'
 import { lazyHeadersWith, lazyRestHeaders, restHeaders } from './lib/restHeaders'
 import { notifyLeadOfCoLeadAction } from './lib/coLeadNotice'
@@ -250,6 +251,8 @@ const mapTask = (t) => ({
   priority: t.priority || 'medium',
   createdAt: t.created_at,
   completedAt: t.completed_at,
+  // { business: { by, at }, ... }: who has signed it off at 100% (lib/taskSignoff.js).
+  doneSignoffs: t.done_signoffs || {},
 })
 
 // A task can sit on several boards at once, so a local change has to reach
@@ -1090,64 +1093,34 @@ function App() {
     }
   }
 
+  // Mark Done at 100% is a sign-off (lib/taskSignoff.js, server/taskSignoff.js):
+  // the server records it for every department this person leads, and only
+  // completes the task once every department involved has signed. It also
+  // tells the department leads and, on completion, the people on the task.
   const handleMarkDone = async (taskId) => {
-    // Find the task title before updating state
     const allTasks = tasksByTab[activeTab] || []
     const doneTask = allTasks.find(t => t.id === taskId)
-    const taskTitle = doneTask ? taskLabel(doneTask) : 'a task'
-
-    setTasksByTab(prev => {
-      const updated = patchEveryBoard(prev, taskId, { status: 'completed', completedAt: new Date().toISOString() })
-      syncCache(updated)
-      return updated
-    })
+    const taskTitle = doneTask ? taskLabel(doneTask) : 'the task'
     try {
-      await restUpdate('tasks', `id=eq.${taskId}`, completionFields('completed'))
-      addToast('Task marked as done!', 'success')
-
-      // Send scoped notifications for task completion
-      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
-      const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
-      const headers = restHeaders()
-      const jsonHeaders = { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' }
-
-      try {
-        const completerName = username || localStorage.getItem('scrum-username') || 'Someone'
-        const res = await fetch(`${supabaseUrl}/rest/v1/profiles?${storedTeamScope()}&select=id,display_name,function_tags`, { headers })
-        if (!res.ok) throw new Error('Failed to fetch profiles')
-        const allProfiles = await res.json()
-
-        let targetProfiles = []
-        if (effectiveIsTeam && teamNumber) {
-          targetProfiles = []
-        } else {
-          // Regular member: notify all other regular members (non-team accounts)
-          targetProfiles = allProfiles.filter(p => {
-            if (p.display_name === completerName) return false // don't notify self
-            const tags = p.function_tags || []
-            return !tags.includes('Team')
-          })
-        }
-
-        if (targetProfiles.length > 0) {
-          const notifs = targetProfiles.map(p => ({
-            id: String(Date.now()) + Math.random().toString(36).slice(2) + p.id.slice(0, 4),
-            user_id: p.id,
-            type: 'task_completed',
-            title: 'Task Completed',
-            body: `${completerName} completed "${taskTitle}"`,
-          }))
-          await fetch(`${supabaseUrl}/rest/v1/notifications`, {
-            method: 'POST', headers: jsonHeaders, body: JSON.stringify(notifs),
-          })
-          notifs.forEach(n => triggerPush(n))
-        }
-      } catch (notifErr) {
-        console.error('Failed to send completion notifications:', notifErr)
-      }
+      const res = await fetch(`${REST_URL}/rest/v1/tasks?id=eq.${encodeURIComponent(taskId)}`, {
+        method: 'PATCH',
+        headers: restHeaders({ 'Content-Type': 'application/json', Prefer: 'return=representation' }),
+        body: JSON.stringify(completionFields('completed')),
+      })
+      const body = await res.json().catch(() => null)
+      if (!res.ok || !Array.isArray(body) || !body[0]) throw new Error(body?.message || 'Failed to mark task done.')
+      const task = mapTask(body[0])
+      setTasksByTab(prev => {
+        const updated = placeTask(prev, task)
+        syncCache(updated)
+        return updated
+      })
+      setViewTask(prev => (prev && prev.id === taskId ? task : prev))
+      if (task.status === 'completed') addToast(`"${taskTitle}" is complete!`, 'success')
+      else addToast(`Signed off. Still waiting: ${signoffSummary(task)}`, 'success')
     } catch (err) {
       console.error('Failed to mark task done:', err.message)
-      addToast('Failed to mark task done.', 'error')
+      addToast(err.message || 'Failed to mark task done.', 'error')
     }
   }
 
@@ -2051,6 +2024,7 @@ function App() {
                                   onMarkDone={handleMarkDone}
                                   currentUser={username}
                                   isGuest={isGuest}
+                                  myTags={functionTags || []}
                                 />
                               </div>
                             )}
