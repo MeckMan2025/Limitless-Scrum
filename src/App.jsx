@@ -923,10 +923,12 @@ function App() {
   const isMain = activeTab === MAIN_BOARD.id
   // Main gathers every board. A task on two sides is one row, not two, so it
   // is keyed by id — the multi-side tasks genuinely live on several boards.
+  // That includes the 'main' bucket: tasks filed under board_id 'main' before
+  // handleAddTask stopped doing that. Nothing else shows them, so Main does,
+  // and editing one onto a side moves it to a real board.
   const tasks = isMain
-    ? Object.entries(tasksByTab)
-        .filter(([id]) => id !== MAIN_BOARD.id)
-        .flatMap(([, list]) => list)
+    ? Object.values(tasksByTab)
+        .flat()
         .filter((t, i, all) => all.findIndex(x => x.id === t.id) === i)
     : (tasksByTab[activeTab] || [])
 
@@ -1151,9 +1153,12 @@ function App() {
     // Main holds nothing of its own, so a task made while looking at it has to
     // land on a real board.
     const boardIds = new Set(tabs.filter(t => !t.type && t.id !== MAIN_BOARD.id).map(t => t.id))
+    // Main is the first untyped tab, so the fallback has to skip it too:
+    // a task made on Main with no side picked was filed under 'main', which
+    // shows nothing of its own, and the task was never seen again.
     const targetBoard = boardIds.has(activeTab)
       ? activeTab
-      : (tabs.find(t => !t.type)?.id || 'business')
+      : (tabs.find(t => !t.type && t.id !== MAIN_BOARD.id)?.id || 'business')
 
     // The sides picked in the modal decide which boards the task lands on.
     // With none picked it just lives on the board it was made from, as before.
