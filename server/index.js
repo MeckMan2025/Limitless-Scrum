@@ -23,7 +23,7 @@ import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { pool, migrate } from './db.js'
+import { pool, migrate, backfillProfileEmails } from './db.js'
 import { handleAuth, callerFrom } from './auth.js'
 import { handleRest } from './rest.js'
 import { handleStorage, openFile } from './storage.js'
@@ -164,6 +164,9 @@ const server = http.createServer(async (req, res) => {
 attachRealtime(server, `${API}/realtime/v1/websocket`)
 
 await migrate()
+// Profiles made before the server stamped emails (db.js putRow).
+const stamped = await backfillProfileEmails()
+if (stamped) console.log(`Profiles: ${stamped} given their sign-in's email`)
 server.listen(PORT, () => console.log(`Limitless Scrum on :${PORT}${BASE}/`))
 
 for (const sig of ['SIGTERM', 'SIGINT']) {

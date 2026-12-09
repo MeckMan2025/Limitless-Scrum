@@ -114,22 +114,25 @@ function UserManagement({ onViewProfile }) {
   const [pastMembers, setPastMembers] = useState([])
 
   // Approved emails that don't already have an account, so nobody is listed
-  // twice once they've signed up. (Declared here because the roster below uses it.)
-  const memberNameSet = new Set(
-    visibleMembers.map(m => (m.display_name || '').trim().toLowerCase()).filter(Boolean)
+  // twice once they've signed up. Matched by email: the server stamps every
+  // profile with its sign-in's address (server/db.js). A name is only a guess,
+  // used for a profile that has no address. (Declared here because the roster
+  // below uses it.)
+  const norm = (v) => String(v || '').trim().toLowerCase()
+  const memberEmailSet = new Set(visibleMembers.map(m => norm(m.email)).filter(Boolean))
+  const nameOnlySet = new Set(
+    visibleMembers.filter(m => !norm(m.email)).map(m => norm(m.display_name)).filter(Boolean)
   )
   const pendingInvites = whitelistedEmails.filter(
-    w => !memberNameSet.has(inviteName(w.email).trim().toLowerCase())
+    w => !memberEmailSet.has(norm(w.email)) && !nameOnlySet.has(norm(inviteName(w.email)))
   )
 
-  // The address on the profile, which a trigger keeps in step with auth.users.
-  // Falls back to matching a whitelist row by name for anyone whose profile
-  // predates that column being filled in.
+  // The address on the profile; by name only for a profile without one.
   const emailByName = new Map(
-    whitelistedEmails.map(w => [inviteName(w.email).trim().toLowerCase(), w.email])
+    whitelistedEmails.map(w => [norm(inviteName(w.email)), w.email])
   )
   const emailFor = (m) =>
-    m?.email || emailByName.get((m?.display_name || '').trim().toLowerCase()) || ''
+    m?.email || emailByName.get(norm(m?.display_name)) || ''
 
   const [showAddForm, setShowAddForm] = useState(false)
   const [showBulkImport, setShowBulkImport] = useState(false)
@@ -921,8 +924,9 @@ function UserManagement({ onViewProfile }) {
       // Take them off the signup whitelist too, or they can just re-register
       // (and with profile self-heal they'd reappear). The edge function returns
       // the email; fall back to matching the name we'd derive from an address.
-      const wlRow = (data?.email
-        ? whitelistedEmails.find(w => (w.email || '').toLowerCase() === String(data.email).toLowerCase())
+      const goneEmail = data?.email || deleteTarget.email
+      const wlRow = (goneEmail
+        ? whitelistedEmails.find(w => norm(w.email) === norm(goneEmail))
         : whitelistedEmails.find(w => inviteName(w.email).toLowerCase() === (deleteTarget.display_name || '').toLowerCase()))
       if (wlRow) handleRemoveEmail(wlRow.id)
 

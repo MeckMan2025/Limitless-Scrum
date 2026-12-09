@@ -18,6 +18,7 @@ import { approvedRole } from './auth.js'
 import { publish } from './realtime.js'
 import { UNIQUE, parsePrefer, conflictColumns, upsertTarget, insertClash, normalizeBody } from './restWrite.js'
 import { guardTeamAccounts } from './teamAccountsRule.js'
+import { cascadeRename } from './renameCascade.js'
 import { guardProfiles } from './profiles-rule.js'
 import { guardInvites } from './invites-rule.js'
 import { attendanceWriteRefusal } from './attendanceRules.js'
@@ -122,6 +123,7 @@ export async function handleRest(method, path, query, body, req, claims) {
           const merged = stampReply(table, { ...rows[idx], ...row, id: rows[idx].id, updated_at: now }, rows[idx], name, now)
           await putRow(db, table, merged)
           changes.push({ table, type: 'UPDATE', record: merged, old_record: rows[idx] })
+          if (table === 'profiles') await cascadeRename(db, rows[idx], merged, changes)
           rows[idx] = merged
           out.push(merged)
           continue
@@ -174,6 +176,8 @@ export async function handleRest(method, path, query, body, req, claims) {
         const u = stampReply(table, { ...r, ...patch, id: r.id, updated_at: patch.updated_at ?? now }, r, name, now)
         await putRow(db, table, u)
         changes.push({ table, type: 'UPDATE', record: u, old_record: r })
+        // A new display name: their rows recorded by name move with it.
+        if (table === 'profiles') await cascadeRename(db, r, u, changes)
         out.push(u)
       }
       return out

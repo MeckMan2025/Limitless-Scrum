@@ -123,7 +123,27 @@ export async function lockTable(db, tbl) {
   await db.query('select pg_advisory_xact_lock(hashtext($1))', [`rows:${tbl}`])
 }
 
+// A profile's email is its sign-in's, read here by its id, whatever the
+// writer sent (no sign-in: none). Every profile write passes through here, so
+// it can't be forged, and User Management can match invitations by it. The
+// row is changed in place, so what is published carries it too.
+async function stampEmail(db, row) {
+  const { rows } = await db.query('select email from auth_users where id::text = $1', [String(row.id)])
+  row.email = rows[0]?.email ?? null
+}
+
+// Once at start-up, and again whenever: profiles get their sign-in's email.
+export async function backfillProfileEmails() {
+  const { rowCount } = await pool.query(
+    `update rows p set data = jsonb_set(p.data, '{email}', to_jsonb(u.email))
+       from auth_users u
+      where p.tbl = 'profiles' and p.id = u.id::text
+        and p.data->>'email' is distinct from u.email`)
+  return rowCount
+}
+
 export async function putRow(db, tbl, row) {
+  if (tbl === 'profiles') await stampEmail(db, row)
   await db.query(
     `insert into rows (tbl, id, data) values ($1, $2, $3)
      on conflict (tbl, id) do update set data = excluded.data`,

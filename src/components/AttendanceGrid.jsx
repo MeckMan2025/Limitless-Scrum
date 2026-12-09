@@ -2,7 +2,7 @@ import { useMemo, useRef, useState, useEffect, useCallback } from 'react'
 import { Download } from 'lucide-react'
 import { lazyHeadersWith } from '../lib/restHeaders'
 import { stampTeam } from '../lib/teamScope'
-import { genId } from '../lib/attendanceSession'
+import { genId, todayStr } from '../lib/attendanceSession'
 import { buildGrid, gridCsv, patchForCode, CODES, CODE_LABELS, SUBTEAMS, DEFAULT_LATE_MIN } from '../lib/attendanceGrid'
 
 const REST_URL = import.meta.env.VITE_SUPABASE_URL
@@ -136,7 +136,7 @@ export default function AttendanceGrid({
     const url = URL.createObjectURL(new Blob([gridCsv(grid)], { type: 'text/csv;charset=utf-8;' }))
     const a = document.createElement('a')
     a.href = url
-    a.download = `attendance-${from || 'start'}-to-${to || new Date().toISOString().slice(0, 10)}.csv`
+    a.download = `attendance-${from || 'start'}-to-${to || todayStr()}.csv`
     a.click()
     URL.revokeObjectURL(url)
   }

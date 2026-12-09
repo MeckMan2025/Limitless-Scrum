@@ -15,7 +15,7 @@ const noop = async () => {}
 const client = { query: async () => ({ rows: [] }), release() {} }
 mock.module(ROOT + '/server/db.js', { namedExports: {
   pool: { query: client.query, connect: async () => client, on() {} },
-  migrate: noop, jwtSecret: async () => 'x'.repeat(32), readTable: async () => [], putRow: noop, deleteRow: noop,
+  migrate: noop, backfillProfileEmails: async () => 0, jwtSecret: async () => 'x'.repeat(32), readTable: async () => [], putRow: noop, deleteRow: noop,
   lockTable: noop, transaction: async (f) => f(client), validTable: () => true,
 }})
 
