@@ -1,27 +1,68 @@
 // Account chores from the robotics server's shell, for when nobody can do them
 // in the app: the very first account, and getting a lead back in.
 //
-//   node server/cli.js approve <email> [roles]   invite an address (roles comma-separated,
-//                                                e.g. "Co-Founder"); they then sign up in the app
+//   node server/cli.js create-user <email> "<name>" [roles]
+//                                                an account with a temporary password, printed
+//                                                once, that must be changed at the first sign-in
+//                                                (roles comma-separated, e.g. "Co-Founder")
 //   node server/cli.js reset <email>             a temporary password, printed once, that must
 //                                                be changed at the next sign-in
+//   node server/cli.js approve <email> [roles]   invite an address; only of use while sign-up is
+//                                                switched on (ALLOW_SIGNUP=1, see auth.js)
 //   node server/cli.js list                      accounts and invitations
 //   node server/cli.js agent-key                 a new key for the suggestion agent, printed once
 //                                                (the old one stops working); `agent-key off` removes it
 //
 // On the robotics server, inside the running container:
-//   sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js approve someone@example.org Co-Founder
+//   sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js create-user someone@example.org "Pat Lead" Co-Founder
 
 import { randomBytes, randomUUID } from 'node:crypto'
 import { pool, migrate, readTable, lockTable, putRow, transaction } from './db.js'
-import { findUserByEmail, hashPassword } from './auth.js'
+import { createUser, findUserByEmail, hashPassword, signupAllowed } from './auth.js'
 import { makeAgentKey, removeAgentKey } from './agent.js'
 
-const [cmd, emailArg, roles] = process.argv.slice(2)
+const [cmd, emailArg, ...rest] = process.argv.slice(2)
 const email = String(emailArg || '').trim().toLowerCase()
+const roles = rest[0]
+// A temporary password: 12 characters, never stored, printed once.
+const temporaryPassword = () => randomBytes(9).toString('base64url')
 
 async function main() {
   await migrate()
+  if (cmd === 'create-user') {
+    const name = String(rest[0] || '').trim()
+    const tags = String(rest[1] || '').split(',').map((t) => t.trim()).filter(Boolean)
+    if (!email.includes('@') || !name) {
+      console.error('Usage: node server/cli.js create-user <email> "<name>" [roles, comma-separated]')
+      process.exitCode = 1
+      return
+    }
+    if (await findUserByEmail(email)) {
+      console.error(`${email} already has an account. To get them back in: node server/cli.js reset ${email}`)
+      process.exitCode = 1
+      return
+    }
+    // The same account and profile User Management's Add Member makes
+    // (admin-create-user in functions.js), with the roles set at once.
+    const temp = temporaryPassword()
+    const user = await createUser(email, temp)
+    await transaction(async (db) => {
+      await lockTable(db, 'profiles')
+      await putRow(db, 'profiles', {
+        id: user.id,
+        display_name: name,
+        email,
+        role: 'member',
+        authority_tier: 'teammate',
+        function_tags: tags,
+        must_change_password: true,
+        created_at: new Date().toISOString(),
+      })
+    })
+    console.log(`${name} <${email}> can sign in${tags.length ? ` as ${tags.join(', ')}` : ''}.`)
+    console.log(`Temporary password (shown once; they choose their own at the first sign-in): ${temp}`)
+    return
+  }
   if (cmd === 'approve' && email.includes('@')) {
     await transaction(async (db) => {
       await lockTable(db, 'approved_emails')
@@ -29,14 +70,15 @@ async function main() {
       const row = { ...(existing || { id: randomUUID(), created_at: new Date().toISOString() }), email, role: roles || existing?.role || 'member' }
       await putRow(db, 'approved_emails', row)
     })
-    console.log(`${email} is invited${roles ? ` as ${roles}` : ''}. They can now sign up in the app with that address.`)
+    console.log(`${email} is invited${roles ? ` as ${roles}` : ''}.`)
+    if (!signupAllowed()) console.log('Sign-up is switched off, so an invitation lets nobody in: use create-user instead.')
     console.log('(Open browsers see this after a reload.)')
     return
   }
   if (cmd === 'reset' && email.includes('@')) {
     const user = await findUserByEmail(email)
     if (!user) { console.error(`No account for ${email}.`); process.exitCode = 1; return }
-    const temp = randomBytes(9).toString('base64url')
+    const temp = temporaryPassword()
     await pool.query('update auth_users set password_hash = $2, updated_at = now() where id = $1', [user.id, await hashPassword(temp)])
     await pool.query('update auth_refresh_tokens set revoked_at = now() - interval \'1 minute\' where user_id = $1', [user.id])
     await transaction(async (db) => {
@@ -65,7 +107,7 @@ async function main() {
     console.log('Put it in the Keychain of the Mac that runs the agent (tools/suggestion-agent/README.txt).')
     return
   }
-  console.log('Usage: node server/cli.js approve <email> [roles] | reset <email> | list | agent-key [off]')
+  console.log('Usage: node server/cli.js create-user <email> "<name>" [roles] | reset <email> | list | approve <email> [roles] | agent-key [off]')
   process.exitCode = 1
 }
 
