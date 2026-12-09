@@ -14,7 +14,8 @@ const REST_JSON = lazyHeadersWith({ 'Content-Type': 'application/json', 'Prefer'
 // the number), done. One badge belongs to one person per team; the database
 // refuses a second, and we say whose it already is.
 export default function BadgeAssign({ onBack }) {
-  const { hasLeadTag, myTeamNumber } = usePermissions()
+  // Badges are part of taking attendance, so the same people hand them out.
+  const { canRecordAttendance, myTeamNumber } = usePermissions()
   const SCOPE = teamScope(myTeamNumber)
   const [people, setPeople] = useState([])
   const [loadError, setLoadError] = useState(null)
@@ -61,7 +62,7 @@ export default function BadgeAssign({ onBack }) {
     setValue('')
   }
 
-  if (!hasLeadTag) return null
+  if (!canRecordAttendance) return null
 
   const unassigned = people.filter(p => !p.badge_id).length
 
