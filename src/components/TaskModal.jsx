@@ -1,6 +1,6 @@
 import { useMemberNames, useMentorNames } from '../hooks/useMemberNames'
 import { SIDES, boardsForSides, UP_FOR_GRABS, EVERYONE } from '../lib/taskTeams'
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import { X, ArrowLeft } from 'lucide-react'
 import ProjectPicker from './ProjectPicker'
 import { cleanProject, taskLabel } from '../lib/taskProject'
@@ -37,6 +37,10 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
     priority: task?.priority || 'medium',
   })
   const [showErrors, setShowErrors] = useState(false)
+  // Set once a valid form is handed to onSave, so a double click (or the top
+  // and bottom buttons both) can't make the task twice.
+  const savingRef = useRef(false)
+  const [saving, setSaving] = useState(false)
 
   // Everything but the mentor is required to make a task.
   const titleMissing = !formData.title.trim()
@@ -52,17 +56,20 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
 
   const handleSubmit = (e) => {
     e.preventDefault()
+    if (savingRef.current) return
     if (hasErrors) {
       setShowErrors(true)
       return
     }
+    savingRef.current = true
+    setSaving(true)
 
     // Optional. A name that matches an active project in all but capitals
     // takes that project's spelling, so the list doesn't split in two.
     const project = cleanProject(formData.project)
     const known = projects.find(p => p.toLowerCase() === project.toLowerCase())
 
-    onSave({
+    const done = onSave({
       ...task,
       ...formData,
       project: known || project,
@@ -76,7 +83,15 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
         : [task?.boardId].filter(Boolean),
       id: task?.id,
     })
+    // The dialog normally closes on save. If it stays open because the save
+    // failed, the buttons work again.
+    Promise.resolve(done).catch(() => { savingRef.current = false; setSaving(false) })
   }
+
+  const saveLabel = task ? 'Save Changes' : requestMode ? 'Send Request' : 'Add Task'
+  const saveDisabled = descriptionMissing || saving
+  // Spoken name for the top button; it starts with the word it shows.
+  const topLabel = task ? 'Save changes' : requestMode ? 'Send request' : 'Save task'
 
   // Names that were on the task before they left the roster stay listed, so
   // editing something else doesn't quietly drop them off it.
@@ -123,7 +138,7 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
       <div className="bg-white rounded-xl w-full max-w-md max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between p-4 border-b">
+        <div className="flex items-center justify-between gap-2 p-4 border-b">
           <div className="min-w-0">
             {/* Only when this was opened from someone's task page. */}
             {backToPerson && (
@@ -135,19 +150,39 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
                 <ArrowLeft size={12} /> Back to {backToPerson}'s tasks
               </button>
             )}
-            <h2 className="text-lg font-semibold">
+            <h2 className="text-lg font-semibold truncate">
               {task ? 'Edit Task' : requestMode ? 'Request Task' : 'Add New Task'}
             </h2>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1 hover:bg-gray-100 rounded"
-          >
-            <X size={20} />
-          </button>
+          {/* The same submit as the button at the bottom (form="task-form"), so
+              it checks the same fields and can't save twice. */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="submit"
+              form="task-form"
+              disabled={saveDisabled}
+              aria-label={topLabel}
+              title={topLabel}
+              className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                saveDisabled
+                  ? 'bg-gray-200 text-gray-600 cursor-not-allowed'
+                  : 'bg-brand-yellow hover:bg-brand-yellow-dark'
+              }`}
+            >
+              {saving ? 'Saving…' : requestMode && !task ? 'Send' : 'Save'}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="p-1 hover:bg-gray-100 rounded"
+            >
+              <X size={20} />
+            </button>
+          </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-4 space-y-4">
+        <form id="task-form" onSubmit={handleSubmit} className="p-4 space-y-4">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
               Title *
@@ -402,14 +437,14 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
             </button>
             <button
               type="submit"
-              disabled={descriptionMissing}
+              disabled={saveDisabled}
               className={`flex-1 px-4 py-2 rounded-lg transition-colors font-medium ${
-                descriptionMissing
+                saveDisabled
                   ? 'bg-gray-200 text-gray-600 cursor-not-allowed'
                   : 'bg-brand-yellow hover:bg-brand-yellow-dark'
               }`}
             >
-              {task ? 'Save Changes' : requestMode ? 'Send Request' : 'Add Task'}
+              {saving ? 'Saving…' : saveLabel}
             </button>
           </div>
         </form>
