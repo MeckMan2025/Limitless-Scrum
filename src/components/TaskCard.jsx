@@ -1,4 +1,4 @@
-import { Calendar, User, Pencil, Trash2, Zap, LogOut, Hand, CheckCircle, LifeBuoy } from 'lucide-react'
+import { Calendar, User, Pencil, Trash2, Zap, LogOut, Hand, CheckCircle, LifeBuoy, Star } from 'lucide-react'
 import { isTeamAssignee, teamLabel, SIDES } from '../lib/taskTeams'
 import { taskLabel } from '../lib/taskProject'
 
@@ -56,6 +56,14 @@ function TaskCard({ task, isDragging, onEdit, onDelete, canEdit, onOpen, onClaim
           </div>
         )}
       </div>
+
+      {/* The lead, on its own line so it never reads as one of the assignees. */}
+      {task.lead && (
+        <p className="flex items-center gap-1 min-w-0 -mt-1 mb-1.5 text-xs font-semibold text-amber-700" title={`Task lead: ${task.lead}`}>
+          <Star size={12} className="shrink-0 fill-amber-400 text-amber-500" />
+          <span className="truncate">Lead: {task.lead}</span>
+        </p>
+      )}
 
       <div className="flex items-center justify-between text-xs text-gray-600">
         <div className="flex items-center gap-3">

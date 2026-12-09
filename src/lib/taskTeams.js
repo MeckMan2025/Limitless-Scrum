@@ -73,8 +73,9 @@ export const myTasksFilter = (name, tags, includeNew = true) => {
     `assignee.in.(${groups})`,
   ]
   if (includeNew) {
-    // On the task alongside other people, or given to a side I'm on.
+    // On the task alongside other people, leading it, or given to a side I'm on.
     parts.push(`assignees.cs.{"${name}"}`)
+    parts.push(`lead.ilike.${encodeURIComponent(name)}`)
     if (mine.length) parts.push(`sides.ov.{${mine.join(',')}}`)
   }
   return parts.join(',')

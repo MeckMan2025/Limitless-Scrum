@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { isTeamAssignee } from '../lib/taskTeams'
-import { Calendar, User, Zap } from 'lucide-react'
+import { Calendar, User, Zap, Star } from 'lucide-react'
 import { usePermissions } from '../hooks/usePermissions'
 import { useUser } from '../contexts/UserContext'
 import RequestsBadge from './RequestsBadge'
@@ -144,6 +144,12 @@ function TasksView({ tasksByTab, tabs }) {
                                   {task.assignee}
                                 </span>
                               ) : null}
+                              {task.lead && (
+                                <span className="flex items-center gap-0.5 font-semibold text-amber-600" title="Task lead">
+                                  <Star size={8} className="fill-amber-400" />
+                                  {task.lead}
+                                </span>
+                              )}
                               {task.dueDate && (
                                 <span className={`flex items-center gap-0.5 ${isOverdue ? 'text-red-400' : ''}`}>
                                   <Calendar size={8} />

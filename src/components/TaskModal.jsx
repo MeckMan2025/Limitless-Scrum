@@ -33,6 +33,9 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
     sides: task?.sides || [],
     dueDate: task?.dueDate || '',
     mentor: task?.mentor || '',
+    // Optional: the one person responsible for the task, by name like the
+    // assignees. They need not be one of the assignees.
+    lead: task?.lead || '',
     skills: task?.skills || [],
     priority: task?.priority || 'medium',
   })
@@ -287,6 +290,24 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
                 </p>
               )}
               {showErrors && assigneeMissing && <p className="text-red-600 text-sm mt-1">Pick someone, or a side of the team</p>}
+            </div>
+            <div className="col-span-2">
+              <label htmlFor="task-lead" className="block text-sm font-medium text-gray-700 mb-1">
+                Task lead <span className="text-xs font-normal text-gray-600">(optional)</span>
+              </label>
+              <select
+                id="task-lead"
+                value={formData.lead}
+                onChange={(e) => setFormData({ ...formData, lead: e.target.value })}
+                className="w-full px-3 py-2 border rounded-lg bg-white focus:ring-2 focus:ring-brand-blue-ink focus:border-transparent"
+              >
+                <option value="">No lead</option>
+                {memberNames.map(n => <option key={n} value={n}>{n}</option>)}
+                {formData.lead && !memberNames.includes(formData.lead) && (
+                  <option value={formData.lead}>{formData.lead} (former)</option>
+                )}
+              </select>
+              <p className="text-xs text-gray-600 mt-1">Leads the task; assignees do the work.</p>
             </div>
             {task && (
               <div className="col-span-2 -mb-2">
