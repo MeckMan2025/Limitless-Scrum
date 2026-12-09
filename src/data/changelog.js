@@ -16,6 +16,8 @@ export const CHANGELOG = [
     items: [
       "🛡️ Attendance is only ever changed by people. The old rule that marked anyone without an engineering notebook entry absent is gone, along with its button.",
       '🧹 The Mentor log under Logs is gone: it was filled from the engineering notebook, which was removed in 1.3.0. The last places still saying "ETS" now say Limitless Scrum.',
+      '📅 On kickoff morning, the AI Manual says the new manual comes out today, not tomorrow.',
+      "🔒 A reply to a suggestion always shows the name of the person who wrote it.",
     ],
   },
   {
