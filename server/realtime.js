@@ -27,7 +27,11 @@ let nextPresenceRef = 1
 export function attachRealtime(server, wsPath) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 })
   server.on('upgrade', (req, socket, head) => {
-    const url = new URL(req.url, 'http://x')
+    // Once Node hands over an upgrade, nothing else listens for this socket's
+    // errors: an unhandled one (a reset mid-handshake) would stop the server.
+    socket.on('error', () => socket.destroy())
+    let url
+    try { url = new URL(req.url, 'http://x') } catch { socket.destroy(); return }
     if (url.pathname !== wsPath) { socket.destroy(); return }
     wss.handleUpgrade(req, socket, head, (ws) => {
       const s = {
@@ -35,6 +39,12 @@ export function attachRealtime(server, wsPath) {
         claims: null, channels: new Map(), alive: true,
       }
       sockets.add(s)
+      // A malformed frame (unmasked, bad opcode, too big) is reported here. With
+      // no listener it was an unhandled 'error' that stopped the whole server.
+      ws.on('error', (e) => {
+        console.error(`realtime: socket dropped: ${e.code || e.message}`)
+        ws.terminate()
+      })
       ws.on('message', (data) => { onMessage(s, String(data)).catch(() => {}) })
       ws.on('pong', () => { s.alive = true })
       ws.on('close', () => {

@@ -119,3 +119,82 @@ test('token refresh (setAuth again) does not duplicate presence', async () => {
   t.done()
   assert.equal(metas, 1, 'alice has one presence entry')
 })
+
+// ---- a bad client must not stop the server ----
+// A websocket frame from a browser is always masked. An unmasked one makes ws
+// report an error on the socket; with nobody listening for it, that stopped the
+// whole server (seen on live, 2026-12-09).
+
+import net from 'node:net'
+
+async function sturdyServer() {
+  const server = http.createServer((req, res) => { res.writeHead(200); res.end('ok') })
+  attachRealtime(server, '/realtime/v1/websocket')
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  return { server, port: server.address().port }
+}
+
+const UPGRADE = (path) => `GET ${path} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+  'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n'
+
+// Opens a raw connection, writes `first`, then (once the server answers) `then`.
+// Resolves with what the server sent and whether it closed the connection.
+function raw(port, first, then, { reset = false } = {}) {
+  return new Promise((resolve) => {
+    const c = net.connect(port, '127.0.0.1')
+    let got = Buffer.alloc(0), sentThen = false
+    const done = (closed) => { clearTimeout(t); c.destroy(); resolve({ text: got.toString('latin1'), closed }) }
+    const t = setTimeout(() => done(false), 1500)
+    c.on('connect', () => { c.write(first); if (reset) c.resetAndDestroy() })
+    c.on('data', (d) => {
+      got = Buffer.concat([got, d])
+      if (then && !sentThen && got.includes('\r\n\r\n')) { sentThen = true; c.write(then) }
+    })
+    c.on('error', () => {})
+    c.on('close', () => done(true))
+  })
+}
+
+async function stillWorks(port) {
+  const res = await fetch(`http://127.0.0.1:${port}/anything`)
+  assert.equal(res.status, 200, 'the server still answers HTTP')
+  assert.equal(await res.text(), 'ok')
+  const c = new RealtimeClient(`ws://127.0.0.1:${port}/realtime/v1`, { params: { apikey: 'anon' } })
+  await c.setAuth('good-carol')
+  const status = await new Promise((resolve) => {
+    const t = setTimeout(() => resolve('timed out'), 2000)
+    c.channel('after-bad-client').subscribe((s) => { if (s === 'SUBSCRIBED') { clearTimeout(t); resolve(s) } })
+  })
+  c.disconnect()
+  assert.equal(status, 'SUBSCRIBED', 'a normal client can still connect and join')
+}
+
+test('an unmasked frame drops that socket, not the server', async () => {
+  const { server, port } = await sturdyServer()
+  const errors = mock.method(console, 'error', () => {})
+  try {
+    // FIN + text opcode, mask bit clear, 2 bytes: "hi"
+    const r = await raw(port, UPGRADE('/realtime/v1/websocket?vsn=1.0.0'), Buffer.from([0x81, 0x02, 0x68, 0x69]))
+    assert.match(r.text, /^HTTP\/1\.1 101/, 'the handshake succeeded')
+    assert.ok(r.closed, 'the server closed the bad socket')
+    assert.ok(errors.mock.calls.some(c => /WS_ERR_EXPECTED_MASK/.test(String(c.arguments[0]))), 'it logged one short line')
+    assert.ok(errors.mock.calls.every(c => !String(c.arguments.join(' ')).includes('hi')), 'without the frame contents')
+    await stillWorks(port)
+  } finally { errors.mock.restore(); server.close() }
+})
+
+test('a reset mid-upgrade, a bad upgrade URL and a garbage request do not stop the server', async () => {
+  const { server, port } = await sturdyServer()
+  const errors = mock.method(console, 'error', () => {})
+  try {
+    await raw(port, UPGRADE('/realtime/v1/websocket'), null, { reset: true })
+    for (let i = 0; i < 5; i++) await raw(port, UPGRADE('/realtime/v1/websocket').slice(0, 60), null, { reset: true })
+    const bad = await raw(port, UPGRADE('http://[::1'), null)
+    assert.ok(bad.closed && !/101/.test(bad.text), 'an unparsable upgrade URL is refused')
+    const other = await raw(port, UPGRADE('/not-realtime'), null)
+    assert.ok(other.closed && !/101/.test(other.text), 'an upgrade to another path is refused')
+    const junk = await raw(port, 'NOT HTTP AT ALL\r\n\r\n', null)
+    assert.ok(junk.closed, 'a garbage request is closed')
+    await stillWorks(port)
+  } finally { errors.mock.restore(); server.close() }
+})
