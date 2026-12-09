@@ -37,15 +37,15 @@ const doc = teamDoc('home_screen', 'scrum-home-screen')
 // { hidden: { week: true, ... }, background: { kind, ... } }
 export const useHomeScreen = () => doc.use()
 
+// Only the change is written, onto the server's copy (teamDoc.js).
 export function setWidgetHidden(key, hidden) {
-  const cur = doc.get()
-  return doc.set({ ...cur, hidden: { ...(cur.hidden || {}), [key]: !!hidden } })
+  return doc.set(cur => ({ ...cur, hidden: { ...(cur.hidden || {}), [key]: !!hidden } }))
 }
 
 // { kind: 'preset', preset: 'night' } | { kind: 'color', color: '#123456' }
 // | { kind: 'image', url }
 export function setBackground(background) {
-  return doc.set({ ...doc.get(), background })
+  return doc.set({ background })
 }
 
 // The style for the home screen's scrolling area.

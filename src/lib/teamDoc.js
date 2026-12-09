@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../supabase'
 import { restHeaders } from './restHeaders'
+import { writeTeamDoc } from './teamDocWrite'
 
 // A small settings document that belongs to the whole team: one row in
 // scouting_schedule (the same place the team-wide app settings live), read by
@@ -10,25 +11,36 @@ import { restHeaders } from './restHeaders'
 //
 //   const doc = teamDoc('feature_switches', 'scrum-features')
 //   doc.get()            the current value (an object; {} until known)
-//   doc.set(next)        replace it, here and for everyone
+//   doc.set(change)      change it, here and for everyone: an object of the
+//                        keys to set, or a function from the current value to
+//                        the next. Only that change is written, onto the
+//                        server's copy (teamDocWrite.js), never this device's
+//                        cache, so nothing anyone else set is lost.
 //   doc.use()            the value, in a component, kept current
+//   doc.useStatus()      { loaded, error, retry }: loaded once the server has
+//                        answered on this device; error if it couldn't
 //
-// Used by the feature switches (features.js) and the home screen's widgets
-// (homeWidgets.js).
+// Used by the feature switches (features.js) and the home screen
+// (homeScreen.js).
 
 const url = import.meta.env.VITE_SUPABASE_URL
 
 export function teamDoc(docId, cacheKey) {
   const listeners = new Set()
+  let status = { loaded: false, error: null }
 
   const get = () => {
     try { return JSON.parse(localStorage.getItem(cacheKey) || '{}') || {} } catch { return {} }
   }
 
+  const notify = () => listeners.forEach(l => l())
+
   const apply = (value) => {
     try { localStorage.setItem(cacheKey, JSON.stringify(value || {})) } catch { /* ignore */ }
-    listeners.forEach(l => l())
+    notify()
   }
+
+  const setStatus = (next) => { status = { ...status, ...next }; notify() }
 
   // Read it once and keep listening, for as long as the app is open. Started by
   // the first screen that asks; again after signing in, since before that the
@@ -40,10 +52,20 @@ export function teamDoc(docId, cacheKey) {
     syncing = (async () => {
       try {
         const res = await fetch(`${url}/rest/v1/scouting_schedule?id=eq.${docId}&select=data`, { headers: restHeaders() })
-        if (!res.ok) { syncing = null; return }
+        if (!res.ok) {
+          syncing = null
+          setStatus({ error: res.status === 401 ? null : `The server said ${res.status}` })
+          return
+        }
         const rows = await res.json()
-        if (rows[0]?.data) apply(rows[0].data)
-      } catch { syncing = null; return }
+        // No row is an answer too: nobody has changed anything yet.
+        apply(rows[0]?.data || {})
+        setStatus({ loaded: true, error: null })
+      } catch {
+        syncing = null
+        setStatus({ error: 'Could not reach the server' })
+        return
+      }
       if (!channel) {
         channel = supabase
           .channel(`team-doc-${docId}`)
@@ -59,15 +81,23 @@ export function teamDoc(docId, cacheKey) {
     if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') { syncing = null; startSync() }
   })
 
-  const set = async (next) => {
-    apply(next)
+  const retry = () => { syncing = null; setStatus({ error: null }); return startSync() }
+
+  const set = async (change) => {
+    // Shown here at once; then replaced by what the server ends up holding.
+    const mine = get()
+    apply(typeof change === 'function' ? change(mine) : { ...mine, ...change })
     try {
-      await fetch(`${url}/rest/v1/scouting_schedule`, {
-        method: 'POST',
-        headers: restHeaders({ 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates, return=minimal' }),
-        body: JSON.stringify({ id: docId, data: next }),
-      })
-    } catch { /* offline: this device keeps it, and the next change carries it */ }
+      const written = await writeTeamDoc({ url, headers: restHeaders, docId, change })
+      apply(written)
+      setStatus({ loaded: true, error: null })
+      return written
+    } catch (err) {
+      // Put back what the server really has, and let the screen say so.
+      apply(mine)
+      retry()
+      throw err
+    }
   }
 
   const use = () => {
@@ -83,5 +113,17 @@ export function teamDoc(docId, cacheKey) {
     return value
   }
 
-  return { get, set, use }
+  const useStatus = () => {
+    const [s, setS] = useState(status)
+    useEffect(() => {
+      const update = () => setS(status)
+      listeners.add(update)
+      update()
+      startSync()
+      return () => { listeners.delete(update) }
+    }, [])
+    return { ...s, retry }
+  }
+
+  return { get, set, use, useStatus }
 }
