@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { restHeaders } from '../lib/restHeaders'
-import { ScrollText, Plus, FolderKanban, Trash2, Menu, X, ClipboardList, ChevronRight, LineChart, MoreVertical, Settings, User, LogOut, Bell, GitBranch, HelpCircle, ClipboardEdit, Play, Pause, Calendar, Shield, Home, Gamepad2, MessageCircle, GraduationCap, Lightbulb, Megaphone, Briefcase, Wallet, TrendingUp, History, Receipt, PenTool, Globe, Sparkles, Ruler, Hammer, Wrench, Zap, FlaskConical, Code, Cable, Bug as BugIcon, UserCog, LayoutGrid, Scale, Construction } from 'lucide-react'
+import { ScrollText, Plus, FolderKanban, Trash2, Menu, X, ClipboardList, ChevronRight, LineChart, CalendarCheck, MoreVertical, Settings, User, LogOut, Bell, GitBranch, HelpCircle, ClipboardEdit, Play, Pause, Calendar, Shield, Home, Gamepad2, MessageCircle, GraduationCap, Lightbulb, Megaphone, Briefcase, Wallet, TrendingUp, History, Receipt, PenTool, Globe, Sparkles, Ruler, Hammer, Wrench, Zap, FlaskConical, Code, Cable, Bug as BugIcon, UserCog, LayoutGrid, Scale, Construction } from 'lucide-react'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { useToast } from './ToastProvider'
@@ -23,7 +23,6 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, isOpen, onToggle, onl
   // all they had. They have a dashboard now, and a sidebar that opens onto a
   // board list argues with it.
   const [boardsOpen, setBoardsOpen] = useState(false)
-  const [dataOpen, setDataOpen] = useState(false)
   const [logsOpen, setLogsOpen] = useState(false)
   const [calendarOpen, setCalendarOpen] = useState(false)
   const [chatOpen, setChatOpen] = useState(false)
@@ -38,7 +37,6 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, isOpen, onToggle, onl
     if (!isOpen) {
       setMenuOpen(false)
       setBoardsOpen(false)
-      setDataOpen(false)
       setCalendarOpen(false)
       setChatOpen(false)
       setIsAdding(false)
@@ -227,58 +225,42 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, isOpen, onToggle, onl
 
           {feat.home && <hr className="my-2 border-gray-200" />}
 
+          {/* Attendance: on its own, not in a "Data" folder that held nothing
+              else. Same rule as before: members, or a team running the full app. */}
           {!isGuest && (!isTeamAccount || teamFullAccess) && feat.attendance && <>
           <div
             className={`flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer transition-colors ${
-              activeTab === 'attendance' || activeTab === 'role-spec'
+              activeTab === 'attendance'
                 ? 'bg-brand-yellow text-gray-800'
                 : 'hover:bg-brand-blue/30 text-gray-600'
             }`}
-            onClick={() => setDataOpen(prev => !prev)}
+            onClick={() => {
+              onTabChange('attendance')
+              onToggle()
+            }}
           >
-            <LineChart size={16} className="text-brand-blue-ink" />
-            <span className="truncate flex-1">Data</span>
-            <ChevronRight
-              size={14}
-              className={`transition-transform ${dataOpen || activeTab === 'attendance' || activeTab === 'role-spec' ? 'rotate-90' : ''}`}
-            />
+            <CalendarCheck size={16} className="text-brand-blue-ink" />
+            <span className="truncate">Attendance</span>
           </div>
 
-          {(dataOpen || activeTab === 'attendance' || activeTab === 'role-spec') && (
-            <div className="ml-4 mt-1 space-y-1">
-              {feat.attendance && (
-              <div
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg cursor-pointer transition-colors text-sm ${
-                  activeTab === 'attendance' ? 'bg-brand-blue/40 text-gray-800' : 'hover:bg-brand-blue/20 text-gray-500'
-                }`}
-                onClick={() => {
-                  onTabChange('attendance')
-                  onToggle()
-                }}
-              >
-                <ChevronRight size={14} className={activeTab === 'attendance' ? 'rotate-90' : ''} />
-                <span className="truncate">Attendance</span>
-              </div>
-              )}
-              {/* RoleSpec is local-only for now — import.meta.env.DEV is false
-                  in a production build, so it isn't on the deployed site. */}
-              {import.meta.env.DEV && (
-                <div
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-lg cursor-pointer transition-colors text-sm ${
-                    activeTab === 'role-spec' ? 'bg-brand-blue/40 text-gray-800' : 'hover:bg-brand-blue/20 text-gray-500'
-                  }`}
-                  onClick={() => { onTabChange('role-spec'); onToggle() }}
-                >
-                  <ChevronRight size={14} className={activeTab === 'role-spec' ? 'rotate-90' : ''} />
-                  <span className="truncate">RoleSpec</span>
-                </div>
-              )}
+          {/* RoleSpec is local-only for now — import.meta.env.DEV is false
+              in a production build, so it isn't on the deployed site. */}
+          {import.meta.env.DEV && (
+            <div
+              className={`flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer transition-colors ${
+                activeTab === 'role-spec'
+                  ? 'bg-brand-yellow text-gray-800'
+                  : 'hover:bg-brand-blue/30 text-gray-600'
+              }`}
+              onClick={() => { onTabChange('role-spec'); onToggle() }}
+            >
+              <LineChart size={16} className="text-brand-blue-ink" />
+              <span className="truncate">RoleSpec</span>
             </div>
           )}
-
           </>}
 
-          {/* Only show separator if non-team Data section was rendered (team Data has its own hr) */}
+          {/* The rule under Attendance, when it showed */}
           {!isGuest && (!isTeamAccount || teamFullAccess) && feat.attendance && <hr className="my-2 border-gray-200" />}
 
           {/* Messages: direct messages, with how many are unread. */}
@@ -350,8 +332,8 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, isOpen, onToggle, onl
               link was one that could only ever bounce. */}
           {feat.logs && !isGuest && (!isTeamAccount || teamFullAccess) && (
             <>
-              {/* Logs holds two, so it opens rather than being one page —
-                  the same as Data. Open it by the arrow; it also opens itself
+              {/* Logs holds two, so it opens rather than being one page.
+                  Open it by the arrow; it also opens itself
                   when you're already on one of its pages. */}
               <div
                 className={`flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer transition-colors ${

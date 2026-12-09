@@ -16,9 +16,11 @@ ENV NODE_ENV=production UPLOAD_DIR=/data/uploads PORT=8080
 COPY server/package.json server/package-lock.json server/
 RUN cd server && npm ci --omit=dev --no-audit --no-fund
 COPY server/ server/
-# The server shares the query language and team number with the app.
-COPY src/lib/restQuery.js src/lib/restQuery.js
-COPY src/data/team.js src/data/team.js
+# The server shares modules with the app (rules, merge helpers, team data).
+# Copy the whole shared folders, not single files, so a new import can't be
+# missing from the image.
+COPY src/lib/ src/lib/
+COPY src/data/ src/data/
 COPY --from=build /src/dist dist/
 RUN mkdir -p /data/uploads && chown -R node:node /data
 # Run as the image's ordinary "node" user, not root.

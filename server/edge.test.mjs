@@ -319,3 +319,37 @@ test("sign-up: a new account's first profile write cannot land on someone else's
   assert.deepEqual(v.function_tags, ['Technical Lead'], `victim tags (status ${r.status})`)
   assert.equal(v.display_name, 'Vic Victim')
 })
+
+// ---- polls (pollRules.js) ------------------------------------------------------
+
+test('polls: the Prefer trick, an on_conflict onto someone else\'s vote, a forged voter, and unfiltered writes all fail', async () => {
+  const poll = (await post(P.lead, '/polls', { question: 'Edge?', options: ['a', 'b'] })).body[0]
+  assert.ok(poll?.id, 'a lead makes a poll')
+  // A member can't make one, however Prefer is dressed up.
+  for (const prefer of [MERGE, 'return=representation,resolution=merge-duplicates,x-ignore-duplicates', 'return=representation,x-ignore-duplicates']) {
+    assert.equal((await post(P.member2, '/polls', { question: 'Mine?', options: ['a', 'b'] }, prefer)).status, 403, prefer)
+  }
+  // The PM votes a; Mia tries to land on the PM's vote and to vote as the PM.
+  assert.equal((await post(P.pm, '/poll_votes', { poll_id: poll.id, option: 'a' })).status, 201)
+  const pmVote = `${poll.id}:${P.pm.id}`
+  for (const [why, body, path, prefer] of [
+    ['on_conflict=id onto the PM\'s vote', { id: pmVote, poll_id: poll.id, option: 'b' }, '/poll_votes?on_conflict=id', MERGE],
+    ['on_conflict=poll_id', { poll_id: poll.id, option: 'b' }, '/poll_votes?on_conflict=poll_id', MERGE],
+    ['a forged voter', { poll_id: poll.id, option: 'b', user_id: P.pm.id, voter_name: P.pm.name }, '/poll_votes', 'return=representation'],
+  ]) {
+    const r = await post(P.member2, path, body, prefer)
+    assert.ok(r.status === 201 || r.status === 403, `${why}: ${r.status}`)
+    if (r.status === 201) {
+      assert.equal(r.body[0].user_id, P.member2.id, `${why}: the vote is Mia's own`)
+      assert.equal(r.body[0].voter_name, P.member2.name, `${why}: under her own name`)
+    }
+  }
+  const votes = (await h.rest(P.lead.token, 'GET', `/poll_votes?poll_id=eq.${poll.id}`)).body
+  assert.equal(votes.find((v) => v.id === pmVote)?.option, 'a', "the PM's vote is untouched")
+  assert.equal(votes.filter((v) => v.user_id === P.member2.id).length, 1, 'Mia has one vote')
+  // No filter: every poll, or every vote of yours, at once.
+  assert.equal((await h.rest(P.lead.token, 'PATCH', '/polls', { body: { closed: true } })).status, 400)
+  assert.equal((await h.rest(P.lead.token, 'DELETE', '/polls')).status, 400)
+  assert.equal((await h.rest(P.member2.token, 'DELETE', '/poll_votes')).status, 400)
+  assert.equal((await h.rest(P.lead.token, 'GET', `/polls?id=eq.${poll.id}`)).body[0].closed, false)
+})

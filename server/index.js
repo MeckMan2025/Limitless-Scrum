@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url'
 import { pool, migrate, backfillProfileEmails } from './db.js'
 import { handleAuth, callerFrom } from './auth.js'
 import { handleRest } from './rest.js'
+import { seedPolls } from './pollRules.js'
 import { handleStorage, openFile } from './storage.js'
 import { handleFunction } from './functions.js'
 import { attachRealtime } from './realtime.js'
@@ -83,6 +84,9 @@ async function serveFile(res, file, req, cacheForever) {
   return true
 }
 
+// Folders that hold only files: nothing under them is a screen of this app.
+const FILE_FOLDERS = ['/assets/', '/scouting/']
+
 async function serveApp(req, res, path) {
   const rel = decodeURIComponent(path.slice(BASE.length)) || '/'
   const file = resolve(DIST, '.' + rel)
@@ -90,7 +94,10 @@ async function serveApp(req, res, path) {
   // A folder of its own pages (scouting/, the FRC Scouting app) opens its
   // index.html, rather than being taken for a screen inside this app.
   if (rel.endsWith('/') && file.startsWith(DIST + sep) && await serveFile(res, resolve(file, 'index.html'), req, false)) return
-  if (rel.startsWith('/assets/')) return sendJson(res, 404, { error: 'Not found' })
+  // A missing file in a folder of real files is a 404. Handing back this
+  // app's page instead told a browser (and the scouting app's offline cache)
+  // that scouting/nope.html exists and is the Scrum app.
+  if (FILE_FOLDERS.some((f) => rel.startsWith(f))) return sendJson(res, 404, { error: 'Not found' })
   // Anything else is a screen inside the app.
   const page = resolve(DIST, 'index.html')
   if (!(await serveFile(res, page, req, false))) sendJson(res, 503, { error: 'The app has not been built (npm run build)' })
@@ -167,6 +174,7 @@ await migrate()
 // Profiles made before the server stamped emails (db.js putRow).
 const stamped = await backfillProfileEmails()
 if (stamped) console.log(`Profiles: ${stamped} given their sign-in's email`)
+await seedPolls()
 server.listen(PORT, () => console.log(`Limitless Scrum on :${PORT}${BASE}/`))
 
 for (const sig of ['SIGTERM', 'SIGINT']) {

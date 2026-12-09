@@ -7,14 +7,23 @@ import { usePushNotifications } from '../hooks/usePushNotifications'
 import PasswordInput from './PasswordInput'
 import { ChangelogModal } from './ChangelogPopup'
 import { LATEST_VERSION } from '../data/changelog'
-import { FEATURES, useFeatures, setFeature } from '../lib/features'
+import { FEATURES, useFeatures, setFeature, useFeaturesStatus } from '../lib/features'
 import { usePermissions } from '../hooks/usePermissions'
 
 export default function SettingsView() {
   const { user } = useUser()
   const features = useFeatures()
-  // The switches are the whole team's, so leads flip them.
-  const { hasLeadTag } = usePermissions()
+  // The switches are the whole team's, so leads flip them: ours, not a
+  // visiting team's login (the server refuses those too: server/teamDocs.js).
+  const { canEditTeamSettings: canSwitch } = usePermissions()
+  // Not until the switches have come from the server on this computer: until
+  // then they show this device's guess, which may be all off.
+  const { loaded: featuresLoaded, error: featuresError, retry: retryFeatures } = useFeaturesStatus()
+  const [switchError, setSwitchError] = useState('')
+  const flip = (key) => {
+    setSwitchError('')
+    setFeature(key, !features[key])?.catch?.((e) => setSwitchError(e?.message || 'Could not save that switch. Try again.'))
+  }
   const { isSupported: pushSupported, isSubscribed: pushSubscribed, permission: pushPermission, subscribe: pushSubscribe, unsubscribe: pushUnsubscribe } = usePushNotifications()
   const [showChangelog, setShowChangelog] = useState(false)
   const [notifPrefs, setNotifPrefs] = useState({ enabled: true, calendar: true, chat: true })
@@ -77,10 +86,20 @@ export default function SettingsView() {
           Features
         </h3>
         <p className="text-xs text-gray-600 mb-3">
-          {hasLeadTag
+          {canSwitch
             ? 'Switch on the parts of the app the team uses. This changes the app for everyone on every computer; anything off disappears from the menu.'
             : 'The parts of the app the team uses. Leads switch these on and off for everyone.'}
         </p>
+        {!featuresLoaded && !featuresError && (
+          <p className="text-xs text-gray-600 mb-2 animate-pulse" role="status">Loading team settings...</p>
+        )}
+        {featuresError && (
+          <div className="mb-2 flex items-center gap-3 p-2 rounded-lg bg-amber-50 border border-amber-200" role="alert">
+            <p className="text-xs text-amber-800 flex-1">Couldn't load the team settings: {featuresError}</p>
+            <button onClick={() => retryFeatures()} className="text-xs px-2.5 py-1 rounded-md bg-white border border-amber-300 text-amber-900 hover:bg-amber-100">Retry</button>
+          </div>
+        )}
+        {switchError && <p className="text-xs text-red-600 mb-2" role="alert">{switchError}</p>}
         <div className="divide-y divide-gray-100">
           {FEATURES.map(f => (
             <div key={f.key} className="flex items-center justify-between gap-4 py-2.5">
@@ -92,8 +111,8 @@ export default function SettingsView() {
                 role="switch"
                 aria-checked={!!features[f.key]}
                 aria-label={f.label}
-                disabled={f.locked || !hasLeadTag}
-                onClick={() => setFeature(f.key, !features[f.key])}
+                disabled={f.locked || !canSwitch || !featuresLoaded}
+                onClick={() => flip(f.key)}
                 className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 ${
                   features[f.key] ? 'bg-brand-blue-dark' : 'bg-gray-300'
                 }`}

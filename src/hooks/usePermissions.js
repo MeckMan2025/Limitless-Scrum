@@ -109,6 +109,9 @@ export function usePermissions() {
     // Gives and takes Co-Founder, Mentor and Coach (server/profiles-rule.js).
     isSeniorLead: !isTeam && (role === 'lead' || !!(functionTags && functionTags.some(t => SENIOR_TAGS.includes(t)))),
     hasLeadTag,
+    // The team's own settings (feature switches, the home screen): a lead on
+    // our team, not a visiting team's login. Same rule as server/teamDocs.js.
+    canEditTeamSettings: hasLeadTag && !isTeam && !onVisitingTeam,
 
     // View permissions (all tiers including guest)
     canViewBoards: true,

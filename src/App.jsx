@@ -68,6 +68,7 @@ import ScoutingTab from './components/ScoutingTab'
 import MessagesView from './components/MessagesView'
 import ExpenseRequests from './components/ExpenseRequests'
 import { useFeatures, getFeatures, featuresKnown, tabOn } from './lib/features'
+import { likeLiteral } from './lib/pgrstValue'
 import NotificationBell from './components/NotificationBell'
 import { useToast } from './components/ToastProvider'
 import { useNativePush } from './hooks/useNativePush'
@@ -237,6 +238,8 @@ const mapTask = (t) => ({
   assignees: t.assignees?.length ? t.assignees : [t.assignee].filter(Boolean),
   dueDate: t.due_date,
   mentor: t.mentor || '',
+  // Optional: the one person responsible, by name. Older tasks have none.
+  lead: t.lead || '',
   assignedBy: t.assigned_by || '',
   status: t.status,
   skills: t.skills || [],
@@ -595,7 +598,7 @@ function App() {
     try {
       // Look up the assignee's user ID by display_name
       const res = await fetch(
-        `${supabaseUrl}/rest/v1/profiles?display_name=ilike.${encodeURIComponent(assigneeName)}&select=id`,
+        `${supabaseUrl}/rest/v1/profiles?display_name=ilike.${encodeURIComponent(likeLiteral(assigneeName))}&select=id`,
         { headers }
       )
       if (!res.ok) return
@@ -617,6 +620,34 @@ function App() {
       triggerPush(notif)
     } catch (err) {
       console.error('Failed to notify assignee:', err)
+    }
+  }, [username])
+
+  // Tell a task's new lead, the way assignees are told. In-app only: no push.
+  const notifyLead = useCallback(async (leadName, taskTitle) => {
+    if (!leadName || !taskTitle || leadName.toLowerCase() === username.toLowerCase()) return
+    try {
+      const headers = restHeaders()
+      const res = await fetch(
+        `${import.meta.env.VITE_SUPABASE_URL}/rest/v1/profiles?display_name=ilike.${encodeURIComponent(likeLiteral(leadName))}&select=id`,
+        { headers }
+      )
+      if (!res.ok) return
+      const profiles = await res.json()
+      if (!profiles?.length) return
+      await fetch(`${import.meta.env.VITE_SUPABASE_URL}/rest/v1/notifications`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+        body: JSON.stringify({
+          id: String(Date.now()) + Math.random().toString(36).slice(2),
+          user_id: profiles[0].id,
+          type: 'task_assigned',
+          title: 'Task Lead',
+          body: `${username} made you the lead of "${taskTitle}"`,
+        }),
+      })
+    } catch (err) {
+      console.error('Failed to notify task lead:', err)
     }
   }, [username])
 
@@ -895,10 +926,12 @@ function App() {
   const isMain = activeTab === MAIN_BOARD.id
   // Main gathers every board. A task on two sides is one row, not two, so it
   // is keyed by id — the multi-side tasks genuinely live on several boards.
+  // That includes the 'main' bucket: tasks filed under board_id 'main' before
+  // handleAddTask stopped doing that. Nothing else shows them, so Main does,
+  // and editing one onto a side moves it to a real board.
   const tasks = isMain
-    ? Object.entries(tasksByTab)
-        .filter(([id]) => id !== MAIN_BOARD.id)
-        .flatMap(([, list]) => list)
+    ? Object.values(tasksByTab)
+        .flat()
         .filter((t, i, all) => all.findIndex(x => x.id === t.id) === i)
     : (tasksByTab[activeTab] || [])
 
@@ -1123,9 +1156,12 @@ function App() {
     // Main holds nothing of its own, so a task made while looking at it has to
     // land on a real board.
     const boardIds = new Set(tabs.filter(t => !t.type && t.id !== MAIN_BOARD.id).map(t => t.id))
+    // Main is the first untyped tab, so the fallback has to skip it too:
+    // a task made on Main with no side picked was filed under 'main', which
+    // shows nothing of its own, and the task was never seen again.
     const targetBoard = boardIds.has(activeTab)
       ? activeTab
-      : (tabs.find(t => !t.type)?.id || 'business')
+      : (tabs.find(t => !t.type && t.id !== MAIN_BOARD.id)?.id || 'business')
 
     // The sides picked in the modal decide which boards the task lands on.
     // With none picked it just lives on the board it was made from, as before.
@@ -1147,6 +1183,7 @@ function App() {
       assignees: newTask.assignees || [],
       due_date: newTask.dueDate || '',
       mentor: newTask.mentor || '',
+      lead: newTask.lead || '',
       status: newTask.status || 'todo',
       skills: newTask.skills || [],
       priority: newTask.priority || 'medium',
@@ -1172,7 +1209,9 @@ function App() {
       await restInsert('tasks', task)
       // Everyone put on it hears about it, not just the first name.
       const told = task.assignees?.length ? task.assignees : [task.assignee]
-      told.filter(Boolean).forEach(who => notifyAssignee(who, taskLabel(task)))
+      // The lead hears that they lead it, instead of also being told they are on it.
+      told.filter(who => who && who !== task.lead).forEach(who => notifyAssignee(who, taskLabel(task)))
+      if (task.lead) notifyLead(task.lead, taskLabel(task))
       notifyLeadOfCoLeadAction({ actor: username, tags: functionTags, type: 'task', detail: taskLabel(task) })
     } catch (err) {
       console.error('Failed to save task:', err.message)
@@ -1325,6 +1364,7 @@ function App() {
         project: newTask.project || '',
         description: newTask.description || '',
         assignee: newTask.assignee || '',
+        lead: newTask.lead || '',
         dueDate: newTask.dueDate || '',
         status: newTask.status || 'todo',
         skills: newTask.skills || [],
@@ -1364,6 +1404,7 @@ function App() {
         assignees: updatedTask.assignees || [],
         due_date: updatedTask.dueDate || '',
         mentor: updatedTask.mentor || '',
+        lead: updatedTask.lead || '',
         status: updatedTask.status || 'todo',
         skills: updatedTask.skills || [],
         priority: updatedTask.priority || 'medium',
@@ -1382,8 +1423,11 @@ function App() {
       const after = updatedTask.assignees?.length
         ? updatedTask.assignees
         : [updatedTask.assignee].filter(Boolean)
-      after.filter(who => who && !before.has(who))
+      const newLead = updatedTask.lead && updatedTask.lead !== (oldTask?.lead || '') ? updatedTask.lead : ''
+      after.filter(who => who && !before.has(who) && who !== newLead)
         .forEach(who => notifyAssignee(who, taskLabel(updatedTask)))
+      // Only when the lead changes, so other edits don't re-notify them.
+      if (newLead) notifyLead(newLead, taskLabel(updatedTask))
     } catch (err) {
       console.error('Failed to update task:', err.message)
       const msg = saveError(err, 'Failed to update task.')
@@ -1653,6 +1697,7 @@ function App() {
               assignee: t.assignee,
               dueDate: t.due_date,
               mentor: t.mentor,
+              lead: t.lead || '',
               assignedBy: t.assigned_by,
               status: t.status,
               skills: t.skills || [],

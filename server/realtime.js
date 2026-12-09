@@ -30,7 +30,11 @@ let nextPresenceRef = 1
 export function attachRealtime(server, wsPath) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 })
   server.on('upgrade', (req, socket, head) => {
-    const url = new URL(req.url, 'http://x')
+    // Once Node hands over an upgrade, nothing else listens for this socket's
+    // errors: an unhandled one (a reset mid-handshake) would stop the server.
+    socket.on('error', () => socket.destroy())
+    let url
+    try { url = new URL(req.url, 'http://x') } catch { socket.destroy(); return }
     if (url.pathname !== wsPath) { socket.destroy(); return }
     wss.handleUpgrade(req, socket, head, (ws) => {
       const s = {
@@ -38,6 +42,12 @@ export function attachRealtime(server, wsPath) {
         claims: null, channels: new Map(), alive: true,
       }
       sockets.add(s)
+      // A malformed frame (unmasked, bad opcode, too big) is reported here. With
+      // no listener it was an unhandled 'error' that stopped the whole server.
+      ws.on('error', (e) => {
+        console.error(`realtime: socket dropped: ${e.code || e.message}`)
+        ws.terminate()
+      })
       ws.on('message', (data) => { onMessage(s, String(data)).catch(() => {}) })
       ws.on('pong', () => { s.alive = true })
       ws.on('close', () => {
@@ -170,7 +180,8 @@ const matches = (b, table, type, row) => {
 }
 
 // Tell every listener about committed changes:
-// [{ table, type: 'INSERT'|'UPDATE'|'DELETE', record, old_record }].
+// [{ table, type: 'INSERT'|'UPDATE'|'DELETE', record, old_record, only? }].
+// only: a Set of user ids; when given, nobody else hears about the change.
 export function publish(changes) {
   if (!changes?.length || !sockets.size) return
   const commit_timestamp = new Date().toISOString()
@@ -182,6 +193,8 @@ export function publish(changes) {
       if (!readAllowed(c.table, row, s.claims)) continue
       // A direct message goes only to its sender and its recipient (dm.js).
       if (isPrivate(c.table) && !canSee(s.claims, row)) continue
+      // A change meant only for some people (polls: who voted) goes only to them.
+      if (c.only && !c.only.has(String(s.claims.sub))) continue
       for (const [topic, ch] of s.channels) {
         const ids = ch.bindings.filter((b) => matches(b, c.table, c.type, row)).map((b) => b.id)
         if (!ids.length) continue

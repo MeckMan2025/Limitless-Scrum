@@ -1,3 +1,4 @@
+import { quoted, likeLiteral } from './pgrstValue'
 // Assigning a task to a whole side of the team.
 //
 // Derived from the org chart's departments rather than listed again here, so
@@ -16,10 +17,15 @@ const EMOJI = { business: '💼', hardware: '🔧', software: '💻' }
 // instead of renamed — the boards are permanent and already carry every task.
 const BOARD_OF = { business: 'business', hardware: 'technical', software: 'programming' }
 
+// What a side is called on a task. The hardware side works out of the
+// Technical board, so tasks call it the Technical team, whatever the org
+// chart names the department.
+const TASK_LABEL = { hardware: 'Technical' }
+
 export const TEAM_ASSIGNEES = DEPARTMENTS.map(d => ({
   value: `__team_${d.key}__`,
   key: d.key,
-  label: `${d.label} team`,
+  label: `${TASK_LABEL[d.key] || d.label} team`,
   emoji: EMOJI[d.key] || '👥',
   board: BOARD_OF[d.key] || null,
   // Anyone holding one of these tags is on that side.
@@ -68,13 +74,18 @@ export const sidesForTags = (tags) =>
 export const myTasksFilter = (name, tags, includeNew = true) => {
   const groups = [EVERYONE, ...teamsForTags(tags)].join(',')
   const mine = sidesForTags(tags)
+  // The name is free text: quoted, and as a literal pattern for ilike, so a
+  // comma or a % in it can't change what the query asks (pgrstValue.js).
+  const asName = encodeURIComponent(quoted(name))
+  const asLikeName = encodeURIComponent(quoted(likeLiteral(name)))
   const parts = [
-    `assignee.ilike.${encodeURIComponent(name)}`,
+    `assignee.ilike.${asLikeName}`,
     `assignee.in.(${groups})`,
   ]
   if (includeNew) {
-    // On the task alongside other people, or given to a side I'm on.
-    parts.push(`assignees.cs.{"${name}"}`)
+    // On the task alongside other people, leading it, or given to a side I'm on.
+    parts.push(`assignees.cs.{${asName}}`)
+    parts.push(`lead.ilike.${asLikeName}`)
     if (mine.length) parts.push(`sides.ov.{${mine.join(',')}}`)
   }
   return parts.join(',')

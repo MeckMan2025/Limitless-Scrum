@@ -23,6 +23,8 @@ import { guardProfiles } from './profiles-rule.js'
 import { guardInvites } from './invites-rule.js'
 import { attendanceWriteRefusal } from './attendanceRules.js'
 import * as dm from './dm.js'
+import { guardTeamDocs } from './teamDocs.js'
+import { POLL_TABLES, handlePolls } from './pollRules.js'
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 
@@ -67,6 +69,8 @@ export async function handleRest(method, path, query, body, req, claims) {
   const refusedInvite = table === 'approved_emails' && await guardInvites(method, query, body, req, claims); if (refusedInvite) return refusedInvite
   const attendanceRefusal = await attendanceWriteRefusal(method, table, claims); if (attendanceRefusal) return attendanceRefusal
   const refusedTeamAccount = table === 'team_accounts' && await guardTeamAccounts(method, query, body, req, claims); if (refusedTeamAccount) return refusedTeamAccount
+  const teamDocAnswer = table === 'scouting_schedule' && await guardTeamDocs(method, query, body, req, claims); if (teamDocAnswer) return teamDocAnswer
+  if (POLL_TABLES.includes(table)) return handlePolls(method, table, query, body, req, claims)
 
   const prefer = String(req.headers.prefer || '')
   const accept = String(req.headers.accept || '')

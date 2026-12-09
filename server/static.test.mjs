@@ -73,6 +73,19 @@ test("this app's own pages still work", async () => {
   assert.strictEqual((await get('/scrum/assets/nope.js')).status, 404)
 })
 
+test('a missing file under scouting/ is a 404, not this app\'s page', async () => {
+  for (const path of ['/scrum/scouting/nope.html', '/scrum/scouting/missing/deeper.js', '/scrum/scouting/nope/']) {
+    const r = await get(path)
+    assert.strictEqual(r.status, 404, path)
+    assert.notStrictEqual(title(r.body), 'Limitless Scrum', path)
+  }
+  // The folder itself and its real files are unaffected (tests above), and an
+  // app screen whose name merely starts with "scouting" still opens the app.
+  const screen = await get('/scrum/scouting-notes')
+  assert.strictEqual(screen.status, 200)
+  assert.strictEqual(title(screen.body), 'Limitless Scrum')
+})
+
 test('a folder address cannot reach outside the built app', async () => {
   const r = await get('/scrum/%2e%2e/%2e%2e/')
   assert.notStrictEqual(title(r.body), 'FRC Scouting')
