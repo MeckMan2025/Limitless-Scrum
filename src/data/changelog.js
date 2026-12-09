@@ -11,6 +11,15 @@
 
 export const CHANGELOG = [
   {
+    version: '1.3.1',
+    date: '2026-12-08',
+    items: [
+      '🟢 Online Now works again. It had usually been empty; it now shows everyone who has the app open.',
+      "🤖 AI Manual asks FIRST's FRC rules chatbot (it was the FTC one). It says which game's manual it is answering from, counts down to BIOCORE's kickoff on January 9, and has a Manual button for FIRST's season materials.",
+      '♾️ The Limitless Scrum logo is centered: the infinity symbol no longer sits to the left in its ring.',
+    ],
+  },
+  {
     version: '1.3.0',
     date: '2026-12-08',
     items: [
