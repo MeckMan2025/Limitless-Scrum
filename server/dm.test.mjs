@@ -91,14 +91,15 @@ before(async () => {
   }
 
   // Each account the way a real one is made: invited, signs up, has a profile.
-  for (const [who, team] of [['alice', null], ['bob', null], ['carol', null], ['vic', '38350']]) {
+  for (const [who, team, extra] of [['alice', null], ['bob', null], ['carol', null], ['vic', '38350'],
+    ['gail', null, { authority_tier: 'guest' }], ['gus', null, { function_tags: ['Guest'] }], ['tom', null, { function_tags: ['Team'] }]]) {
     const email = `${who}@example.org`
     runCli('approve', email)
     const signup = await api('POST', '/auth/v1/signup', { body: { email, password: `test-password-${who}` } })
     assert.equal(signup.status, 200, `signup ${who}`)
     people[who] = { token: signup.body.access_token, id: signup.body.user.id }
     const profile = await as(who)('POST', '/profiles', {
-      body: { id: people[who].id, display_name: who, email, ...(team ? { team_number: team } : {}) },
+      body: { id: people[who].id, display_name: who, email, ...(team ? { team_number: team } : {}), ...(extra || {}) },
     })
     assert.equal(profile.status, 201, `profile ${who}`)
   }
@@ -181,6 +182,17 @@ test('a message needs text (up to 2000 characters) and a real teammate to go to'
   await refused(await send('alice', 'vic', 'hi visitor'), 'another team\'s account')
   await refused(await send('vic', 'alice', 'hi home team'), 'from another team\'s account')
   assert.equal((await send('alice', 'bob', 'x'.repeat(2000))).status, 201, 'exactly 2000 is fine')
+})
+
+test('guests and team logins cannot be messaged: they have no Messages tab', async () => {
+  for (const [who, why] of [['gail', 'guest tier'], ['gus', 'Guest tag'], ['tom', 'team account']]) {
+    const res = await send('alice', who, 'hello?')
+    assert.equal(res.status, 400, why)
+    assert.equal(res.body?.code, '23514', why)
+  }
+  const mine = await alice('GET', '/direct_messages?select=recipient_id')
+  const ids = new Set(['gail', 'gus', 'tom'].map(id))
+  assert.ok(!mine.body.some((m) => ids.has(m.recipient_id)), 'nothing was stored')
 })
 
 test('direct messages cannot be upserted', async () => {

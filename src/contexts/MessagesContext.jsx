@@ -22,6 +22,13 @@ import { useToast } from '../components/ToastProvider'
 //   - toasts "New message from <name>" (never the text) unless you are
 //     already looking at that thread, at most once every 20 seconds per sender.
 
+// Guests and team (shared) logins have no Messages tab, so they are not
+// offered as recipients. The server refuses them too (server/dm.js canReceive).
+const canReceive = (p) => {
+  const tags = Array.isArray(p.function_tags) ? p.function_tags : []
+  return p.authority_tier !== 'guest' && !tags.includes('Guest') && !tags.includes('Team')
+}
+
 export const MAX_BODY = 2000
 const TOAST_GAP_MS = 20000
 const LOAD_LIMIT = 2000
@@ -83,10 +90,10 @@ export function MessagesProvider({ children }) {
   const loadPeople = useCallback(async () => {
     if (!enabled) return
     try {
-      const res = await rest(`profiles?${storedTeamScope()}&select=id,display_name,avatar_url`)
+      const res = await rest(`profiles?${storedTeamScope()}&select=id,display_name,avatar_url,authority_tier,function_tags`)
       if (!res.ok) return
       const rows = await res.json()
-      setPeople(rows.filter(p => p.id && p.display_name).sort((a, b) => a.display_name.localeCompare(b.display_name)))
+      setPeople(rows.filter(p => p.id && p.display_name && canReceive(p)).sort((a, b) => a.display_name.localeCompare(b.display_name)))
     } catch { /* ignore */ }
   }, [enabled])
 

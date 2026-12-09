@@ -73,6 +73,16 @@ export function checkWrite(method, prefer) {
 
 // The row to store for one message the caller sends. Throws a refusal.
 // db: a connection (inside the write's transaction).
+// Whether this profile can be messaged: not a guest (authority_tier 'guest' or
+// the Guest tag) and not a team account (the Team tag). No profile yet counts
+// as a teammate, as on the team check above. The picker in
+// src/contexts/MessagesContext.jsx keeps the same rule.
+export function canReceive(profile) {
+  if (!profile) return true
+  const tags = Array.isArray(profile.function_tags) ? profile.function_tags : []
+  return profile.authority_tier !== 'guest' && !tags.includes('Guest') && !tags.includes('Team')
+}
+
 export async function newMessage(db, input, claims, now) {
   const sender = me(claims)
   const recipient = String(input?.recipient_id ?? '').trim()
@@ -89,6 +99,9 @@ export async function newMessage(db, input, claims, now) {
   const profiles = await readTable(db, 'profiles')
   const teamOf = (id) => teamKey(profiles.find((p) => String(p.id) === id)?.team_number)
   if (teamOf(recipient) !== teamOf(sender)) throw invalid('That recipient does not exist')
+  // Guests and team (shared) logins have no Messages tab, so nothing sent to
+  // them would ever be read.
+  if (!canReceive(profiles.find((p) => String(p.id) === recipient))) throw invalid('That person cannot receive messages')
 
   const id = input?.id != null && String(input.id).trim() ? String(input.id).trim() : null
   return { id, sender_id: sender, recipient_id: recipient, body, created_at: now, read_at: null }

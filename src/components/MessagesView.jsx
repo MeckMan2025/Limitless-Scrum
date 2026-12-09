@@ -39,7 +39,8 @@ const dayLabel = (iso) => {
 function ConversationList({ conversations, personById, me, openId, onOpen, onNew }) {
   return (
     <div className="flex flex-col min-h-0 h-full">
-      <div className="flex items-center gap-2 px-3 py-3 border-b border-gray-100">
+      {/* pl-14: the app's menu button sits over this corner, as on other pages */}
+      <div className="flex items-center gap-2 pl-14 pr-3 py-3 border-b border-gray-100">
         <h2 className="text-lg font-bold text-gray-700 flex-1">Messages</h2>
         <button
           onClick={onNew}
@@ -51,8 +52,8 @@ function ConversationList({ conversations, personById, me, openId, onOpen, onNew
       </div>
       <div className="flex-1 overflow-y-auto">
         {conversations.length === 0 && (
-          <div className="p-6 text-center text-sm text-gray-400">
-            <MessageCircle size={28} className="mx-auto mb-2 text-gray-300" />
+          <div className="p-6 text-center text-sm text-gray-600">
+            <MessageCircle size={28} className="mx-auto mb-2 text-gray-500" />
             No messages yet. Start one with <b>New</b>.
           </div>
         )}
@@ -69,14 +70,14 @@ function ConversationList({ conversations, personById, me, openId, onOpen, onNew
             >
               <Avatar person={person} />
               <div className="min-w-0 flex-1">
-                <div className="flex items-baseline gap-2">
-                  <span className={`truncate flex-1 text-sm ${unread ? 'font-bold text-gray-800' : 'font-semibold text-gray-700'}`}>
+                <div className="flex items-baseline gap-2 min-w-0">
+                  <span className={`truncate min-w-0 flex-1 text-sm ${unread ? 'font-bold text-gray-800' : 'font-semibold text-gray-700'}`}>
                     {person?.display_name || 'Former teammate'}
                   </span>
-                  <span className="text-[11px] text-gray-400 shrink-0">{shortWhen(last.created_at)}</span>
+                  <span className="text-[11px] text-gray-500 shrink-0">{shortWhen(last.created_at)}</span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className={`truncate flex-1 text-xs ${unread ? 'text-gray-700' : 'text-gray-400'}`}>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className={`truncate min-w-0 flex-1 text-xs ${unread ? 'text-gray-700' : 'text-gray-500'}`}>
                     {mine ? 'You: ' : ''}{last.body}
                   </span>
                   {unread > 0 && (
@@ -102,7 +103,7 @@ function NewMessagePicker({ people, onPick, onCancel }) {
   }, [people, q])
   return (
     <div className="flex flex-col min-h-0 h-full">
-      <div className="flex items-center gap-2 px-3 py-3 border-b border-gray-100">
+      <div className="flex items-center gap-2 pl-14 pr-3 py-3 border-b border-gray-100">
         <button onClick={onCancel} title="Back" className="p-1.5 rounded-lg text-gray-500 hover:bg-white/60"><ArrowLeft size={18} /></button>
         <h2 className="text-lg font-bold text-gray-700 flex-1">New message</h2>
       </div>
@@ -125,7 +126,7 @@ function NewMessagePicker({ people, onPick, onCancel }) {
             <span className="truncate text-sm font-semibold text-gray-700">{p.display_name}</span>
           </button>
         ))}
-        {shown.length === 0 && <p className="p-6 text-center text-sm text-gray-400">Nobody by that name.</p>}
+        {shown.length === 0 && <p className="p-6 text-center text-sm text-gray-600">Nobody by that name.</p>}
       </div>
     </div>
   )
@@ -164,29 +165,30 @@ function Thread({ other, onBack }) {
 
   let lastDay = null
   return (
-    <div className="flex flex-col min-h-0 h-full">
-      <div className="flex items-center gap-3 px-3 py-2.5 border-b border-gray-100">
+    <div className="flex flex-col min-w-0 min-h-0 h-full">
+      {/* On a phone the thread fills the screen, under the menu button */}
+      <div className="flex items-center gap-3 pl-14 md:pl-3 pr-3 py-2.5 border-b border-gray-100 min-w-0">
         <button onClick={onBack} title="All messages" className="md:hidden p-1.5 rounded-lg text-gray-500 hover:bg-white/60"><ArrowLeft size={18} /></button>
         <Avatar person={person} />
         <h3 className="font-bold text-gray-700 truncate">{person?.display_name || 'Former teammate'}</h3>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-3 py-3 space-y-1.5">
-        {thread.length === 0 && <p className="text-center text-sm text-gray-400 py-6">Say hello to {person?.display_name || 'them'}.</p>}
+      <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-3 py-3 space-y-1.5">
+        {thread.length === 0 && <p className="text-center text-sm text-gray-600 py-6">Say hello to {person?.display_name || 'them'}.</p>}
         {thread.map(m => {
           const mine = String(m.sender_id) === me
           const day = dayLabel(m.created_at)
           const showDay = day !== lastDay
           lastDay = day
           return (
-            <div key={m.id}>
-              {showDay && <div className="text-center text-[11px] font-semibold text-gray-400 py-2">{day}</div>}
-              <div className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
-                <div className={`max-w-[80%] rounded-2xl px-3 py-2 shadow-sm ${
+            <div key={m.id} className="min-w-0">
+              {showDay && <div className="text-center text-[11px] font-semibold text-gray-600 py-2">{day}</div>}
+              <div className={`flex min-w-0 ${mine ? 'justify-end' : 'justify-start'}`}>
+                <div className={`min-w-0 max-w-[80%] rounded-2xl px-3 py-2 shadow-sm ${
                   mine ? 'bg-brand-blue/40 text-gray-800 rounded-br-md' : 'bg-white/80 border border-gray-100 text-gray-700 rounded-bl-md'
                 } ${m.failed ? 'opacity-70 border border-red-500' : ''}`}>
-                  <p className="text-sm whitespace-pre-wrap break-words">{m.body}</p>
-                  <p className={`text-[10px] mt-0.5 ${mine ? 'text-right' : ''} text-gray-500`}>
+                  <p className="text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.body}</p>
+                  <p className={`text-[10px] mt-0.5 ${mine ? 'text-right' : ''} text-gray-600`}>
                     {timeOf(m.created_at)}
                     {mine && m === lastMine && (
                       m.failed ? null
@@ -248,9 +250,9 @@ export default function MessagesView() {
   const open = (id) => { setOpenId(String(id)); setPicking(false) }
 
   return (
-    <div className="flex-1 min-h-0 p-2 sm:p-4">
+    <div className="flex-1 min-w-0 min-h-0 p-2 sm:p-4">
       <div className="h-full min-h-[420px] flex rounded-2xl overflow-hidden border-2 border-gray-100 bg-white/60 shadow-sm">
-        <div className={`${openId ? 'hidden md:flex' : 'flex'} flex-col w-full md:w-80 md:border-r border-gray-100 min-h-0`}>
+        <div className={`${openId ? 'hidden md:flex' : 'flex'} flex-col w-full md:w-80 md:shrink-0 md:border-r border-gray-100 min-w-0 min-h-0`}>
           {picking
             ? <NewMessagePicker people={people} onPick={open} onCancel={() => setPicking(false)} />
             : <ConversationList conversations={conversations} personById={personById} me={me} openId={openId} onOpen={open} onNew={() => setPicking(true)} />}
@@ -259,8 +261,8 @@ export default function MessagesView() {
           {openId
             ? <Thread key={openId} other={openId} onBack={() => setOpenId(null)} />
             : (
-              <div className="flex-1 flex flex-col items-center justify-center text-gray-400 text-sm gap-2">
-                <MessageCircle size={32} className="text-gray-300" />
+              <div className="flex-1 flex flex-col items-center justify-center text-gray-600 text-sm gap-2">
+                <MessageCircle size={32} className="text-gray-500" />
                 Pick a conversation, or start a new one.
               </div>
             )}
