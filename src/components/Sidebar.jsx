@@ -13,7 +13,7 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, isOpen, onToggle, onl
   const { addToast } = useToast()
   // Optional features switched off in Settings have no link here.
   const feat = useFeatures()
-  const extraNav = ['home', 'data', 'attendance', 'calendar', 'logs', 'specialControls'].some(k => feat[k])
+  const extraNav = ['home', 'data', 'attendance', 'scouting', 'calendar', 'logs', 'specialControls'].some(k => feat[k])
   const [newTabName, setNewTabName] = useState('')
   const [isAdding, setIsAdding] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -280,6 +280,26 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, isOpen, onToggle, onl
 
           {/* Only show separator if non-team Data section was rendered (team Data has its own hr) */}
           {!isGuest && (!isTeamAccount || teamFullAccess) && feat.attendance && <hr className="my-2 border-gray-200" />}
+
+          {/* Scouting: the FRC Scouting app. Ours only — a visiting team's
+              scouts have their own, and the access rule refuses it anyway. */}
+          {feat.scouting && !isGuest && (!isTeamAccount || teamFullAccess) && (
+            <>
+              <div
+                className={`flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer transition-colors ${
+                  activeTab === 'scouting'
+                    ? 'bg-brand-yellow text-gray-800'
+                    : 'hover:bg-brand-blue/30 text-gray-600'
+                }`}
+                onClick={() => { onTabChange('scouting'); onToggle() }}
+              >
+                <ClipboardList size={16} className="text-brand-blue-ink" />
+                <span className="truncate flex-1">Scouting</span>
+              </div>
+
+              <hr className="my-2 border-gray-200" />
+            </>
+          )}
 
           {/* Just the Calendar now — a section that holds one page is a
               folder with one file in it. Open to visiting teams too. */}

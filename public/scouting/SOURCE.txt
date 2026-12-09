@@ -1,0 +1,4 @@
+Copied from https://github.com/MeckMan2025/frc-scouting.git
+commit b0353b69d9fc680ded5e892bede0cadfc9b3d510
+Revert "Pit scouting: robot photos are back, plus a ✨ draft summary"
+Update with: npm run update:scouting (see scripts/update-scouting.mjs)

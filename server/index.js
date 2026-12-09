@@ -87,6 +87,9 @@ async function serveApp(req, res, path) {
   const rel = decodeURIComponent(path.slice(BASE.length)) || '/'
   const file = resolve(DIST, '.' + rel)
   if (file.startsWith(DIST + sep) && await serveFile(res, file, req, rel.startsWith('/assets/'))) return
+  // A folder of its own pages (scouting/, the FRC Scouting app) opens its
+  // index.html, rather than being taken for a screen inside this app.
+  if (rel.endsWith('/') && file.startsWith(DIST + sep) && await serveFile(res, resolve(file, 'index.html'), req, false)) return
   if (rel.startsWith('/assets/')) return sendJson(res, 404, { error: 'Not found' })
   // Anything else is a screen inside the app.
   const page = resolve(DIST, 'index.html')
