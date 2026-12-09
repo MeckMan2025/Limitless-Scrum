@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useRef } from 'react'
 import { restHeaders, startSessionKeeper, AUTH_STORAGE_KEY } from '../lib/restHeaders'
+import { inviteRoles } from '../lib/inviteRoles'
 import { supabase, arrivedFromRecoveryLink } from '../supabase'
 import { HOME_TEAM_NUMBER } from '../data/team'
 
@@ -78,17 +79,17 @@ export function UserProvider({ children }) {
     const local = email.split('@')[0].replace(/[._0-9]+/g, ' ').trim()
     const guess = local ? local.charAt(0).toUpperCase() + local.slice(1) : email
     // Roles a lead pre-assigned to this address, if any.
-    let tags = []
+    let invite = inviteRoles('')
     try {
       const wl = await supabase.rpc('check_approved_email', { p_email: email })
-      tags = String(wl?.data || '')
-        .split(',').map(r => r.trim()).filter(r => r && r.toLowerCase() !== 'member')
+      invite = inviteRoles(wl?.data)
     } catch { /* ignore */ }
+    const tags = invite.tags
     const row = {
       id: authUser.id,
       display_name: guess,
       role: 'member',
-      authority_tier: tags.length > 0 ? 'teammate' : 'guest',
+      authority_tier: invite.tier,
       function_tags: tags,
     }
     const { error } = await supabase.from('profiles').insert(row)
@@ -151,7 +152,6 @@ export function UserProvider({ children }) {
     return { email: addr, role: data }
   }
 
-  const ADMIN_EMAILS = ['deshpandeyukti@pleasval.org', 'meckleykayden@pleasval.org']
 
   const TEAM_EMAIL_REGEX = /^team(\d+)@teams\.radical$/
 
@@ -220,7 +220,6 @@ export function UserProvider({ children }) {
       // same on every computer this person signs in on.
       const prefs = profile.app_prefs || {}
       const userEmail = (email || user?.email || '')?.toLowerCase()
-      const isAdmin = userEmail && ADMIN_EMAILS.includes(userEmail)
 
       // Detect team accounts by email pattern
       const teamMatch = userEmail && userEmail.match(TEAM_EMAIL_REGEX)
@@ -296,17 +295,8 @@ export function UserProvider({ children }) {
       // Authority fields
       let tier = profile.authority_tier || 'guest'
       let admin = !!profile.is_authority_admin
-      if (isAdmin) {
-        admin = true
-        tier = 'teammate'
-      }
       const roleLabel = profile.primary_role_label || ''
       let tags = profile.function_tags || []
-      // Auto-grant Co-Founder tag — persist to DB if missing
-      if (isAdmin && !tags.includes('Co-Founder')) {
-        tags = [...tags, 'Co-Founder']
-        supabase.from('profiles').update({ function_tags: tags }).eq('id', profile.id).then()
-      }
 
       const bio = profile.short_bio || ''
       setAuthorityTier(tier)
@@ -456,18 +446,6 @@ export function UserProvider({ children }) {
               if (cachedTags) { try { setFunctionTags(JSON.parse(cachedTags)) } catch (e) {} }
               const cachedRole = localStorage.getItem('scrum-role')
               if (cachedRole) { setRole(cachedRole); setIsLead(cachedRole === 'lead') }
-              if (userEmail && ADMIN_EMAILS.includes(userEmail)) {
-                setIsAuthorityAdmin(true)
-                setAuthorityTier('teammate')
-                const currentTags = JSON.parse(localStorage.getItem('scrum-function-tags') || '[]')
-                if (!currentTags.includes('Co-Founder')) {
-                  const newTags = [...currentTags, 'Co-Founder']
-                  setFunctionTags(newTags)
-                  localStorage.setItem('scrum-function-tags', JSON.stringify(newTags))
-                }
-                localStorage.setItem('scrum-is-authority-admin', 'true')
-                localStorage.setItem('scrum-authority-tier', 'teammate')
-              }
               if (mounted) setLoading(false)
             }
           }
@@ -541,19 +519,6 @@ export function UserProvider({ children }) {
             setTeamNumber(signInTeamMatch[1])
             localStorage.setItem('scrum-is-team', 'true')
             localStorage.setItem('scrum-team-number', signInTeamMatch[1])
-          }
-          // Auto-grant admin for specific emails
-          if (userEmail && ADMIN_EMAILS.includes(userEmail)) {
-            setIsAuthorityAdmin(true)
-            setAuthorityTier('teammate')
-            const currentTags = JSON.parse(localStorage.getItem('scrum-function-tags') || '[]')
-            if (!currentTags.includes('Co-Founder')) {
-              const newTags = [...currentTags, 'Co-Founder']
-              setFunctionTags(newTags)
-              localStorage.setItem('scrum-function-tags', JSON.stringify(newTags))
-            }
-            localStorage.setItem('scrum-is-authority-admin', 'true')
-            localStorage.setItem('scrum-authority-tier', 'teammate')
           }
           let profile = await fetchProfile(session.user.id)
           if (!profile) {
@@ -752,25 +717,16 @@ export function UserProvider({ children }) {
 
     // Create profile row
     if (data.user) {
-      const PERM_COFOUNDERS = ['yukti', 'kayden']
-      const isPermCofounder = PERM_COFOUNDERS.some(n => displayName.toLowerCase().includes(n))
-
-      // Roles a lead assigned to this email before it had an account. They're
-      // stored comma-separated in approved_emails.role, so 'member' (the plain
-      // default) means "no roles".
-      const preAssigned = String(role || '')
-        .split(',')
-        .map(r => r.trim())
-        .filter(r => r && r.toLowerCase() !== 'member')
-      const tags = isPermCofounder
-        ? [...new Set(['Co-Founder', ...preAssigned])]
-        : preAssigned
+      // Roles a lead assigned to this email before it had an account
+      // (approved_emails.role; see lib/inviteRoles for what it means).
+      const invite = inviteRoles(role)
+      const tags = invite.tags
 
       const row = {
         id: data.user.id,
         display_name: displayName,
         role: role,
-        authority_tier: (isPermCofounder || tags.length > 0) ? 'teammate' : 'guest',
+        authority_tier: invite.tier,
         function_tags: tags,
       }
       let { error: profileError } = await supabase.from('profiles').insert(row)

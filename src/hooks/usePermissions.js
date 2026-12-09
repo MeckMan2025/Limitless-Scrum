@@ -1,6 +1,5 @@
 import { useUser } from '../contexts/UserContext'
 import { isHomeTeamNumber } from '../data/team'
-import { PERMANENT_COFOUNDERS } from '../lib/cofounders'
 
 const LEAD_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
   'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
@@ -12,8 +11,8 @@ const LEAD_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Project Manager', 'Business
 // was shown the buttons and every click came back "Only leads can reset
 // passwords". The server also keeps a student lead's hands off a mentor's,
 // co-founder's or team's login; those clicks come back with a reason.
-const ACCOUNT_ADMIN_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead',
-  'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
+export const ACCOUNT_ADMIN_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead',
+  'Programming Lead', 'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
 
 // Same rule as canAddEvents below, but computed from a raw function_tags array
 // so callers can re-check against a freshly-fetched profile (not cached state).
@@ -24,18 +23,20 @@ export function canAddEventsFromTags(functionTags = []) {
   return hasLeadTag || tags.includes('Outreach') || tags.includes('Finance')
 }
 
+// Roles only a senior lead (one of these) may give or take away, from anyone
+// including themselves. Must match SENIOR_TAGS in server/functions.js.
+export const SENIOR_TAGS = ['Co-Founder', 'Mentor', 'Coach']
+
 export function usePermissions() {
   const { username, isLead, user, role, secondaryRoles, authorityTier, isAuthorityAdmin, functionTags, isTeam, isTeamController, teamFullAccess, teamNumber } = useUser()
 
   // Tier is auto-derived from roles (set by UserManagement on role change).
-  // Permanent co-founders always get teammate tier at minimum.
-  const isPermanentCofounder = username && PERMANENT_COFOUNDERS.some(n => username.toLowerCase().includes(n))
-  const tier = isPermanentCofounder ? 'teammate' : (authorityTier || 'guest')
+  const tier = authorityTier || 'guest'
 
   const isGuest = tier === 'guest' && !isTeam
 
-  // Co-Founder: includes permanent co-founders + anyone with Co-Founder tag
-  const isCofounder = (functionTags && functionTags.includes('Co-Founder')) || isPermanentCofounder
+  // Co-Founder comes only from the tag, never from a name or an address.
+  const isCofounder = !!(functionTags && functionTags.includes('Co-Founder'))
 
   // Outreach is excluded from Special Controls; a lead who also holds Outreach
   // keeps it.
@@ -101,7 +102,6 @@ export function usePermissions() {
     tier,
     isGuest,
     isCofounder,
-    isPermanentCofounder,
     hasLeadTag,
 
     // View permissions (all tiers including guest)

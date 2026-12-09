@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { onlyMyTeam, stampStored, teamScope } from '../lib/teamScope'
 import { restHeaders, AUTH_STORAGE_KEY } from '../lib/restHeaders'
+import { inviteRoles as rolesInInvite } from '../lib/inviteRoles'
 import { notifyRequestReviewers } from '../utils/requestRouting'
 import { Pencil, UserPlus, Trash2, Upload, Shield, Users, KeyRound, Info, X, Plus, Send, ChevronRight, GraduationCap } from 'lucide-react'
 import { supabase } from '../supabase'
@@ -29,8 +30,6 @@ const ROLE_GROUPS = [
   { label: 'Technical · Software', roles: ['Programming', 'Scouting'] },
   { label: 'Access', roles: ['Guest'] },
 ]
-
-const PERMANENT_COFOUNDER_NAMES = ['yukti', 'kayden']
 
 // Permanent accounts that NO ONE can delete (protected in the UI + delete guard).
 // everythingthatsscrum@gmail.com is the team's permanent Co-Founder account ("ETS").
@@ -109,12 +108,8 @@ const INVITE_NAMES = {
   'andrew.meckley1981@gmail.com': 'Andrew Meckley',
 }
 
-// Roles pre-assigned to an approved email (comma-separated in .role;
-// 'member' is the no-roles default).
-const inviteRoles = (w) => String(w?.role || '')
-  .split(',')
-  .map(r => r.trim())
-  .filter(r => r && r.toLowerCase() !== 'member')
+// Roles pre-assigned to an approved email (see lib/inviteRoles).
+const inviteRoles = (w) => rolesInInvite(w?.role).tags
 
 const inviteName = (email) => {
   const key = (email || '').toLowerCase()
@@ -779,7 +774,7 @@ function UserManagement({ onViewProfile }) {
   // --- Member role toggle (leads only, not on self) ---
 
   const handleToggleRole = async (memberId, role) => {
-    if (memberId === user.id) return
+    if (memberId === user.id && !canAdminAccounts) return
     const member = registeredMembers.find(m => m.id === memberId)
     if (!member) return
     const currentRoles = member.function_tags || []
@@ -1575,8 +1570,8 @@ function UserManagement({ onViewProfile }) {
                   const isTeamAccount = (m) => (m.function_tags || []).includes('Team')
                   const regularMembers = visibleMembers.filter(m => !isTeamAccount(m))
 
-                  // Sort co-founders first
-                  const isCofounder = (m) => PERMANENT_COFOUNDER_NAMES.some(n => m.display_name?.toLowerCase().includes(n))
+                  // Sort co-founders first (by the tag, as everywhere else)
+                  const isCofounder = (m) => (m.function_tags || []).includes('Co-Founder')
                   const sorted = [...regularMembers].sort((a, b) => {
                     const aIsCo = isCofounder(a)
                     const bIsCo = isCofounder(b)
@@ -1740,7 +1735,7 @@ function UserManagement({ onViewProfile }) {
       {rolePickerOpen && (() => {
         const member = registeredMembers.find(m => m.id === rolePickerOpen)
         if (!member) return null
-        const isCofounder = PERMANENT_COFOUNDER_NAMES.some(n => member.display_name?.toLowerCase().includes(n))
+        const isCofounder = (member.function_tags || []).includes('Co-Founder')
         const memberRoles = member.function_tags || []
         const available = ALL_ROLES.filter(r => !memberRoles.includes(r) && !(isCofounder && r === 'Co-Founder'))
         return (
