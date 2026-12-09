@@ -893,10 +893,12 @@ function App() {
   const isMain = activeTab === MAIN_BOARD.id
   // Main gathers every board. A task on two sides is one row, not two, so it
   // is keyed by id — the multi-side tasks genuinely live on several boards.
+  // That includes the 'main' bucket: tasks filed under board_id 'main' before
+  // handleAddTask stopped doing that. Nothing else shows them, so Main does,
+  // and editing one onto a side moves it to a real board.
   const tasks = isMain
-    ? Object.entries(tasksByTab)
-        .filter(([id]) => id !== MAIN_BOARD.id)
-        .flatMap(([, list]) => list)
+    ? Object.values(tasksByTab)
+        .flat()
         .filter((t, i, all) => all.findIndex(x => x.id === t.id) === i)
     : (tasksByTab[activeTab] || [])
 
