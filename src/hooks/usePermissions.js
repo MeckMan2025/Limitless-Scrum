@@ -12,7 +12,7 @@ const LEAD_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Project Manager', 'Business
 // was shown the buttons and every click came back "Only leads can reset
 // passwords". The server also keeps a student lead's hands off a mentor's,
 // co-founder's or team's login; those clicks come back with a reason.
-const ACCOUNT_ADMIN_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead',
+export const ACCOUNT_ADMIN_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead',
   'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
 
 // Same rule as canAddEvents below, but computed from a raw function_tags array

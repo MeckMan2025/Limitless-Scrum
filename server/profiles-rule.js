@@ -1,0 +1,176 @@
+// Who may write which profile, at /rest/v1/profiles.
+//
+// A profile decides what its owner may do: function_tags make a lead or a
+// Co-Founder, the team number decides whose rows they see, a badge marks them
+// present. So the REST layer, which otherwise lets any signed-in person write
+// any row, asks here first for this one table (one line in rest.js).
+//
+//   - Your own profile: name, bio, status, preferences and the like, yes. The
+//     fields that grant power (POWER below), no: 403. Two exceptions keep the
+//     app's own flows working: clearing must_change_password after you set a
+//     new password, and taking the role your invitation gave you at sign-up.
+//   - A brand-new profile for yourself (sign-up): its powers are what your
+//     invitation (approved_emails) gave you, whatever the request says.
+//   - Anyone else's profile: account admins only, as functions.js's
+//     authorizeAdmin defines them (and a visiting team's controller, for their
+//     own team). Admins may change roles on others and on themselves; handing
+//     out role 'lead' stays with mentors, coaches and co-founders, as in
+//     admin-create-user.
+//   - Never a change that leaves the team with no account admin at all.
+//   - No deletes through REST: User Management deletes through
+//     /functions/v1/admin-delete-user.
+//   - A new display name may not be someone else's, nor one of the names that
+//     make a co-founder in the app (lib/cofounders.js), unless an admin sets it.
+
+import { pool, readTable } from './db.js'
+import { approvedRole } from './auth.js'
+import { filterRows } from '../src/lib/restQuery.js'
+import { isPermanentCofounderName } from '../src/lib/cofounders.js'
+import { ADMIN_TAGS, SENIOR_TAGS, teamKey, isTeamLogin, authorizeAdmin } from './functions.js'
+
+// Fields that grant power or reach. Must cover everything UserContext.jsx,
+// usePermissions.js and functions.js read to decide what someone may do.
+export const POWER = [
+  'function_tags', 'role', 'secondary_roles', 'authority_tier', 'is_authority_admin',
+  'primary_role_label', 'team_number', 'extra_teams', 'must_change_password', 'badge_id',
+]
+
+const deny = (message, status = 403) => ({
+  status, body: { code: status === 409 ? '23505' : '42501', message, details: null, hint: null }, headers: {},
+})
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+const tagsOf = (row) => (Array.isArray(row?.function_tags) ? row.function_tags : [])
+const normName = (s) => String(s ?? '').trim().toLowerCase()
+
+// Roles an invitation gave this address: [role string, tags].
+async function invited(email) {
+  const role = await approvedRole(email)
+  const tags = String(role || '').split(',').map((r) => r.trim()).filter((r) => r && r.toLowerCase() !== 'member')
+  return { role: role || 'member', tags }
+}
+
+async function emailsById() {
+  const { rows } = await pool.query('select id, email from auth_users')
+  return new Map(rows.map((r) => [String(r.id), r.email]))
+}
+
+// An account admin of the home team, the way authorizeAdmin counts one.
+const isHomeAdmin = (p, email) => {
+  const tags = tagsOf(p)
+  return teamKey(p.team_number) === null && !isTeamLogin(tags, email)
+    && (p.role === 'lead' || tags.some((t) => ADMIN_TAGS.includes(t)))
+}
+
+// Refuse if these changes would leave no home account admin.
+async function keepsAnAdmin(all, changed) {
+  const emails = await emailsById()
+  const before = all.filter((p) => isHomeAdmin(p, emails.get(String(p.id)))).length
+  if (before === 0) return null
+  const after = all.map((p) => changed.get(String(p.id)) || p)
+    .filter((p) => isHomeAdmin(p, emails.get(String(p.id)))).length
+  return after === 0
+    ? deny('That would leave the team with no account admin (Co-Founder, Mentor, Coach or another lead role). Give someone else an admin role first.')
+    : null
+}
+
+async function nameAllowed(all, row, next, asAdmin) {
+  if (!('display_name' in next) || normName(next.display_name) === normName(row?.display_name)) return null
+  const name = normName(next.display_name)
+  if (name && all.some((p) => String(p.id) !== String(next.id ?? row?.id) && normName(p.display_name) === name)) {
+    return deny('Someone already has that name. Add an initial or a nickname to tell you apart.', 409)
+  }
+  if (!asAdmin && isPermanentCofounderName(next.display_name) && !isPermanentCofounderName(row?.display_name)) {
+    return deny('That name is reserved. Ask a lead to set it for you.')
+  }
+  return null
+}
+
+// May `who` (authorizeAdmin's answer) change the powers of `target` to `next`?
+function adminMay(who, target, next) {
+  if (who.team) {
+    if (teamKey(target?.team_number) !== who.team) return deny("You can only change your own team's members")
+    if ('team_number' in next && teamKey(next.team_number) !== who.team) return deny("You can only put people on your own team")
+  }
+  if (!who.isSenior) {
+    if (next.role === 'lead' && target?.role !== 'lead') return deny('Only a mentor, coach or co-founder can make someone a full lead')
+  }
+  return null
+}
+
+// What a member's own write may change. Returns a refusal or null.
+async function selfMay(row, next, email) {
+  for (const f of POWER) {
+    if (!(f in next) || same(next[f], row[f])) continue
+    if (f === 'must_change_password' && next[f] === false) continue
+    if (f === 'role') {
+      const inv = await invited(email)
+      if (normName(row.role || 'member') === 'member' && next.role === inv.role) continue
+    }
+    if (f === 'function_tags' || f === 'role' || f === 'authority_tier') {
+      return deny('Only an account admin can change roles. Ask a lead in User Management, or send a role request.')
+    }
+    return deny(`Only an account admin can change ${f}`)
+  }
+  return null
+}
+
+// The answer for a write to profiles: null to go ahead (body may have been
+// adjusted in place), or a response to send instead.
+export async function guardProfiles(method, query, body, req, claims) {
+  if (method === 'GET' || method === 'HEAD') return null
+  if (method === 'DELETE') return deny('Profiles are removed with the account, in User Management')
+
+  const me = String(claims.sub)
+  const all = await readTable(pool, 'profiles')
+  const byId = new Map(all.map((p) => [String(p.id), p]))
+  let who
+  const admin = async () => (who === undefined ? (who = await authorizeAdmin(claims)) : who)
+  const changed = new Map()
+
+  // One write of `next` over `row` (row null: a new profile).
+  const check = async (row, next) => {
+    const id = String(row?.id ?? next.id ?? '')
+    const asAdmin = await admin()
+    const touchesPower = POWER.some((f) => f in next && !same(next[f], row?.[f]))
+    if (!row && id === me && !asAdmin) {
+      // Sign-up: powers come from the invitation, nothing else.
+      const inv = await invited(claims.email)
+      for (const f of POWER) delete next[f]
+      Object.assign(next, { function_tags: inv.tags, role: inv.role, authority_tier: inv.tags.length ? 'teammate' : 'guest' })
+    } else if (id === me && !asAdmin) {
+      const r = await selfMay(row, next, claims.email)
+      if (r) return r
+    } else if (!asAdmin) {
+      return deny("You can only change your own profile")
+    } else if (touchesPower || id !== me) {
+      const r = adminMay(asAdmin, row, next)
+      if (r) return r
+    }
+    const n = await nameAllowed(all, row, next, !!asAdmin)
+    if (n) return n
+    if (touchesPower) changed.set(id, { ...(row || {}), ...next })
+    return null
+  }
+
+  if (method === 'POST') {
+    const incoming = Array.isArray(body) ? body : (body && typeof body === 'object' ? [body] : [])
+    const prefer = String(req.headers.prefer || '')
+    const upsert = /resolution=(merge|ignore)-duplicates/.test(prefer)
+    for (const next of incoming) {
+      const row = next?.id != null ? byId.get(String(next.id)) || null : null
+      if (row && !upsert) continue // rest.js answers 409
+      if (row && prefer.includes('ignore-duplicates')) continue
+      const r = await check(row, next)
+      if (r) return r
+    }
+  } else if (method === 'PATCH' || method === 'PUT') {
+    const patch = body && typeof body === 'object' && !Array.isArray(body) ? body : {}
+    const matched = filterRows(await readTable(pool, 'profiles', query), query)
+    for (const row of matched) {
+      const r = await check(row, { ...patch, id: row.id })
+      if (r) return r
+    }
+  }
+
+  return changed.size ? keepsAnAdmin(all, changed) : null
+}

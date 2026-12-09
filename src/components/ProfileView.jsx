@@ -7,7 +7,7 @@ import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { usePresenceContext } from '../contexts/PresenceContext'
 import OnlineDot from './OnlineDot'
-import { usePermissions } from '../hooks/usePermissions'
+import { usePermissions, ACCOUNT_ADMIN_TAGS } from '../hooks/usePermissions'
 import { teamScope } from '../lib/teamScope'
 import NotificationBell from './NotificationBell'
 import { taskLabel } from '../lib/taskProject'
@@ -73,10 +73,14 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
   const { username, nickname: savedNickname, useNickname: savedUseNickname, user, authorityTier, primaryRoleLabel, functionTags, shortBio, isTeam, teamNumber } = useUser()
   const { isOnline } = usePresenceContext()
   const effectiveIsTeam = isTeam || !!(user?.email && /^team\d+@teams\.radical$/.test(user.email.toLowerCase())) || (functionTags && functionTags.includes('Team'))
-  const { role, secondaryRoles, isElevated, tier, isAuthorityAdmin, canChangeRoles, myTeamNumber } = usePermissions()
+  const { role, secondaryRoles, isElevated, tier, isAuthorityAdmin, canAdminAccounts, myTeamNumber } = usePermissions()
   // One rule for whose rows these are — see lib/teamScope.js.
   const SCOPE = teamScope(myTeamNumber)
-  const isViewingOther = viewingProfileId && viewingProfileId !== user?.id
+  // An account admin who opens their own card (User Management, Org Chart)
+  // gets the same page as for anyone else, roles editor included: admins may
+  // change their own roles (server/profiles-rule.js).
+  const isViewingOther = viewingProfileId && (viewingProfileId !== user?.id || canAdminAccounts)
+  const isMe = viewingProfileId === user?.id
   const [viewedProfile, setViewedProfile] = useState(null)
   const [viewedLoading, setViewedLoading] = useState(false)
   const [editName, setEditName] = useState('')
@@ -198,6 +202,8 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
       updated = wasAdded ? [...current.filter(r => r !== 'Guest'), roleName] : current.filter(r => r !== roleName)
     }
     const newTier = updated.length === 0 || (updated.length === 1 && updated[0] === 'Guest') ? 'guest' : 'teammate'
+    if (isMe && current.some(t => ACCOUNT_ADMIN_TAGS.includes(t)) && !updated.some(t => ACCOUNT_ADMIN_TAGS.includes(t))
+      && !window.confirm("You'll lose access to User Management. Continue?")) return
     // Optimistic update
     setViewedProfile(prev => ({ ...prev, function_tags: updated, authority_tier: newTier }))
     setRoleSaving(roleName)
@@ -721,7 +727,7 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
             </section>
 
             {/* Admin role editor — the ONLY place a member's roles are changed */}
-            {canChangeRoles && (
+            {canAdminAccounts && (
               <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
                 <h3 className="font-semibold text-gray-700 mb-1">Roles</h3>
                 <p className="text-xs text-gray-600 mb-3">Add a role from the dropdown, or remove one below. This sets their side colors and access.</p>

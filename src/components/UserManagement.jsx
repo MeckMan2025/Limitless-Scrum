@@ -779,7 +779,7 @@ function UserManagement({ onViewProfile }) {
   // --- Member role toggle (leads only, not on self) ---
 
   const handleToggleRole = async (memberId, role) => {
-    if (memberId === user.id) return
+    if (memberId === user.id && !canAdminAccounts) return
     const member = registeredMembers.find(m => m.id === memberId)
     if (!member) return
     const currentRoles = member.function_tags || []
