@@ -66,6 +66,7 @@ import AIManual from './components/AIManual'
 import ScoutingTab from './components/ScoutingTab'
 import ExpenseRequests from './components/ExpenseRequests'
 import { useFeatures, getFeatures, tabOn } from './lib/features'
+import { likeLiteral } from './lib/pgrstValue'
 import NotificationBell from './components/NotificationBell'
 import { useToast } from './components/ToastProvider'
 import { useNativePush } from './hooks/useNativePush'
@@ -595,7 +596,7 @@ function App() {
     try {
       // Look up the assignee's user ID by display_name
       const res = await fetch(
-        `${supabaseUrl}/rest/v1/profiles?display_name=ilike.${encodeURIComponent(assigneeName)}&select=id`,
+        `${supabaseUrl}/rest/v1/profiles?display_name=ilike.${encodeURIComponent(likeLiteral(assigneeName))}&select=id`,
         { headers }
       )
       if (!res.ok) return
@@ -626,7 +627,7 @@ function App() {
     try {
       const headers = restHeaders()
       const res = await fetch(
-        `${import.meta.env.VITE_SUPABASE_URL}/rest/v1/profiles?display_name=ilike.${encodeURIComponent(leadName)}&select=id`,
+        `${import.meta.env.VITE_SUPABASE_URL}/rest/v1/profiles?display_name=ilike.${encodeURIComponent(likeLiteral(leadName))}&select=id`,
         { headers }
       )
       if (!res.ok) return
