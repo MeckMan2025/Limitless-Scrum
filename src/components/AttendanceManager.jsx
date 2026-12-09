@@ -5,6 +5,7 @@ import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { rowBelongs, stampTeam, teamScope } from '../lib/teamScope'
 import { ensureSessionForDate, genId, todayStr } from '../lib/attendanceSession'
+import { RECORDERS_TEXT } from '../lib/attendanceRoles'
 import { ArrowLeft, ClipboardCheck, Trash2, Edit3, Plus, X, UserPlus, ChevronDown, ChevronUp, Clock, ScanLine, Contact } from 'lucide-react'
 import {
   presencePct, sessionDuration, recordTiming, timingTouched, filedTiming, timingColumns,
@@ -30,7 +31,7 @@ const STATUS_COLORS = {
 
 export default function AttendanceManager({ onBack }) {
   const { username } = useUser()
-  // Taking attendance is for the Project Manager and Business Lead and their
+  // Taking attendance is for the Team Lead, Project Manager and Business Lead and their
   // co-leads (lib/attendanceRoles.js); everyone else sees it read-only. The
   // server refuses anyone else's writes too.
   const { canRecordAttendance: canRecord, myTeamNumber } = usePermissions()
@@ -924,7 +925,7 @@ export default function AttendanceManager({ onBack }) {
               ? `${online.length} online: ${online.map(p => p.display_name).join(', ')}`
               : 'No users detected online yet'
           })()}
-          {' — '}the Project Manager and Business Lead can edit after.
+          {' — '}{RECORDERS_TEXT} can edit after.
         </p>
 
         {canRecord && (

@@ -3,6 +3,7 @@ import { Download } from 'lucide-react'
 import { lazyHeadersWith } from '../lib/restHeaders'
 import { stampTeam } from '../lib/teamScope'
 import { genId, todayStr } from '../lib/attendanceSession'
+import { RECORDERS_TEXT } from '../lib/attendanceRoles'
 import { buildGrid, gridCsv, patchForCode, CODES, CODE_LABELS, SUBTEAMS, DEFAULT_LATE_MIN } from '../lib/attendanceGrid'
 
 const REST_URL = import.meta.env.VITE_SUPABASE_URL
@@ -151,7 +152,7 @@ export default function AttendanceGrid({
           <p className="text-[11px] text-gray-400">
             {canRecord
               ? 'Click a cell, or use the arrow keys and type P, A, L or E.'
-              : 'View only. The Project Manager and Business Lead take attendance.'}
+              : `View only. ${RECORDERS_TEXT[0].toUpperCase()}${RECORDERS_TEXT.slice(1)} take attendance.`}
           </p>
         </div>
         <label className="text-[11px] text-gray-500 flex flex-col">From

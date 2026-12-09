@@ -7,7 +7,7 @@
 // it runs signed in as the person who opened it.
 
 import { pool, readTable } from './db.js'
-import { ATTENDANCE_TABLES, hasRecordingRole as tagsRecord } from '../src/lib/attendanceRoles.js'
+import { ATTENDANCE_TABLES, RECORDERS_TEXT, hasRecordingRole as tagsRecord } from '../src/lib/attendanceRoles.js'
 
 const WRITES = new Set(['POST', 'PATCH', 'PUT', 'DELETE'])
 
@@ -28,7 +28,7 @@ export async function attendanceWriteRefusal(method, table, claims) {
     status: 403,
     body: {
       code: '42501',
-      message: 'Only the Project Manager, Business Lead and their co-leads can take or change attendance.',
+      message: `Only ${RECORDERS_TEXT} can take or change attendance.`,
       details: null,
       hint: null,
     },

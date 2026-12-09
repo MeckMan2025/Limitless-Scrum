@@ -158,6 +158,8 @@ function assertRefused(res, what) {
   assert.equal(res.status, 403, `${what}: expected 403, got ${res.status} ${res.text.slice(0, 200)}`)
   assert.equal(res.body?.code, '42501', `${what}: code`)
   assert.match(res.body?.message || '', /attendance/i, `${what}: says why`)
+  // Names everyone who can (RECORDERS_TEXT, from RECORDING_TAGS), the Team Lead included.
+  assert.match(res.body?.message || '', /Team Lead.*Project Manager.*Business Lead/, `${what}: says who can`)
 }
 
 // A session and a record the refused writes aim at, made by the PM.

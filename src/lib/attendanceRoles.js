@@ -12,6 +12,15 @@ export const RECORDING_TAGS = ['Team Lead', 'Project Manager', 'Co-Project Manag
 // their own.
 export const ATTENDANCE_TABLES = ['attendance_sessions', 'attendance_records']
 
+// Who takes attendance, in words, built from RECORDING_TAGS so the copy
+// can't drift from the rule: "the Team Lead, the Project Manager and the
+// Business Lead (and their co-leads)".
+const LEADS = RECORDING_TAGS.filter(t => !t.startsWith('Co-'))
+const HAS_CO = RECORDING_TAGS.some(t => t.startsWith('Co-'))
+const listed = LEADS.map(t => `the ${t}`)
+export const RECORDERS_TEXT = (listed.length > 1 ? `${listed.slice(0, -1).join(', ')} and ${listed.at(-1)}` : listed[0])
+  + (HAS_CO ? ' (and their co-leads)' : '')
+
 export function hasRecordingRole(functionTags) {
   return Array.isArray(functionTags) && functionTags.some(t => RECORDING_TAGS.includes(t))
 }
