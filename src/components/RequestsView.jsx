@@ -52,6 +52,7 @@ function previewRows(r) {
     add('Title', d.title || d.name)
     add('Project', d.project)
     add('Assignee', d.assignee)
+    add('Task lead', d.lead)
     add('Priority', d.priority)
     add('Due', d.dueDate || d.due_date)
     add('Details', d.description)

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { lazyRestHeaders } from '../lib/restHeaders'
 import { fetchMyTasks } from '../lib/taskTeams'
-import { ArrowLeft, AlertTriangle, Calendar, LifeBuoy, Plus, UserPlus } from 'lucide-react'
+import { ArrowLeft, AlertTriangle, Calendar, LifeBuoy, Plus, UserPlus, Star } from 'lucide-react'
 import NotificationBell from './NotificationBell'
 import { supabase } from '../supabase'
 import { taskLabel } from '../lib/taskProject'
@@ -92,6 +92,11 @@ export default function PersonTasksView({ name, onBack, onOpenTask, onAddTask })
               {due && (
                 <span className={`text-[10px] flex items-center gap-0.5 ${overdue ? 'text-red-600 font-semibold' : 'text-gray-400'}`}>
                   <Calendar size={9} /> {due.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                </span>
+              )}
+              {t.lead && (
+                <span className="text-[10px] font-semibold text-amber-700 flex items-center gap-0.5" title="Task lead">
+                  <Star size={9} className="fill-amber-400 text-amber-500" /> {t.lead}
                 </span>
               )}
               {t.assigned_by && (

@@ -72,6 +72,7 @@ export function usePendingRequests({ type, boardId } = {}) {
           project: d.project || '',
           description: d.description || '',
           assignee: d.assignee || '',
+          lead: d.lead || '',
           due_date: d.dueDate || '',
           status: d.status || 'todo',
           skills: d.skills || [],

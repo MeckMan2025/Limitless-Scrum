@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom'
 import { assigneeLabel } from '../lib/taskTeams'
-import { X, Calendar, User, Pencil, Zap, LifeBuoy, UserPlus } from 'lucide-react'
+import { X, Calendar, User, Pencil, Zap, LifeBuoy, UserPlus, Star } from 'lucide-react'
 import { taskLabel } from '../lib/taskProject'
 
 // Read-only task details — anyone can open a task and read everything; the
@@ -42,6 +42,11 @@ export default function TaskDetailModal({ task, onClose, onEdit, onMove }) {
             </div>
 
             <div className="text-sm text-gray-600 space-y-1.5">
+              {task.lead && (
+                <p className="flex items-center gap-2">
+                  <Star size={13} className="fill-amber-400 text-amber-500" /> Lead: <span className="font-semibold text-gray-800">{task.lead}</span>
+                </p>
+              )}
               <p className="flex items-center gap-2"><User size={13} className="text-gray-600" /> {assignee}</p>
               {task.dueDate && <p className="flex items-center gap-2"><Calendar size={13} className="text-gray-600" /> Due {task.dueDate}</p>}
               <p className="flex items-center gap-2">
