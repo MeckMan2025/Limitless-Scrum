@@ -10,10 +10,14 @@ import { supabase } from '../supabase'
 import NotificationBell from './NotificationBell'
 import { uploadImageFile } from '../lib/photos'
 import { HOME_TEAM_NUMBER } from '../data/team'
-import { HOME_WIDGETS, BACKGROUND_PRESETS, useHomeScreen, setWidgetHidden, setBackground, backgroundStyle } from '../lib/homeScreen'
+import { HOME_WIDGETS, BACKGROUND_PRESETS, useHomeScreen, setWidgetHidden, setBackground, backgroundStyle, homeEditRequested, clearHomeEditRequest } from '../lib/homeScreen'
+import { useTheme } from '../lib/theme'
 import { taskLabel } from '../lib/taskProject'
 import { useFeatures } from '../lib/features'
+import { todayKey } from '../lib/teamTime'
 import PollsCard from './PollsCard'
+import AnnouncementsCard from './AnnouncementsCard'
+import HomeNotifications from './HomeNotifications'
 
 const STATUS_STYLES = {
   pending: 'bg-yellow-100 text-yellow-700',
@@ -165,7 +169,11 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
   // What the team has hidden, and the background (lib/homeScreen.js). Leads
   // change both here, in edit mode.
   const { hidden = {}, background } = useHomeScreen()
-  const [editing, setEditing] = useState(false)
+  // Edit mode is opened from Settings ("Edit home screen"), which leaves a
+  // note for this page to pick up as it opens (lib/homeScreen.js).
+  const [editing, setEditing] = useState(() => canEditTeamSettings && homeEditRequested())
+  useEffect(() => { clearHomeEditRequest() }, [])
+  const { theme } = useTheme()
   const features = useFeatures()
 
   const [nextEvent, setNextEvent] = useState(null)
@@ -263,7 +271,7 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
 
   // Fetch next event + quote
   useEffect(() => {
-    const today = new Date().toISOString().split('T')[0]
+    const today = todayKey()
 
     fetch(`${supabaseUrl}/rest/v1/calendar_events?${SCOPE}&date_key=gte.${today}&order=date_key.asc&limit=1&select=*`, { headers })
       .then(res => res.ok ? res.json() : [])
@@ -401,7 +409,7 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
   return (
     <div className="flex-1 flex flex-col min-w-0">
       <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
-        <div className="px-4 py-3 ml-14 flex items-center justify-between text-gray-200">
+        <div className="px-4 py-3 flex items-center justify-between text-gray-200">
           <div>
             <h1 className="text-xl font-bold bg-gradient-to-r from-brand-gold-dark via-brand-silver-dark to-brand-silver-dark bg-clip-text text-transparent">
               Home Page
@@ -411,15 +419,6 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {canEditTeamSettings && !editing && (
-              <button
-                onClick={() => setEditing(true)}
-                title="Edit home screen"
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-gray-200 border border-white/20 hover:bg-white/10"
-              >
-                <Pencil size={13} /> <span className="hidden sm:inline">Edit home screen</span>
-              </button>
-            )}
             <NotificationBell />
           </div>
         </div>
@@ -427,13 +426,20 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
 
       <main
         className="flex-1 p-4 overflow-y-auto space-y-4"
-        style={backgroundStyle(background)}
+        style={backgroundStyle(background, theme)}
       >
         {editing && <BackgroundEditor background={background} onDone={() => setEditing(false)} />}
 
-        {/* Mini Week Calendar */}
+        {/* What you haven't read yet, spelled out (not just a number on the bell). */}
+        {features.notifications && !editing && !isGuest && <HomeNotifications />}
+
+        {/* Announcements from the leads, for everyone or for your position. */}
+        {features.announcements && !editing && <AnnouncementsCard />}
+
         {/* Polls: a feature switch of their own (on unless a lead turns it off). */}
         {features.polls && !editing && <PollsCard />}
+
+        {/* Mini Week Calendar */}
 
         <Widget id="week" hidden={hidden} editing={editing}>
         <div className="bg-white rounded-xl shadow-sm p-3">

@@ -10,6 +10,13 @@ import { ToastProvider } from './components/ToastProvider'
 import { isNative } from './utils/platform'
 import './index.css'
 import { installLocalDb } from './lib/localDb'
+import { installTeamTime } from './lib/teamTime'
+import { installTheme } from './lib/theme'
+
+// Every time the app prints is the team's (US Central), whatever the device says.
+installTeamTime()
+// Dark or light, before anything is drawn (lib/theme.js).
+installTheme()
 
 // No-account mode: every database call is answered from the browser.
 if (import.meta.env.VITE_DEMO === 'true') installLocalDb(import.meta.env.VITE_SUPABASE_URL)

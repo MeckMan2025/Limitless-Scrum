@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { onlyMyTeam, scopeQuery, stampStored } from '../lib/teamScope'
 import { restHeaders } from '../lib/restHeaders'
+import { todayKey } from '../lib/teamTime'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { triggerPush } from '../utils/pushHelper'
@@ -76,7 +77,7 @@ export function usePendingRequests({ type, boardId } = {}) {
           due_date: d.dueDate || '',
           status: d.status || 'todo',
           skills: d.skills || [],
-          created_at: new Date().toISOString().split('T')[0],
+          created_at: todayKey(),
         }
         await fetch(`${supabaseUrl}/rest/v1/tasks`, {
           method: 'POST', headers, body: JSON.stringify(task),

@@ -19,6 +19,10 @@ import { useToast } from '../components/ToastProvider'
 //     slept or the signal dropped goes missing;
 //   - sends optimistically: your message shows at once, under an id chosen
 //     here that the server keeps, and is marked if it fails;
+//   - sends one message to several people at once (sendMany): each gets it
+//     as their own direct message, in their own conversation with you;
+//   - deletes a conversation for you only (deleteConversation): the server
+//     hides those messages from you and leaves the other person's copy alone;
 //   - toasts "New message from <name>" (never the text) unless you are
 //     already looking at that thread, at most once every 20 seconds per sender.
 
@@ -41,7 +45,8 @@ const rest = (path, init = {}) => fetch(`${url}/rest/v1/${path}`, {
 
 const MessagesContext = createContext({
   enabled: false, messages: [], people: [], conversations: [], unreadTotal: 0,
-  personById: () => null, send: async () => {}, retry: () => {}, markRead: () => {}, setActiveThread: () => {},
+  personById: () => null, send: async () => {}, sendMany: async () => {}, retry: () => {}, markRead: () => {},
+  deleteConversation: async () => true, setActiveThread: () => {},
 })
 
 const byTime = (a, b) => String(a.created_at).localeCompare(String(b.created_at))
@@ -75,7 +80,9 @@ export function MessagesProvider({ children }) {
       const newest = rows[0]?.created_at || ''
       setById(prev => {
         const next = {}
-        for (const r of rows) next[r.id] = r
+        // `hidden` only exists in no-account mode, where the browser's own
+        // database stores the hide as a column (the server never sends it).
+        for (const r of rows) if (!r.hidden) next[r.id] = r
         for (const m of Object.values(prev)) {
           if (next[m.id]) continue
           // Our own sends still on their way or failed, and anything that came
@@ -93,7 +100,7 @@ export function MessagesProvider({ children }) {
       const res = await rest(`profiles?${storedTeamScope()}&select=id,display_name,avatar_url,authority_tier,function_tags`)
       if (!res.ok) return
       const rows = await res.json()
-      setPeople(rows.filter(p => p.id && p.display_name && canReceive(p)).sort((a, b) => a.display_name.localeCompare(b.display_name)))
+      setPeople(rows.filter(p => p.id && p.display_name && canReceive(p)).map(p => ({ ...p, function_tags: Array.isArray(p.function_tags) ? p.function_tags : [] })).sort((a, b) => a.display_name.localeCompare(b.display_name)))
     } catch { /* ignore */ }
   }, [enabled])
 
@@ -177,6 +184,33 @@ export function MessagesProvider({ children }) {
     await post(m)
   }, [enabled, me, post])
 
+  // The same text to several people: one direct message each.
+  const sendMany = useCallback(async (ids, text) => {
+    const to = [...new Set((ids || []).map(String))].filter(id => id && id !== me)
+    await Promise.all(to.map(id => send(id, text)))
+    return to.length
+  }, [me, send])
+
+  // Delete my side of the conversation with `other`. Gone here at once; the
+  // server hides each message from me (server/dm.js) and the other person
+  // keeps theirs. False if the server could not be told: the messages are
+  // loaded back.
+  const deleteConversation = useCallback(async (other) => {
+    if (!enabled || !other) return false
+    const them = String(other)
+    const mine = (m) => (String(m.sender_id) === me && String(m.recipient_id) === them) || (String(m.sender_id) === them && String(m.recipient_id) === me)
+    setById(prev => Object.fromEntries(Object.entries(prev).filter(([, m]) => !mine(m))))
+    const hide = (from, to) => rest(`direct_messages?sender_id=eq.${encodeURIComponent(from)}&recipient_id=eq.${encodeURIComponent(to)}`, {
+      method: 'PATCH', body: JSON.stringify({ hidden: true }), headers: { Prefer: 'return=minimal' },
+    })
+    try {
+      const done = await Promise.all([hide(me, them), hide(them, me)])
+      if (done.every(r => r.ok)) return true
+    } catch { /* offline */ }
+    load()
+    return false
+  }, [enabled, me, load])
+
   const retry = useCallback((id) => {
     const m = byIdRef.current[id]
     if (!m?.failed) return
@@ -221,9 +255,9 @@ export function MessagesProvider({ children }) {
     const unreadTotal = conversations.reduce((n, c) => n + c.unread, 0)
     return {
       enabled, me, messages, people: people.filter(p => String(p.id) !== me), conversations, unreadTotal,
-      personById, send, retry, markRead, setActiveThread,
+      personById, send, sendMany, retry, markRead, deleteConversation, setActiveThread,
     }
-  }, [byId, people, enabled, me, send, retry, markRead, setActiveThread])
+  }, [byId, people, enabled, me, send, sendMany, retry, markRead, deleteConversation, setActiveThread])
 
   return <MessagesContext.Provider value={value}>{children}</MessagesContext.Provider>
 }

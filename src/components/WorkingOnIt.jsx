@@ -57,7 +57,7 @@ export default function WorkingOnIt({ title }) {
   return (
     <div className="flex-1 flex flex-col min-w-0">
       <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
-        <div className="px-4 py-3 ml-14 flex items-center justify-between text-gray-200">
+        <div className="px-4 py-3 flex items-center justify-between text-gray-200">
           <div>
             <h1 className="text-xl font-bold bg-gradient-to-r from-brand-blue-dark via-brand-silver-dark to-brand-yellow-dark bg-clip-text text-transparent">
               {title}
@@ -80,7 +80,7 @@ export default function WorkingOnIt({ title }) {
             <Lightbulb size={15} className="text-brand-silver-dark" /> Have an idea for this page?
           </p>
           {sent ? (
-            <p className="text-sm text-green-600 font-medium py-2">Sent to the co-founders 💌</p>
+            <p className="text-sm text-green-600 font-medium py-2">Sent to the admins 💌</p>
           ) : (
             <div className="flex gap-1.5">
               <input

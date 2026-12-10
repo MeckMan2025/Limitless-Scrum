@@ -146,7 +146,7 @@ export default function AttendanceView({ onOpenSessions }) {
     return (
       <div className="flex-1 flex flex-col min-w-0">
         <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
-          <div className="px-4 py-3 ml-14 flex items-center justify-between text-gray-200">
+          <div className="px-4 py-3 flex items-center justify-between text-gray-200">
             <div>
               <h1 className="text-xl font-bold bg-gradient-to-r from-brand-blue-dark via-brand-silver-dark to-brand-yellow-dark bg-clip-text text-transparent">
                 Attendance
@@ -209,7 +209,7 @@ export default function AttendanceView({ onOpenSessions }) {
   return (
     <div className="flex-1 flex flex-col min-w-0">
       <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
-        <div className="px-4 py-3 ml-14 flex items-center justify-between text-gray-200">
+        <div className="px-4 py-3 flex items-center justify-between text-gray-200">
           <div>
             <h1 className="text-xl font-bold bg-gradient-to-r from-brand-blue-dark via-brand-silver-dark to-brand-yellow-dark bg-clip-text text-transparent">
               Attendance

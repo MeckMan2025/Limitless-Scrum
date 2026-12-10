@@ -192,10 +192,11 @@ export default function NotificationBell() {
           if (r) setAnchor({ top: r.bottom + 8, right: Math.max(8, window.innerWidth - r.right) })
           setOpen(prev => !prev)
         }}
-        className="relative p-2 rounded-lg hover:bg-brand-blue/30 transition-colors"
-        title="Notifications"
+        className={`relative p-2 rounded-lg transition-colors ${unreadCount > 0 ? 'bg-brand-blue/30 hover:bg-brand-blue/50' : 'hover:bg-brand-blue/30'}`}
+        title={unreadCount > 0 ? `${unreadCount} unread ${unreadCount === 1 ? 'notification' : 'notifications'}` : 'Notifications'}
+        aria-label={unreadCount > 0 ? `${unreadCount} unread ${unreadCount === 1 ? 'notification' : 'notifications'}` : 'Notifications'}
       >
-        <Bell size={20} className="text-gray-600" />
+        <Bell size={20} className="text-gray-200" />
         {unreadCount > 0 && (
           <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1">
             {unreadCount}

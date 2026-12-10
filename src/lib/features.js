@@ -14,6 +14,7 @@ import { teamDoc } from './teamDoc'
 export const FEATURES = [
   { key: 'boards', label: 'Scrum boards', desc: 'Boards, tasks and the Main view. Always on.', locked: true, tabs: ['tasks'] },
   { key: 'home', label: 'Home dashboard', desc: 'The home page with goals, quick links and your tasks.', tabs: ['home'] },
+  { key: 'announcements', label: 'Announcements', desc: 'Announcements on the home page. Leads post them for everyone or for chosen positions.', on: true },
   { key: 'polls', label: 'Polls', desc: 'Polls on the home page. Leads ask; everyone sees who voted for what.', on: true },
   { key: 'calendar', label: 'Calendar', desc: 'Team calendar and events.', tabs: ['calendar'] },
   { key: 'attendance', label: 'Attendance', desc: 'Check-ins and attendance records.', tabs: ['attendance'] },
@@ -42,7 +43,7 @@ export const FEATURES = [
 // and the account itself.
 const ALWAYS_TABS = ['settings', 'profile', 'user-management']
 
-// Off unless a feature says otherwise: the boards, What's New and Polls start on.
+// Off unless a feature says otherwise: the boards, What's New, Announcements, Polls and Messages start on.
 const DEFAULTS = Object.fromEntries(FEATURES.map(f => [f.key, !!(f.locked || f.on)]))
 const TAB_TO_FEATURE = Object.fromEntries(FEATURES.flatMap(f => (f.tabs || []).map(t => [t, f.key])))
 

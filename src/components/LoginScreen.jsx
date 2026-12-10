@@ -107,7 +107,7 @@ function LoginScreen({ sessionExpired, linkError, onBack }) {
     }
   }
 
-  const wrapper = 'min-h-screen bg-gradient-to-br from-[#0B0F1A] via-[#101B3A] to-[#0B0F1A] flex items-center justify-center'
+  const wrapper = 'min-h-screen app-page-bg flex items-center justify-center'
   const card = 'bg-white rounded-2xl shadow-xl p-8 w-80 space-y-5'
   const input = 'w-full px-4 py-3 border border-gray-400 rounded-xl focus:ring-2 focus:ring-brand-blue-ink focus:border-transparent text-center text-lg'
   const btn = 'w-full py-3 bg-brand-yellow hover:bg-brand-yellow-dark disabled:opacity-50 rounded-xl font-semibold text-brand-black transition-colors text-lg'

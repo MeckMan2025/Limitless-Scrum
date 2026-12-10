@@ -74,7 +74,7 @@ async function keepsAnAdmin(all, changed) {
   const after = all.map((p) => changed.get(String(p.id)) || p)
     .filter((p) => isHomeAdmin(p, emails.get(String(p.id)))).length
   return after === 0
-    ? deny('That would leave the team with no account admin (Co-Founder, Mentor, Coach or another lead role). Give someone else an admin role first.')
+    ? deny('That would leave the team with no account admin (Admin, Mentor, Coach or another lead role). Give someone else an admin role first.')
     : null
 }
 
@@ -94,11 +94,11 @@ function adminMay(who, target, next) {
     if ('team_number' in next && teamKey(next.team_number) !== who.team) return deny("You can only put people on your own team")
   }
   if (!who.isSenior) {
-    if (next.role === 'lead' && target?.role !== 'lead') return deny('Only a mentor, coach or co-founder can make someone a full lead')
+    if (next.role === 'lead' && target?.role !== 'lead') return deny('Only a mentor, coach or admin can make someone a full lead')
     if ('function_tags' in next) {
       const before = tagsOf(target), after = tagsOf(next)
       const moved = SENIOR_TAGS.filter((t) => before.includes(t) !== after.includes(t))
-      if (moved.length) return deny(`Only a mentor, coach or co-founder can give or remove ${moved.join(', ')}`)
+      if (moved.length) return deny(`Only a mentor, coach or admin can give or remove ${moved.join(', ')}`)
     }
   }
   return null

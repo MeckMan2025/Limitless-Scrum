@@ -1,10 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, MessageCircle, PenSquare, Send, Search, RotateCw } from 'lucide-react'
+import { ArrowLeft, MessageCircle, PenSquare, Send, Search, RotateCw, Trash2, Check, Users } from 'lucide-react'
 import { useMessages, MAX_BODY } from '../contexts/MessagesContext'
+import { useToast } from './ToastProvider'
+import { roleLabel } from '../data/orgRoles'
+import NotificationBell from './NotificationBell'
 
-// Direct messages: who you have talked to on the left, one conversation on
-// the right. On a phone it is one or the other. The messages themselves, and
-// keeping them live, are MessagesContext's.
+// Direct messages: the page's top bar, then who you have talked to on the
+// left and one conversation on the right. On a phone it is one or the other.
+// The messages themselves, and keeping them live, are MessagesContext's.
+//
+// A new message can go to several people at once, picked by name or by
+// position (everyone holding a role): each of them gets it as their own
+// direct message. A conversation can be deleted, for you only.
 
 function Avatar({ person, size = 'w-9 h-9' }) {
   const name = person?.display_name || '?'
@@ -36,25 +43,14 @@ const dayLabel = (iso) => {
   return d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })
 }
 
-function ConversationList({ conversations, personById, me, openId, onOpen, onNew }) {
+function ConversationList({ conversations, personById, me, openId, onOpen }) {
   return (
     <div className="flex flex-col min-h-0 h-full">
-      {/* pl-14: the app's menu button sits over this corner, as on other pages */}
-      <div className="flex items-center gap-2 pl-14 pr-3 py-3 border-b border-gray-100">
-        <h2 className="text-lg font-bold text-gray-700 flex-1">Messages</h2>
-        <button
-          onClick={onNew}
-          title="New message"
-          className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-brand-blue hover:bg-brand-blue-dark transition-colors text-xs font-semibold text-gray-700 shadow-sm"
-        >
-          <PenSquare size={14} /> New
-        </button>
-      </div>
       <div className="flex-1 overflow-y-auto">
         {conversations.length === 0 && (
           <div className="p-6 text-center text-sm text-gray-600">
             <MessageCircle size={28} className="mx-auto mb-2 text-gray-500" />
-            No messages yet. Start one with <b>New</b>.
+            No messages yet. Start one with <b>New message</b>.
           </div>
         )}
         {conversations.map(({ other, last, unread }) => {
@@ -95,45 +91,169 @@ function ConversationList({ conversations, personById, me, openId, onOpen, onNew
   )
 }
 
-function NewMessagePicker({ people, onPick, onCancel }) {
+// Positions that are account kinds, not jobs: nobody is messaged "as a Guest".
+const NOT_POSITIONS = ['Guest', 'Team']
+
+// Who a new message goes to: any mix of people and positions. A position is
+// everyone who holds that role right now, so the count beside it is how many
+// people it adds.
+function NewMessagePicker({ people, onSent, onOpen, onCancel }) {
+  const { sendMany } = useMessages()
+  const { addToast } = useToast()
   const [q, setQ] = useState('')
-  const shown = useMemo(() => {
-    const s = q.trim().toLowerCase()
-    return s ? people.filter(p => p.display_name.toLowerCase().includes(s)) : people
-  }, [people, q])
+  const [pickedPeople, setPickedPeople] = useState(() => new Set())
+  const [pickedRoles, setPickedRoles] = useState(() => new Set())
+  const [everyone, setEveryone] = useState(false)
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+
+  // Every position somebody holds, most-held first.
+  const roles = useMemo(() => {
+    const count = {}
+    for (const p of people) for (const t of p.function_tags || []) if (!NOT_POSITIONS.includes(t)) count[t] = (count[t] || 0) + 1
+    return Object.entries(count).map(([tag, n]) => ({ tag, n, label: roleLabel(tag) })).sort((a, b) => b.n - a.n || a.label.localeCompare(b.label))
+  }, [people])
+
+  const s = q.trim().toLowerCase()
+  const shownPeople = s ? people.filter(p => p.display_name.toLowerCase().includes(s)) : people
+  const shownRoles = s ? roles.filter(r => r.label.toLowerCase().includes(s)) : roles
+
+  // Everyone the message will reach, each person once.
+  const recipients = useMemo(() => {
+    if (everyone) return people
+    return people.filter(p => pickedPeople.has(String(p.id)) || (p.function_tags || []).some(t => pickedRoles.has(t)))
+  }, [people, everyone, pickedPeople, pickedRoles])
+
+  const toggle = (set, setter, key) => {
+    const next = new Set(set)
+    if (next.has(key)) next.delete(key); else next.add(key)
+    setter(next)
+  }
+  const over = text.length > MAX_BODY
+  const ready = recipients.length > 0 && text.trim() && !over && !sending
+  const submit = async () => {
+    if (!ready) return
+    setSending(true)
+    const n = await sendMany(recipients.map(p => p.id), text)
+    setSending(false)
+    if (n === 1) return onOpen(recipients[0].id)
+    addToast(`Sent to ${n} people. Each has it as their own message.`, 'success')
+    onSent()
+  }
+
+  const Row = ({ on, onClick, children }) => (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={on}
+      onClick={onClick}
+      className={`w-full flex items-center gap-3 px-3 py-2 text-left transition-colors ${on ? 'bg-brand-blue/25' : 'hover:bg-brand-blue/15'}`}
+    >
+      <span className={`w-5 h-5 shrink-0 rounded-md border-2 flex items-center justify-center ${on ? 'bg-brand-blue-dark border-brand-blue-dark' : 'border-gray-300'}`}>
+        {on && <Check size={13} className="text-white" />}
+      </span>
+      {children}
+    </button>
+  )
+  const heading = 'px-3 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-gray-500'
+
   return (
     <div className="flex flex-col min-h-0 h-full">
-      <div className="flex items-center gap-2 pl-14 pr-3 py-3 border-b border-gray-100">
-        <button onClick={onCancel} title="Back" className="p-1.5 rounded-lg text-gray-500 hover:bg-white/60"><ArrowLeft size={18} /></button>
+      <div className="flex items-center gap-2 px-3 py-3 border-b border-gray-100">
+        <button onClick={onCancel} title="Back" aria-label="Back" className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100"><ArrowLeft size={18} /></button>
         <h2 className="text-lg font-bold text-gray-700 flex-1">New message</h2>
       </div>
-      <div className="p-3">
-        <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white/80 border border-gray-100">
+      <div className="p-3 pb-0">
+        <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white/80 border border-gray-200">
           <Search size={14} className="text-gray-400" />
           <input
             autoFocus
             value={q}
             onChange={e => setQ(e.target.value)}
-            placeholder="Find a teammate"
+            placeholder="Find a teammate or a position"
             className="flex-1 bg-transparent outline-none text-sm text-gray-700 placeholder:text-gray-400"
           />
         </div>
+        <p className="text-[11px] text-gray-600 mt-1.5">Tick everyone it should go to. Each person gets it as their own direct message.</p>
       </div>
       <div className="flex-1 overflow-y-auto">
-        {shown.map(p => (
-          <button key={p.id} onClick={() => onPick(p.id)} className="w-full flex items-center gap-3 px-3 py-2 text-left hover:bg-brand-blue/15 transition-colors">
-            <Avatar person={p} size="w-8 h-8" />
-            <span className="truncate text-sm font-semibold text-gray-700">{p.display_name}</span>
-          </button>
+        {!s && people.length > 1 && (
+          <Row on={everyone} onClick={() => setEveryone(v => !v)}>
+            <Users size={16} className="text-brand-blue-ink shrink-0" />
+            <span className="truncate flex-1 text-sm font-semibold text-gray-700">Everyone</span>
+            <span className="text-xs text-gray-600 shrink-0">{people.length}</span>
+          </Row>
+        )}
+        {shownRoles.length > 0 && <p className={heading}>Positions</p>}
+        {shownRoles.map(r => (
+          <Row key={r.tag} on={everyone || pickedRoles.has(r.tag)} onClick={() => toggle(pickedRoles, setPickedRoles, r.tag)}>
+            <span className="truncate flex-1 text-sm font-semibold text-gray-700">{r.label}</span>
+            <span className="text-xs text-gray-600 shrink-0">{r.n}</span>
+          </Row>
         ))}
-        {shown.length === 0 && <p className="p-6 text-center text-sm text-gray-600">Nobody by that name.</p>}
+        {shownPeople.length > 0 && <p className={heading}>People</p>}
+        {shownPeople.map(p => {
+          const viaRole = everyone || (p.function_tags || []).some(t => pickedRoles.has(t))
+          return (
+            <Row key={p.id} on={viaRole || pickedPeople.has(String(p.id))} onClick={() => toggle(pickedPeople, setPickedPeople, String(p.id))}>
+              <Avatar person={p} size="w-8 h-8" />
+              <span className="truncate text-sm font-semibold text-gray-700">{p.display_name}</span>
+            </Row>
+          )
+        })}
+        {shownPeople.length === 0 && shownRoles.length === 0 && <p className="p-6 text-center text-sm text-gray-600">Nobody by that name.</p>}
+      </div>
+
+      <div className="border-t border-gray-100 p-2.5 space-y-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <p className="flex-1 min-w-0 truncate text-xs font-semibold text-gray-700">
+            {recipients.length === 0 ? 'Nobody picked yet'
+              : recipients.length <= 3 ? `To ${recipients.map(p => p.display_name).join(', ')}`
+              : `To ${recipients.length} people`}
+          </p>
+          {recipients.length === 1 && (
+            <button onClick={() => onOpen(recipients[0].id)} className="shrink-0 text-xs font-semibold text-brand-blue-ink hover:underline">Open conversation</button>
+          )}
+        </div>
+        <div className="flex items-end gap-2">
+          <textarea
+            value={text}
+            onChange={e => setText(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() }
+            }}
+            rows={1}
+            placeholder="Message"
+            aria-label="Message"
+            className="flex-1 resize-none max-h-32 min-h-[40px] px-3 py-2 rounded-xl bg-white/80 border border-gray-200 text-sm text-gray-700 placeholder:text-gray-400 outline-none focus:border-brand-blue"
+            style={{ fieldSizing: 'content' }}
+          />
+          <button
+            onClick={submit}
+            disabled={!ready}
+            title={recipients.length > 1 ? `Send to ${recipients.length} people` : 'Send'}
+            aria-label={recipients.length > 1 ? `Send to ${recipients.length} people` : 'Send'}
+            className="h-10 w-10 shrink-0 rounded-xl bg-brand-yellow hover:bg-brand-yellow-dark disabled:opacity-40 disabled:hover:bg-brand-yellow flex items-center justify-center text-brand-black shadow-sm transition-colors"
+          >
+            <Send size={16} />
+          </button>
+        </div>
+        {over && <p className="text-[11px] text-right text-red-500 font-semibold">{text.length} / {MAX_BODY}</p>}
       </div>
     </div>
   )
 }
 
-function Thread({ other, onBack }) {
-  const { messages, me, personById, send, retry, markRead, setActiveThread } = useMessages()
+function Thread({ other, onBack, onDeleted }) {
+  const { messages, me, personById, send, retry, markRead, deleteConversation, setActiveThread } = useMessages()
+  const { addToast } = useToast()
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const remove = async () => {
+    setConfirmDelete(false)
+    onDeleted()
+    const ok = await deleteConversation(other)
+    addToast(ok ? 'Conversation deleted' : "Couldn't delete that conversation. Try again.", ok ? 'success' : 'error')
+  }
   const person = personById(other)
   const [text, setText] = useState('')
   const endRef = useRef(null)
@@ -166,12 +286,27 @@ function Thread({ other, onBack }) {
   let lastDay = null
   return (
     <div className="flex flex-col min-w-0 min-h-0 h-full">
-      {/* On a phone the thread fills the screen, under the menu button */}
-      <div className="flex items-center gap-3 pl-14 md:pl-3 pr-3 py-2.5 border-b border-gray-100 min-w-0">
-        <button onClick={onBack} title="All messages" className="md:hidden p-1.5 rounded-lg text-gray-500 hover:bg-white/60"><ArrowLeft size={18} /></button>
+      <div className="flex items-center gap-3 pl-3 pr-3 py-2.5 border-b border-gray-100 min-w-0">
+        <button onClick={onBack} title="All messages" aria-label="All messages" className="md:hidden p-1.5 rounded-lg text-gray-500 hover:bg-gray-100"><ArrowLeft size={18} /></button>
         <Avatar person={person} />
-        <h3 className="font-bold text-gray-700 truncate">{person?.display_name || 'Former teammate'}</h3>
+        <h3 className="font-bold text-gray-700 truncate flex-1 min-w-0">{person?.display_name || 'Former teammate'}</h3>
+        {thread.length > 0 && !confirmDelete && (
+          <button onClick={() => setConfirmDelete(true)} title="Delete conversation" aria-label="Delete conversation" className="shrink-0 p-2 rounded-lg text-gray-500 hover:text-red-600 hover:bg-red-50 transition-colors">
+            <Trash2 size={16} />
+          </button>
+        )}
       </div>
+      {/* Asked in the page, not a browser dialog. Deleting is for this person
+          only: the other keeps their copy (server/dm.js). */}
+      {confirmDelete && (
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-red-200 bg-red-50" role="alertdialog" aria-label="Delete conversation">
+          <p className="flex-1 min-w-[12rem] text-xs text-red-800">
+            Delete this conversation? It is removed for you and can't be brought back. {person?.display_name || 'The other person'} keeps their copy.
+          </p>
+          <button onClick={remove} className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-red-700 hover:bg-red-800">Delete</button>
+          <button onClick={() => setConfirmDelete(false)} className="px-3 py-1.5 rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-100">Keep</button>
+        </div>
+      )}
 
       <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-3 py-3 space-y-1.5">
         {thread.length === 0 && <p className="text-center text-sm text-gray-600 py-6">Say hello to {person?.display_name || 'them'}.</p>}
@@ -254,23 +389,46 @@ export default function MessagesView() {
     // held to the screen's height here: the list and the thread scroll inside
     // themselves, and the thread's header and the message box stay in view.
     // 100dvh follows a phone's browser bars as they come and go.
-    <div className="flex-1 min-w-0 h-[100dvh] min-h-0 flex flex-col p-2 sm:p-4">
-      {/* bg-white/90: opaque enough that grey text reads over the dark page */}
-      <div className="flex-1 min-h-0 flex rounded-2xl overflow-hidden border-2 border-gray-100 bg-white/90 shadow-sm">
-        <div className={`${openId ? 'hidden md:flex' : 'flex'} flex-col w-full md:w-80 md:shrink-0 md:border-r border-gray-100 min-w-0 min-h-0`}>
-          {picking
-            ? <NewMessagePicker people={people} onPick={open} onCancel={() => setPicking(false)} />
-            : <ConversationList conversations={conversations} personById={personById} me={me} openId={openId} onOpen={open} onNew={() => setPicking(true)} />}
+    <div className="flex-1 min-w-0 h-[100dvh] min-h-0 flex flex-col">
+      {/* The same top bar as every other page. */}
+      <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 shrink-0">
+        <div className="px-4 py-3 flex items-center justify-between gap-3 text-gray-200">
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold bg-gradient-to-r from-brand-blue-dark via-brand-silver-dark to-brand-yellow-dark bg-clip-text text-transparent">
+              Messages
+            </h1>
+            <p className="text-sm text-gray-300 truncate">Direct messages with your teammates</p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <NotificationBell />
+            <button
+              onClick={() => { setPicking(true); setOpenId(null) }}
+              className="flex items-center gap-2 px-3 md:px-4 py-2 bg-brand-yellow hover:bg-brand-yellow-dark text-brand-black font-semibold rounded-lg transition-colors"
+            >
+              <PenSquare size={18} />
+              <span className="hidden sm:inline">New message</span>
+            </button>
+          </div>
         </div>
-        <div className={`${openId ? 'flex' : 'hidden md:flex'} flex-col flex-1 min-w-0 min-h-0`}>
-          {openId
-            ? <Thread key={openId} other={openId} onBack={() => setOpenId(null)} />
-            : (
-              <div className="flex-1 flex flex-col items-center justify-center text-gray-600 text-sm gap-2">
-                <MessageCircle size={32} className="text-gray-500" />
-                Pick a conversation, or start a new one.
-              </div>
-            )}
+      </header>
+
+      <div className="flex-1 min-h-0 flex flex-col p-2 sm:p-4">
+        <div className="flex-1 min-h-0 flex rounded-2xl overflow-hidden border border-gray-200 bg-white shadow-sm">
+          <div className={`${openId ? 'hidden md:flex' : 'flex'} flex-col w-full md:w-80 md:shrink-0 md:border-r border-gray-100 min-w-0 min-h-0`}>
+            {picking
+              ? <NewMessagePicker people={people} onOpen={open} onSent={() => setPicking(false)} onCancel={() => setPicking(false)} />
+              : <ConversationList conversations={conversations} personById={personById} me={me} openId={openId} onOpen={open} />}
+          </div>
+          <div className={`${openId ? 'flex' : 'hidden md:flex'} flex-col flex-1 min-w-0 min-h-0`}>
+            {openId
+              ? <Thread key={openId} other={openId} onBack={() => setOpenId(null)} onDeleted={() => setOpenId(null)} />
+              : (
+                <div className="flex-1 flex flex-col items-center justify-center text-gray-600 text-sm gap-2">
+                  <MessageCircle size={32} className="text-gray-500" />
+                  Pick a conversation, or start a new one.
+                </div>
+              )}
+          </div>
         </div>
       </div>
     </div>

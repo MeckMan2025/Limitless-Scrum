@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { restHeaders } from '../lib/restHeaders'
-import { Settings, Bell, Lock, Sparkles, LayoutGrid } from 'lucide-react'
+import { Settings, Bell, Lock, Sparkles, LayoutGrid, SunMoon, Sun, Moon, Monitor, Pencil } from 'lucide-react'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { usePushNotifications } from '../hooks/usePushNotifications'
@@ -9,8 +9,10 @@ import { ChangelogModal } from './ChangelogPopup'
 import { LATEST_VERSION } from '../data/changelog'
 import { FEATURES, useFeatures, setFeature, useFeaturesStatus } from '../lib/features'
 import { usePermissions } from '../hooks/usePermissions'
+import { THEME_CHOICES, useTheme, setThemeChoice } from '../lib/theme'
+import { requestHomeEdit } from '../lib/homeScreen'
 
-export default function SettingsView() {
+export default function SettingsView({ onTabChange }) {
   const { user } = useUser()
   const features = useFeatures()
   // The switches are the whole team's, so leads flip them: ours, not a
@@ -26,6 +28,7 @@ export default function SettingsView() {
   }
   const { isSupported: pushSupported, isSubscribed: pushSubscribed, permission: pushPermission, subscribe: pushSubscribe, unsubscribe: pushUnsubscribe } = usePushNotifications()
   const [showChangelog, setShowChangelog] = useState(false)
+  const { choice: themeChoice } = useTheme()
   const [notifPrefs, setNotifPrefs] = useState({ enabled: true, calendar: true, chat: true })
   const [pushBusy, setPushBusy] = useState(false)
   const [pushError, setPushError] = useState('')
@@ -72,11 +75,57 @@ export default function SettingsView() {
   }, [notifPrefs, user])
 
   return (
-    <div className="max-w-2xl mx-auto p-4 pl-14 md:pl-4 space-y-4">
+    <div className="max-w-2xl mx-auto p-4 space-y-4">
       <h2 className="text-xl font-bold text-gray-100 flex items-center gap-2">
         <Settings size={22} className="text-brand-silver" />
         Settings
       </h2>
+
+      {/* ─── Appearance ─── */}
+      <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
+        <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
+          <SunMoon size={16} className="text-brand-blue-ink" />
+          Appearance
+        </h3>
+        <p className="text-xs text-gray-600 mb-3">Dark or light, for the whole app on this device.</p>
+        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Theme">
+          {THEME_CHOICES.map(({ key, label }) => {
+            const Icon = key === 'dark' ? Moon : key === 'light' ? Sun : Monitor
+            const on = themeChoice === key
+            return (
+              <button
+                key={key}
+                role="radio"
+                aria-checked={on}
+                onClick={() => setThemeChoice(key)}
+                className={`flex flex-col items-center gap-1.5 py-3 rounded-xl border-2 text-sm font-semibold transition-colors ${
+                  on ? 'border-brand-blue-dark bg-brand-blue/20 text-gray-800' : 'border-gray-200 text-gray-600 hover:bg-gray-50'
+                }`}
+              >
+                <Icon size={18} />
+                {label}
+              </button>
+            )
+          })}
+        </div>
+      </section>
+
+      {/* ─── Home screen ─── The edit button used to sit on Home's own top bar. */}
+      {canSwitch && features.home && (
+        <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
+          <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
+            <Pencil size={16} className="text-brand-blue-ink" />
+            Home screen
+          </h3>
+          <p className="text-xs text-gray-600 mb-3">Choose the background and which parts of the home page show. This changes it for everyone on the team.</p>
+          <button
+            onClick={() => { requestHomeEdit(); onTabChange?.('home') }}
+            className="px-4 py-2 rounded-lg text-sm font-semibold text-brand-black bg-brand-yellow hover:bg-brand-yellow-dark transition-colors"
+          >
+            Edit home screen
+          </button>
+        </section>
+      )}
 
       {/* ─── Features ─── */}
       {/* The Scrum boards are the app; everything else is switched on here. */}

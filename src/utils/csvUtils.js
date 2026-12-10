@@ -1,4 +1,5 @@
 import Papa from 'papaparse'
+import { todayKey } from '../lib/teamTime'
 
 export const loadTasksFromCSV = async () => {
   try {
@@ -57,4 +58,4 @@ export const downloadRowsCSV = (rows, filename) => {
 
 // A file name that sorts by date and says what it came from.
 export const csvName = (label) =>
-  `${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${new Date().toISOString().slice(0, 10)}.csv`
+  `${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${todayKey()}.csv`

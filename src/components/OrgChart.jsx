@@ -274,8 +274,7 @@ function TeamLeadBox({ people, onClick }) {
   return (
     <div className="flex justify-center mb-4">
       <div
-        className="rounded-2xl shadow-sm border-2 border-pink-300 p-4 text-center w-full max-w-md"
-        style={{ background: 'linear-gradient(140deg, #fce7f3 0%, #fff7ed 100%)' }}
+        className="org-wash-lead rounded-2xl shadow-sm border-2 border-pink-300 p-4 text-center w-full max-w-md"
         title={TEAM_LEAD_ROLE.desc}
       >
         <div className="flex items-center justify-center gap-2 mb-1">
@@ -300,8 +299,7 @@ function ProjectManagerNote({ people, onClick }) {
   return (
     <div className="flex justify-center mt-6">
       <div
-        className="rounded-2xl shadow-sm border border-white/60 p-5 text-center w-full max-w-md"
-        style={{ background: 'linear-gradient(140deg, #dbeafe 0%, #fce7f3 55%, #ffedd5 100%)' }}
+        className="org-wash-drive rounded-2xl shadow-sm border border-white/60 p-5 text-center w-full max-w-md"
       >
         <div className="flex items-center justify-center gap-2 mb-3">
           <ClipboardList size={18} className="text-pink-600" />
@@ -397,7 +395,7 @@ function OrgChart({ onViewProfile }) {
   return (
     <div className="flex-1 flex flex-col min-w-0">
       <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
-        <div className="px-4 py-4 pl-14 flex items-center justify-between text-gray-200">
+        <div className="px-4 py-4 flex items-center justify-between text-gray-200">
           <div>
             <h1 className="text-xl md:text-2xl font-bold bg-gradient-to-r from-brand-blue-dark via-brand-silver-dark to-brand-yellow-dark bg-clip-text text-transparent flex items-center gap-2">
               <Users size={22} className="text-brand-yellow-dark" />

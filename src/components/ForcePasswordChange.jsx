@@ -29,7 +29,7 @@ export default function ForcePasswordChange({ updatePassword }) {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#0B0F1A] via-[#101B3A] to-[#0B0F1A] flex items-center justify-center">
+    <div className="min-h-screen app-page-bg flex items-center justify-center">
       <form onSubmit={handleSubmit} className="relative bg-white/90 backdrop-blur-sm rounded-2xl shadow-xl p-8 w-80 space-y-5">
         <button
           type="button"

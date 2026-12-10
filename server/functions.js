@@ -59,7 +59,7 @@ async function refuseTarget(who, userId, verb) {
   const tags = target?.function_tags || []
   const controls = (await readTable(pool, 'team_accounts')).some((r) => String(r.user_id) === String(userId))
   const isProtected = target?.role === 'lead' || tags.includes('Team') || tags.some((t) => ADMIN_TAGS.includes(t)) || controls
-  return isProtected ? `Only a mentor, coach or co-founder can ${verb} a lead's or a team's account` : null
+  return isProtected ? `Only a mentor, coach or admin can ${verb} a lead's or a team's account` : null
 }
 
 // Write one profile row and tell everyone listening.

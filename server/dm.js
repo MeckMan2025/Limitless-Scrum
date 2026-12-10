@@ -14,14 +14,22 @@
 //            that exists, on your team.
 //   update   only read_at, and only by the recipient. The server sets it to
 //            now; it cannot be cleared or back-dated.
-//   delete   only by the sender.
+//   hide     either of the two may hide a message from themselves, with a
+//            PATCH of exactly { hidden: true }: that is "delete this
+//            conversation" in the app. It is gone for them (reads, writes and
+//            live updates alike) and untouched for the other person, who is
+//            never told. Once both have hidden it, the row is deleted.
+//   delete   only by the sender, and for both people.
 //   live     a change goes only to the sockets of its sender and recipient.
 //
 // A refused write is answered the way PostgREST would: 400 23514 for input
 // that breaks a rule of the table, 403 42501 for a write you are not allowed.
 //
 // Rows: { id, sender_id, recipient_id, body, created_at, read_at }. The ids are
-// auth user ids, the same as profiles.id.
+// auth user ids, the same as profiles.id. A stored row may also carry
+// hidden_for: the ids of those who hid it. That never leaves the server: rows
+// handed to rest.js and realtime.js hold it under a symbol (HIDDEN), which no
+// filter can name and JSON does not print, and toStore() puts it back in.
 
 import { readTable } from './db.js'
 import { parsePrefer } from './restWrite.js'
@@ -47,10 +55,31 @@ const teamKey = (t) => {
   return s === '' || s === HOME_TEAM_NUMBER ? null : s
 }
 
+const HIDDEN = Symbol('hidden_for')
+const hiddenFor = (row) => (Array.isArray(row?.[HIDDEN]) ? row[HIDDEN] : [])
+// A stored row as the rest of the server holds it: the table's columns, with
+// who hid it out of sight.
+const fromStore = (data) => {
+  const row = pick(data)
+  const hidden = Array.isArray(data.hidden_for) ? data.hidden_for.map(String) : []
+  if (hidden.length) row[HIDDEN] = hidden
+  return row
+}
+// The row to write to the database.
+export const toStore = (row) => {
+  const hidden = hiddenFor(row)
+  return hidden.length ? { ...pick(row), hidden_for: hidden } : pick(row)
+}
+// True once everyone the message belongs to has hidden it: delete it instead.
+export const hiddenForAll = (row) => {
+  const hidden = hiddenFor(row)
+  return hidden.includes(String(row.sender_id)) && hidden.includes(String(row.recipient_id))
+}
+
 // May this signed-in person see this message (live or by reading)?
 export function canSee(claims, row) {
   const id = me(claims)
-  return !!id && !!row && (String(row.sender_id) === id || String(row.recipient_id) === id)
+  return !!id && !!row && (String(row.sender_id) === id || String(row.recipient_id) === id) && !hiddenFor(row).includes(id)
 }
 
 // Every message the caller is part of. Narrowed in PostgreSQL, so nobody
@@ -62,7 +91,7 @@ export async function visibleRows(db, claims) {
     `select data from rows where tbl = $1 and (data->>'sender_id' = $2 or data->>'recipient_id' = $2)`,
     [DM_TABLE, id],
   )
-  return rows.map((r) => r.data)
+  return rows.map((r) => fromStore(r.data)).filter((r) => !hiddenFor(r).includes(id))
 }
 
 // Refuse what a write can never do on this table, before any row is touched.
@@ -114,10 +143,20 @@ export async function newMessage(db, input, claims, now) {
 export function updatedMessage(row, patch, claims, now) {
   const keys = Object.keys(patch || {}).filter((k) => k !== 'updated_at')
   if (!keys.length) return row
+  // Hide it from the caller: exactly { hidden: true }, by either of the two.
+  // (Only someone who can see the row gets this far: visibleRows.)
+  if (keys.length === 1 && keys[0] === 'hidden') {
+    if (patch.hidden !== true) throw invalid('hidden can only be set to true')
+    const hidden = { ...row }
+    hidden[HIDDEN] = [...new Set([...hiddenFor(row), me(claims)])]
+    return hidden
+  }
   if (keys.some((k) => k !== 'read_at')) throw forbidden('Only read_at can be changed on a direct message')
   if (String(row.recipient_id) !== me(claims)) throw forbidden('Only the recipient can mark a message read')
   if (row.read_at) return row
-  return pick({ ...row, read_at: now })
+  const read = pick({ ...row, read_at: now })
+  if (hiddenFor(row).length) read[HIDDEN] = hiddenFor(row)
+  return read
 }
 
 // Whether the caller may delete this (visible) row; throws if not.

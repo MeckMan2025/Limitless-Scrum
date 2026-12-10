@@ -92,7 +92,7 @@ test("a PM can't give or take senior roles on invitations (403)", async () => {
   assert.equal((await invites(pm, 'PATCH', `?id=eq.${mentorInvite}`, { body: { role: 'member' } })).status, 403, 'taking Mentor away')
   assert.equal((await invites(pm, 'DELETE', `?id=eq.${mentorInvite}`)).status, 403, 'deleting a Mentor invitation')
   const msg = (await invites(pm, 'POST', '', { body: { email: 'coachy@example.org', role: 'Coach' } })).body.message
-  assert.match(msg, /Only a mentor, coach or co-founder can give or remove Coach/)
+  assert.match(msg, /Only a mentor, coach or admin can give or remove Coach/)
   assert.equal((await rpc('x@example.org')).body, 'member')
   assert.equal((await rpc('coachy@example.org')).body, null)
 })

@@ -170,7 +170,7 @@ test('senior tags: only Co-Founders, Mentors and Coaches give or remove them, on
     })()],
   ]) {
     assert.equal(r.status, 403, why)
-    assert.match(r.body.message, /Only a mentor, coach or co-founder can give or remove/, why)
+    assert.match(r.body.message, /Only a mentor, coach or admin can give or remove/, why)
   }
   assert.deepEqual((await get(pm, pm.id)).function_tags, ['Project Manager'])
   assert.equal((await patch(pm, member.id, { function_tags: ['Programming', 'Finance'] })).status, 200, 'other tags are fine')
