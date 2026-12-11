@@ -11,6 +11,7 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { start } from './test-harness.mjs'
+import WebSocket from 'ws'
 
 let h, agentKey
 const P = {}
@@ -69,7 +70,7 @@ test('only approvers are told they can approve; a Co-Founder is not one by role'
   assert.equal((await h.api('POST', '/functions/v1/suggestion-plan', { body: { action: 'me' } })).status, 401)
 })
 
-test('plans are readable by everyone signed in and writable by nobody through REST', async () => {
+test('plans are readable by our team and writable by nobody through REST', async () => {
   await suggestion('s-rest')
   await readyPlan('s-rest')
   const read = await h.rest(P.ben.token, 'GET', '/suggestion_plans?id=eq.s-rest')
@@ -194,4 +195,38 @@ test('an approver asks for a plan for an older approved idea; plan-approver add 
   assert.deepEqual((await agent('GET', '/approvers')).body.sort(), [APPROVER, 'everett@example.org'])
   h.cli('plan-approver', 'remove', 'everett@example.org')
   assert.equal((await act('ev', 'me')).body.canApprove, false)
+})
+
+test("plans are our own team's: a visiting team reads none and hears none", async () => {
+  // A visiting team's lead, and a team login whose profile lacks its team.
+  assert.equal((await h.rest(P.lead.token, 'POST', '/approved_emails', { body: { email: 'vic@example.org', role: 'Team Lead', team_number: '1234' } })).status, 201)
+  const s = await h.api('POST', '/auth/v1/signup', { body: { email: 'vic@example.org', password: 'test-password-1' } })
+  P.vic = { token: s.body.access_token, id: s.body.user.id }
+  assert.equal((await h.rest(P.vic.token, 'POST', '/profiles', { body: { id: P.vic.id, display_name: 'Vic Visitor' } })).status, 201)
+  const tl = await h.signup('team1234@teams.radical', 'Team')
+  assert.equal((await h.rest(tl.token, 'POST', '/profiles', { body: { id: tl.id, display_name: 'Team 1234' } })).status, 201)
+
+  const heard = { vic: [], tl: [], ben: [] }
+  const sockets = []
+  for (const [k, token] of [['vic', P.vic.token], ['tl', tl.token], ['ben', P.ben.token]]) {
+    const ws = new WebSocket(`${h.base.replace(/^http/, 'ws')}/api/realtime/v1/websocket?apikey=anon&vsn=1.0.0`)
+    await new Promise((r, j) => { ws.on('open', r); ws.on('error', j) })
+    ws.on('message', (d) => { const m = JSON.parse(d); if (m.event === 'postgres_changes') heard[k].push(m.payload?.data?.table) })
+    ws.send(JSON.stringify({ topic: `realtime:plans-${k}`, event: 'phx_join', ref: '1', join_ref: '1', payload: { config: { postgres_changes: [{ event: '*', schema: 'public', table: 'suggestion_plans' }] }, access_token: token } }))
+    sockets.push(ws)
+  }
+  await new Promise((r) => setTimeout(r, 500))
+  await suggestion('s-ours')
+  await readyPlan('s-ours')
+  await new Promise((r) => setTimeout(r, 800))
+
+  for (const [who, token] of [['the visitor', P.vic.token], ['the team login', tl.token]]) {
+    assert.deepEqual((await h.rest(token, 'GET', '/suggestion_plans?select=*')).body, [], `${who}: the list`)
+    assert.deepEqual((await h.rest(token, 'GET', '/suggestion_plans?id=eq.s-ours&select=*')).body, [], `${who}: by id`)
+  }
+  assert.equal(heard.vic.length, 0, 'the visitor hears no plan')
+  assert.equal(heard.tl.length, 0, 'the team login hears no plan')
+  assert.ok(heard.ben.length >= 1, 'our member hears it')
+  assert.equal((await h.rest(P.ben.token, 'GET', '/suggestion_plans?id=eq.s-ours')).body[0]?.status, 'plan_ready', 'and reads it')
+  for (const ws of sockets) ws.close()
 })

@@ -23,6 +23,10 @@ import { pool, readTable } from './db.js'
 export const TEAM_COLUMN = {
   tasks: 'owner_team', suggestions: 'team_number', requests: 'team_number',
   attendance_sessions: 'team_number', attendance_records: 'team_number',
+  // Plans for our approved ideas (planRules.js) are our own: the rows carry
+  // no team, so they read as home's, and only our team reads them, over REST
+  // and realtime. Writes stay planRules.js's (guardPlans refuses REST writes).
+  suggestion_plans: 'team_number',
 }
 
 // Seen across every team by a home-team member holding this tag: suggestions

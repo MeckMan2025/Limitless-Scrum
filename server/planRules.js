@@ -24,7 +24,8 @@
 //   needs_attention     the agent              retry -> the step that failed, or rejected (approver)
 //   live, closed, rejected                     final
 //
-// Anyone signed in may read the plans (the team sees where their idea is). Only
+// Our own team may read the plans (the team sees where their idea is);
+// visiting teams never (teamScope.js). Only
 // these two doors write them: an approver's buttons (handlePlanAction, at
 // /functions/v1/suggestion-plan) and the agent's data key (agentPlans, at
 // /agent/v1/plans). Plain REST writes are refused, so nobody can approve a plan
