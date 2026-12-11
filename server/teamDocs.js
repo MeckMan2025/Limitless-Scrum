@@ -37,7 +37,7 @@ import { callerScope, docTeam } from './teamScope.js'
 const TABLE = 'scouting_schedule'
 
 // The roles with a dashboard: DASHBOARD_ROLES in src/data/roleTrackers.js.
-const DASHBOARD_ROLES = ['Communications', 'Finance', 'Outreach', 'CAD', 'Assembly/Building', 'Wiring', 'Programming', 'Scouting']
+const DASHBOARD_ROLES = ['Communications', 'Finance', 'Outreach', 'CAD', 'Manufacturing', 'Assembly/Building', 'Wiring', 'Programming', 'Scouting']
 
 const tagsOf = (p) => (Array.isArray(p?.function_tags) ? p.function_tags : [])
 const isLead = (p) => p.role === 'lead' || tagsOf(p).some((t) => LEAD_TAGS.includes(t))
@@ -54,7 +54,7 @@ const WRITERS = {
   comms_board: holds('Communications'),
   // TODO: add 'Pit Crew' and the drive roles once the FRC role catalog
   // (src/data/orgRoles.js on feature-frc-people) is on main.
-  robot_status: holds('CAD', 'Assembly/Building', 'Wiring'),
+  robot_status: holds('CAD', 'Manufacturing', 'Assembly/Building', 'Wiring'),
   software_status: holds('Programming'),
   // Anyone with a dashboard role; which trackers they may touch is checked
   // item by item (trackersRefusal).

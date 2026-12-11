@@ -9,7 +9,7 @@ import { start } from './test-harness.mjs'
 import { mergePatch, diffPatch } from '../src/lib/mergePatch.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 
-let captain, h, lead, pm, member, visitor, finance, cad, guest, cf2
+let captain, h, lead, pm, member, visitor, finance, cad, mfg, guest, cf2
 const ON = ['home', 'calendar', 'attendance', 'onlineNow']
 const doc = async (id = 'feature_switches') => (await h.rest(lead.token, 'GET', `/scouting_schedule?id=eq.${id}&select=data`)).body[0]?.data
 // Exactly what teamDoc.set sends: only the change.
@@ -32,6 +32,7 @@ before(async () => {
   visitor = await make('visitor@example.org', 'Vee Visitor', 'Project Manager', { team_number: '1234' })
   finance = await make('finance@example.org', 'Fin Finance', 'Finance')
   cad = await make('cad@example.org', 'Cass CAD', 'CAD')
+  mfg = await make('mfg@example.org', 'Mo Maker', 'Manufacturing')
   cf2 = await make('cf2@example.org', 'Cora Cofounder', 'Co-Founder')
   // Invited as a Guest: a plain invitation makes a member (inviteRoles.js).
   guest = await make('guest@example.org', 'Gil Guest', 'Guest', { authority_tier: 'guest' })
@@ -150,7 +151,7 @@ test('who writes each document: leads and the dashboard role; never guests or ot
   const cases = [
     ['finance_ledger', [lead, pm, finance], [member, cad]],
     ['comms_board', [lead, pm], [member, finance]],
-    ['robot_status', [lead, pm, cad], [member, finance]],
+    ['robot_status', [lead, pm, cad, mfg], [member, finance]],
     ['software_status', [lead, pm, member], [cad, finance]], // member holds Programming
     ['meeting_log', [lead, pm], [member, finance]],
     ['app_settings', [lead, pm], [member, cad]],
@@ -192,8 +193,10 @@ test("role trackers: your own role's trackers only, unless you're a lead", async
   assert.equal((await set(member, tr('prog-2', 'Programming'))).status, 201, 'adds one for their role')
   assert.equal((await set(guest, tr('prog-3', 'Programming'))).status, 403, 'guests: no')
   assert.equal((await set(pm, tr('fin-1', 'Finance', 3))).status, 201, 'a lead changes any')
+  assert.equal((await set(mfg, tr('mfg-1', 'Manufacturing'))).status, 201, 'Manufacturing has a dashboard too')
+  assert.equal((await set(mfg, tr('prog-1', 'Programming', 1))).status, 403, "but not Programming's")
   const t = (await read('role_trackers')).trackers
-  assert.deepEqual(t.map((x) => [x.id, x.value]), [['prog-1', 7], ['fin-1', 3], ['prog-2', 0]])
+  assert.deepEqual(t.map((x) => [x.id, x.value]), [['prog-1', 7], ['fin-1', 3], ['prog-2', 0], ['mfg-1', 0]])
 })
 
 test('idea votes: co-founders only, each their own vote, none lost at once', async () => {
