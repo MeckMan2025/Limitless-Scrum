@@ -28,6 +28,11 @@ before(async () => {
   const s = await h.api('POST', '/auth/v1/signup', { body: { email: 'vic@example.org', password: 'test-password-1' } })
   P.vic = { token: s.body.access_token, id: s.body.user.id }
   assert.equal((await as('vic')('POST', '/profiles', { body: { id: P.vic.id, display_name: 'Vic Visitor' } })).status, 201)
+  // And a plain member of that team.
+  assert.equal((await as('lead')('POST', '/approved_emails', { body: { email: 'vim@example.org', role: 'teammate', team_number: '1234' } })).status, 201)
+  const m = await h.api('POST', '/auth/v1/signup', { body: { email: 'vim@example.org', password: 'test-password-1' } })
+  P.vim = { token: m.body.access_token, id: m.body.user.id }
+  assert.equal((await as('vim')('POST', '/profiles', { body: { id: P.vim.id, display_name: 'Vim Visiting Member' } })).status, 201)
 })
 after(async () => { await h?.stop() })
 
@@ -48,7 +53,15 @@ for (const [table, col] of Object.entries(TABLES)) {
     assert.deepEqual((await as('vic')('PATCH', `/${table}?id=eq.${table}-h1`, { body: { title: 'hijacked' } })).body, [], 'patch')
     assert.deepEqual((await as('vic')('DELETE', `/${table}?id=eq.${table}-h2`)).body, [], 'delete')
     assert.equal((await as('vic')('POST', `/${table}`, { body: row(table, `${table}-h1`, { title: 'over' }), headers: { Prefer: 'resolution=merge-duplicates,return=representation' } })).status, 403, 'upsert onto ours')
-    // A home member: everything is still there, untouched.
+    // A visiting member: the same, except that deleting a task for good is a
+    // lead's (the 1.7 Trash), which they hear first.
+    assert.deepEqual(ids(await as('vim')('GET', `/${table}?or=(id.eq.${table}-h1,id.eq.${table}-h2)`)), [], 'member: or=()')
+    assert.deepEqual((await as('vim')('PATCH', `/${table}?id=eq.${table}-h1`, { body: { title: 'hijacked' } })).body, [], 'member: patch')
+    const del = await as('vim')('DELETE', `/${table}?id=eq.${table}-h2`)
+    if (table === 'tasks') assert.equal(del.status, 403, 'member: delete for good')
+    else assert.deepEqual(del.body, [], 'member: delete')
+    if (table === 'tasks') assert.deepEqual((await as('vic')('PATCH', `/${table}?id=eq.${table}-h2`, { body: { deleted_at: new Date().toISOString() } })).body, [], 'trash ours')
+    // A home member: everything is still there, untouched (and not in the Trash).
     const seen = await as('ben')('GET', `/${table}?or=(id.eq.${table}-h1,id.eq.${table}-h2)`)
     assert.deepEqual(ids(seen), ours)
     assert.equal(seen.body.find((x) => x.id === `${table}-h1`).title, `${table} ${table}-h1`, 'not hijacked')
@@ -75,6 +88,21 @@ for (const [table, col] of Object.entries(TABLES)) {
     assert.equal((await as('vic')('PATCH', `/${table}?id=eq.${table}-v1`, { body: { [col]: '9082' } })).status, 403)
     assert.equal((await as('ben')('PATCH', `/${table}?id=eq.${table}-h1`, { body: { [col]: '1234' } })).status, 403)
     assert.equal((await as('vic')('PATCH', `/${table}?id=eq.${table}-v1`, { body: { title: 'theirs, edited' } })).body[0]?.title, 'theirs, edited')
+    if (table === 'tasks') {
+      // Their member can't delete it for good; their lead trashes it, it
+      // leaves their boards for their Trash (never ours), and comes back as it was.
+      assert.equal((await as('vim')('DELETE', `/${table}?id=eq.${table}-v3`)).status, 403)
+      assert.deepEqual((await as('vim')('GET', `/${table}?id=eq.${table}-v3`)).body.map((x) => x.id), [`${table}-v3`], 'still there')
+      const trashed = await as('vic')('PATCH', `/${table}?id=eq.${table}-v1`, { body: { deleted_at: new Date().toISOString() } })
+      assert.deepEqual(trashed.body.map((x) => x.id), [`${table}-v1`], 'trashed by their lead')
+      assert.deepEqual((await as('vim')('GET', `/${table}?id=eq.${table}-v1`)).body, [], 'gone from their boards')
+      assert.deepEqual((await as('vim')('GET', `/${table}?id=eq.${table}-v1&deleted_at=not.is.null`)).body.map((x) => x.id), [`${table}-v1`], 'in their Trash')
+      assert.deepEqual((await as('ben')('GET', `/${table}?id=eq.${table}-v1&deleted_at=not.is.null`)).body, [], 'not in ours')
+      const back = await as('vic')('PATCH', `/${table}?id=eq.${table}-v1`, { body: { deleted_at: null } })
+      assert.equal(back.body[0]?.title, 'theirs, edited', 'restored as it was')
+      assert.equal(back.body[0]?.[col], '1234', 'still theirs')
+      assert.deepEqual((await as('ben')('GET', `/${table}?id=eq.${table}-v1`)).body, [], "home still doesn't see it")
+    }
     assert.equal((await as('vic')('DELETE', `/${table}?id=eq.${table}-v3`)).body.length, 1)
   })
 }
