@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../supabase'
+import { namedChannel } from '../lib/realtimeChannel'
 
 export function usePresence(username) {
   const [onlineUsers, setOnlineUsers] = useState([])
@@ -7,7 +8,8 @@ export function usePresence(username) {
   const channelRef = useRef(null)
 
   // Always subscribe to presence sync (even before login)
-  useEffect(() => {
+  useEffect(() => namedChannel(supabase, 'online-presence', () => {
+    // Presence needs the shared name, so this one waits for the last to go.
     const channel = supabase.channel('online-presence', {
       config: { presence: { key: username || '_anonymous' } },
     })
@@ -28,12 +30,8 @@ export function usePresence(username) {
           await channel.track({ online_at: new Date().toISOString() })
         }
       })
-
-    return () => {
-      channel.untrack()
-      supabase.removeChannel(channel)
-    }
-  }, [username])
+    return channel
+  }), [username])
 
   return { onlineUsers, presenceState }
 }

@@ -3,6 +3,8 @@ import { restHeaders, startSessionKeeper, AUTH_STORAGE_KEY } from '../lib/restHe
 import { inviteRoles } from '../lib/inviteRoles'
 import { supabase, arrivedFromRecoveryLink } from '../supabase'
 import { HOME_TEAM_NUMBER } from '../data/team'
+import { channelName } from '../lib/realtimeChannel'
+import { setStoredTeamNumber } from '../lib/teamScope'
 
 const DEMO = import.meta.env.VITE_DEMO === 'true'
 
@@ -268,7 +270,7 @@ export function UserProvider({ children }) {
       setIsTeam(isTeamAccount)
       setTeamNumber(teamNum)
       localStorage.setItem('scrum-is-team', String(isTeamAccount))
-      localStorage.setItem('scrum-team-number', teamNum)
+      setStoredTeamNumber(teamNum)
 
       // Does this team run the whole app?
       //
@@ -339,7 +341,7 @@ export function UserProvider({ children }) {
     setIsTeam(false)
     setTeamNumber('')
     localStorage.removeItem('scrum-is-team')
-    localStorage.removeItem('scrum-team-number')
+    setStoredTeamNumber(null)
     localStorage.removeItem('session-start')
     localStorage.removeItem('scrum-username')
     localStorage.removeItem('chat-username')
@@ -432,7 +434,7 @@ export function UserProvider({ children }) {
             setIsTeam(true)
             setTeamNumber(teamMatch[1])
             localStorage.setItem('scrum-is-team', 'true')
-            localStorage.setItem('scrum-team-number', teamMatch[1])
+            setStoredTeamNumber(teamMatch[1])
           }
           // Load cached profile keyed by user ID for instant render
           const cachedUserId = localStorage.getItem('scrum-cached-user-id')
@@ -525,7 +527,7 @@ export function UserProvider({ children }) {
             setIsTeam(true)
             setTeamNumber(signInTeamMatch[1])
             localStorage.setItem('scrum-is-team', 'true')
-            localStorage.setItem('scrum-team-number', signInTeamMatch[1])
+            setStoredTeamNumber(signInTeamMatch[1])
           }
           let profile = await fetchProfile(session.user.id)
           if (!profile) {
@@ -619,7 +621,7 @@ export function UserProvider({ children }) {
     const setupRoleNotifSub = (userId) => {
       if (roleNotifChannel) supabase.removeChannel(roleNotifChannel)
       roleNotifChannel = supabase
-        .channel(`role-change-${userId}`)
+        .channel(channelName(`role-change-${userId}`))
         .on('postgres_changes', {
           event: 'INSERT',
           schema: 'public',
@@ -644,7 +646,7 @@ export function UserProvider({ children }) {
       if (profileChannel) supabase.removeChannel(profileChannel)
       if (roleNotifChannel) supabase.removeChannel(roleNotifChannel)
       profileChannel = supabase
-        .channel(`profile-changes-${userId}`)
+        .channel(channelName(`profile-changes-${userId}`))
         .on('postgres_changes', {
           event: 'UPDATE',
           schema: 'public',

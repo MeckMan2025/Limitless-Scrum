@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { storedTeamScope } from '../lib/teamScope'
+import { storedTeamScope, storedDocId } from '../lib/teamScope'
 import { restHeaders } from '../lib/restHeaders'
 import { saveTeamDocChange } from '../lib/teamDocSave'
 import { supabase } from '../supabase'
+import { channelName } from '../lib/realtimeChannel'
 
 // Global, team-wide app settings (one JSON doc, no new table needed).
 const DOC_ID = 'app_settings'
@@ -21,14 +22,14 @@ export function useAppSettings() {
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch(`${url}/rest/v1/scouting_schedule?${storedTeamScope()}&id=eq.${DOC_ID}&select=data`, { headers })
+        const res = await fetch(`${url}/rest/v1/scouting_schedule?${storedTeamScope()}&id=eq.${storedDocId(DOC_ID)}&select=data`, { headers })
         if (res.ok) { const rows = await res.json(); apply(rows?.[0]?.data) }
       } catch { /* ignore */ }
     })()
     const ch = supabase
-      .channel('app-settings')
+      .channel(channelName('app-settings'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule' }, (p) => {
-        if (p.new?.id === DOC_ID) apply(p.new.data)
+        if (p.new?.id === storedDocId(DOC_ID)) apply(p.new.data)
       })
       .subscribe()
     return () => supabase.removeChannel(ch)

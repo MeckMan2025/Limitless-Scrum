@@ -13,12 +13,20 @@ import { start } from './test-harness.mjs'
 
 let h
 let me
+let vee
 const UPSERT = { Prefer: 'resolution=merge-duplicates,return=representation' }
 
 before(async () => {
   h = await start('scrum-notice-upsert-test-')
   me = await h.signup('nia@example.org', 'Programming')
   assert.equal((await h.rest(me.token, 'POST', '/profiles', { body: { id: me.id, display_name: 'Nia Member' } })).status, 201)
+  // Another team's member, filing notices under the same name.
+  const lead = await h.signup('lead@example.org', 'Co-Founder')
+  assert.equal((await h.rest(lead.token, 'POST', '/profiles', { body: { id: lead.id, display_name: 'Lee Lead' } })).status, 201)
+  assert.equal((await h.rest(lead.token, 'POST', '/approved_emails', { body: { email: 'vee@example.org', role: 'Team Lead', team_number: '1234' } })).status, 201)
+  const s = await h.api('POST', '/auth/v1/signup', { body: { email: 'vee@example.org', password: 'test-password-1' } })
+  vee = { token: s.body.access_token, id: s.body.user.id }
+  assert.equal((await h.rest(vee.token, 'POST', '/profiles', { body: { id: vee.id, display_name: 'Vee Visitor' } })).status, 201)
 })
 after(async () => { await h?.stop() })
 
@@ -29,8 +37,8 @@ const cases = [
 
 for (const [table, conflict, key] of cases) {
   test(`${table}: saving again changes the notice, for home and for another team alike`, async () => {
-    const save = (fields) => h.rest(me.token, 'POST', `/${table}?on_conflict=${conflict}`, { body: { ...key, ...fields }, headers: UPSERT })
-    const mine = async () => (await h.rest(me.token, 'GET', `/${table}?username=eq.Nia Member`)).body
+    const save = (fields, who = me) => h.rest(who.token, 'POST', `/${table}?on_conflict=${conflict}`, { body: { ...key, ...fields }, headers: UPSERT })
+    const mine = async (who = me) => (await h.rest(who.token, 'GET', `/${table}?username=eq.Nia Member`)).body
     // Home, the app's way: no team_number at all.
     assert.equal((await save({ reason: 'dentist' })).status, 201)
     assert.equal((await save({ reason: 'orthodontist' })).status, 201)
@@ -43,11 +51,14 @@ for (const [table, conflict, key] of cases) {
     rows = await mine()
     assert.equal(rows.length, 1)
     assert.equal(rows[0].reason, 'ours')
-    // Another team's same person and day is its own notice, and updates in place too.
-    await save({ reason: 'theirs', team_number: '1234' })
-    await save({ reason: 'theirs again', team_number: '1234' })
-    rows = await mine()
-    assert.equal(rows.length, 2)
-    assert.deepEqual(rows.map((r) => r.reason).sort(), ['ours', 'theirs again'])
+    // Another team's same name and day is its own notice, and updates in place
+    // too: by their team's number, or with none (the server stamps theirs).
+    // (Vee takes their team's attendance, so may file in a teammate's name: noticeRules.js.)
+    await save({ reason: 'theirs', team_number: '1234' }, vee)
+    await save({ reason: 'theirs again', team_number: '1234' }, vee)
+    await save({ reason: 'theirs, unstamped' }, vee)
+    rows = await mine(vee)
+    assert.deepEqual(rows.map((r) => r.reason), ['theirs, unstamped'])
+    assert.deepEqual((await mine()).map((r) => r.reason), ['ours'], 'ours untouched, and only ours shown')
   })
 }

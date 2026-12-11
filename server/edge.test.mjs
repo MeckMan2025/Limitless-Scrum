@@ -87,7 +87,7 @@ test('profiles: a member upserting with on_conflict=<non-id column> cannot overw
   }, MERGE)
   const v = await get(P.techVictim.id)
   assert.deepEqual(v.function_tags, ['Technical Lead'], `victim's tags (status ${r.status})`)
-  assert.equal(r.status, 403, 'should be refused')
+  assert.equal(r.status, 400, 'refused: not a key the app upserts on')
 })
 
 test('profiles: a non-senior admin cannot strip a senior tag via on_conflict=<non-id column>', async () => {
@@ -96,7 +96,7 @@ test('profiles: a non-senior admin cannot strip a senior tag via on_conflict=<no
   }, MERGE)
   const v = await get(P.mentorVictim.id)
   assert.deepEqual(v.function_tags, ['Mentor'], `mentor's tags (status ${r.status})`)
-  assert.equal(r.status, 403)
+  assert.equal(r.status, 400, 'refused: not a key the app upserts on')
 })
 
 test('profiles: Prefer that mentions ignore-duplicates but asks for merge cannot skip the check', async () => {
@@ -123,7 +123,8 @@ test('profiles: PATCH whose filter matches several rows, others included, is ref
     'select=id',
   ]) {
     const r = await patch(P.member, q, { short_bio: 'mass edit' })
-    assert.equal(r.status, 403, q)
+    // No row filter at all is refused before anything else (writeLimits.js).
+    assert.equal(r.status, q === 'select=id' ? 400 : 403, q)
   }
   // A non-senior admin, matching themselves and a senior lead, moving a senior tag.
   const r = await patch(P.pm, `or=(id.eq.${P.pm.id},id.eq.${P.lead.id})`, { function_tags: ['Project Manager'] })
@@ -179,7 +180,7 @@ test('invites: a member upserting on_conflict=email in mixed case is refused', a
   const before = await allInvites()
   for (const email of ['LEAD@Example.ORG', 'Member@EXAMPLE.org', 'brand-new@Example.org']) {
     const r = await h.rest(P.member.token, 'POST', '/approved_emails?on_conflict=email', { body: { email, role: 'Co-Founder' }, headers: { Prefer: MERGE } })
-    assert.equal(r.status, 403, email)
+    assert.equal(r.status, 400, email)
   }
   assert.deepEqual(await allInvites(), before)
 })
@@ -218,7 +219,7 @@ test('attendance: a non-recorder is refused batch POST, PUT and upsert', async (
     assert.equal((await post(who, '/attendance_sessions', [session(), session()])).status, 403, 'batch sessions')
     assert.equal((await h.rest(who.token, 'PUT', `/attendance_records?id=eq.${rec.id}`, { body: { ...rec, status: 'absent' } })).status, 403, 'PUT')
     assert.equal((await post(who, '/attendance_records', { ...rec, status: 'absent' }, MERGE)).status, 403, 'upsert')
-    assert.equal((await post(who, '/attendance_records?on_conflict=session_id,username', { session_id: s.id, username: 'Mo Member', status: 'absent' }, MERGE)).status, 403, 'upsert on_conflict')
+    assert.equal((await post(who, '/attendance_records?on_conflict=session_id,username', { session_id: s.id, username: 'Mo Member', status: 'absent' }, MERGE)).status, 400, 'upsert on_conflict')
   }
   const now = (await h.rest(P.member.token, 'GET', `/attendance_records?session_id=eq.${s.id}`)).body
   assert.equal(now.length, 1)
@@ -341,7 +342,7 @@ test('polls: the Prefer trick, an on_conflict onto someone else\'s vote, a forge
     ['a forged voter', { poll_id: poll.id, option: 'b', user_id: P.pm.id, voter_name: P.pm.name }, '/poll_votes', 'return=representation'],
   ]) {
     const r = await post(P.member2, path, body, prefer)
-    assert.ok(r.status === 201 || r.status === 403, `${why}: ${r.status}`)
+    assert.ok([201, 400, 403].includes(r.status), `${why}: ${r.status}`)
     if (r.status === 201) {
       assert.equal(r.body[0].user_id, P.member2.id, `${why}: the vote is Mia's own`)
       assert.equal(r.body[0].voter_name, P.member2.name, `${why}: under her own name`)
@@ -391,10 +392,10 @@ test('tasks: no Prefer variant or on_conflict column lands an upsert on a task i
 test('tasks: an upsert on_conflict=<another column> onto a live task keeps that task out of the Trash', async () => {
   const t = await newTask('Edge live task')
   const r = await post(P.member2, '/tasks?on_conflict=title', { title: 'Edge live task', status: '50', deleted_at: '2020-01-01T00:00:00Z', deleted_by: 'Pat Lead', deleted_by_id: P.lead.id }, MERGE)
-  assert.equal(r.status, 201)
+  assert.equal(r.status, 400, 'not a key the app upserts on')
   const now = await taskRow(t.id)
-  assert.equal(now.id, t.id, 'it landed on the live task')
-  assert.equal(now.status, '50')
+  assert.equal(now.id, t.id, 'the live task is still there')
+  assert.notEqual(now.status, '50', 'and unchanged')
   for (const k of ['deleted_at', 'deleted_by', 'deleted_by_id']) assert.equal(now[k] ?? null, null, k)
 })
 
@@ -431,11 +432,52 @@ test('tasks: done_signoffs can\'t be forged and no upsert completes a task', asy
   // Only the sign-offs, by id: ignored.
   assert.equal((await h.rest(P.member2.token, 'PATCH', `/tasks?id=eq.${t.id}`, { body: { done_signoffs: forged } })).status, 200)
   // An upsert that keeps it at 100% can't bring sign-offs along either.
-  assert.equal((await post(P.member2, '/tasks?on_conflict=title', { title: 'Edge sign-off', done_signoffs: forged }, MERGE)).status, 201)
+  assert.equal((await post(P.member2, '/tasks?on_conflict=title', { title: 'Edge sign-off', done_signoffs: forged }, MERGE)).status, 400)
   const now = await taskRow(t.id)
   assert.equal(now.status, 'done')
   assert.deepEqual(now.done_signoffs ?? {}, {})
   // A PATCH by more than one filter is not a sign-off either.
   assert.equal((await h.rest(P.rec.token, 'PATCH', `/tasks?id=eq.${t.id}&title=eq.Edge%20sign-off`, { body: { status: 'completed' } })).status, 400)
   assert.equal((await taskRow(t.id)).status, 'done')
+})
+
+// ---- suggestions (suggestionRules.js) --------------------------------------------------
+
+test('suggestions: no Prefer variant, on_conflict or forged field gives a member priority, authorship or another\'s text', async () => {
+  const mine = (await post(P.member2, '/suggestions', { id: 'edge-s-mia', author: P.member2.name, text: 'Mia idea', author_id: P.lead.id })).body[0]
+  assert.equal(mine.author_id, P.member2.id, 'author_id from the sign-in, not the body')
+  const theirs = (await post(P.member, '/suggestions', { id: 'edge-s-mo', author: P.member.name, text: 'Mo idea' })).body[0]
+  // A priority on a new one, however Prefer is dressed up.
+  for (const prefer of ['return=representation', MERGE, `${MERGE},x-ignore-duplicates`, 'return=representation,x-ignore-duplicates']) {
+    const r = await post(P.member2, '/suggestions', { id: `edge-s-p-${prefer.length}`, author: P.member2.name, text: 'Me first', priority: 1 }, prefer)
+    assert.equal(r.status, 403, prefer)
+  }
+  // Upserts onto Mo's, by id or by another column: no text, no priority, no author change.
+  for (const [why, path, body] of [
+    ['on id', '/suggestions', { id: theirs.id, text: 'Hijacked' }],
+    ['on text', '/suggestions?on_conflict=text', { text: 'Mo idea', priority: 1 }],
+    ['on author', '/suggestions?on_conflict=author', { author: P.member.name, text: 'Hijacked' }],
+    ['author_id and edit stamps', '/suggestions', { id: theirs.id, author_id: P.member2.id, edited_by: 'Mo Member', edited_at: '2020-01-01' }],
+  ]) {
+    for (const prefer of [MERGE, `${MERGE},x-ignore-duplicates`]) {
+      const r = await post(P.member2, path, body, prefer)
+      // 400: an on_conflict key the app never upserts on is refused first (team-isolation-all).
+      assert.ok([400, 403, 409].includes(r.status) || r.status === 201, `${why} ${prefer}: ${r.status}`)
+    }
+  }
+  const after = (await h.rest(P.lead.token, 'GET', `/suggestions?id=eq.${theirs.id}`)).body[0]
+  assert.equal(after.text, 'Mo idea')
+  assert.equal(after.priority ?? null, null)
+  assert.equal(after.author_id, P.member.id)
+  assert.equal(after.edited_at, undefined)
+  // PATCH: forged stamps are dropped; a member's priority is refused, also through or=().
+  assert.equal((await h.rest(P.member2.token, 'PATCH', `/suggestions?id=eq.${mine.id}`, { body: { author_id: P.lead.id, edited_by: 'Pat Lead', edited_at: '2020-01-01' } })).status, 200)
+  const m2 = (await h.rest(P.lead.token, 'GET', `/suggestions?id=eq.${mine.id}`)).body[0]
+  assert.equal(m2.author_id, P.member2.id)
+  assert.equal(m2.edited_by, undefined)
+  assert.equal((await h.rest(P.member2.token, 'PATCH', `/suggestions?or=(id.eq.${mine.id})`, { body: { priority: 2 } })).status, 403)
+  assert.equal((await h.rest(P.member2.token, 'PATCH', `/suggestions?id=in.(${mine.id},${theirs.id})`, { body: { text: 'Both' } })).status, 403)
+  // A lead who is not an approver (Project Manager) sets no priority either; the Co-Founder does.
+  assert.equal((await h.rest(P.pm.token, 'PATCH', `/suggestions?id=eq.${mine.id}`, { body: { priority: 2 } })).status, 403)
+  assert.equal((await h.rest(P.lead.token, 'PATCH', `/suggestions?id=eq.${mine.id}`, { body: { status: 'approved', priority: 2 } })).status, 200)
 })

@@ -3,6 +3,8 @@ import { Trash2, X, RotateCcw } from 'lucide-react'
 import { supabase } from '../supabase'
 import { restHeaders } from '../lib/restHeaders'
 import { taskLabel } from '../lib/taskProject'
+import { channelName } from '../lib/realtimeChannel'
+import { boardForSide } from '../lib/taskTeams'
 
 // The task Trash: tasks deleted in the last 30 days, newest first. Restore
 // puts one back exactly as it was; Delete forever (leads only) removes it for
@@ -40,7 +42,7 @@ export default function TaskTrash({ scope, boards, fallbackBoardId, myId, isLead
 
   useEffect(() => {
     load()
-    const ch = supabase.channel('task-trash')
+    const ch = supabase.channel(channelName('task-trash'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, load)
       .subscribe()
     const onKey = (e) => { if (e.key === 'Escape') onClose() }
@@ -49,7 +51,8 @@ export default function TaskTrash({ scope, boards, fallbackBoardId, myId, isLead
   }, [load, onClose])
 
   const boardName = (t) => {
-    const ids = t.sides?.length ? t.sides : [t.board_id]
+    // Sides are boards (taskTeams.js): 'hardware' is the Technical board.
+    const ids = t.sides?.length ? t.sides.map(boardForSide) : [t.board_id]
     const named = ids.map(id => boards.find(b => b.id === id)?.name).filter(Boolean)
     return named.length ? named.join(', ') : null
   }

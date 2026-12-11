@@ -8,8 +8,9 @@ import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { usePendingRequests } from '../hooks/usePendingRequests'
 import { useToast } from './ToastProvider'
-import { triggerPush } from '../utils/pushHelper'
+import { notify } from '../lib/notify'
 import { notifyRequestReviewers } from '../utils/requestRouting'
+import { channelName } from '../lib/realtimeChannel'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -69,7 +70,7 @@ export default function ExpenseRequests() {
   useEffect(() => {
     loadLists()
     const ch = supabase
-      .channel('expense-requests-page')
+      .channel(channelName('expense-requests-page'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'requests' }, loadLists)
       .subscribe()
     return () => supabase.removeChannel(ch)
@@ -104,17 +105,7 @@ export default function ExpenseRequests() {
         method: 'PATCH', headers: { ...headers, Prefer: 'return=minimal' },
         body: JSON.stringify({ status: 'discussion', reviewed_by: username, reviewed_at: new Date().toISOString() }),
       })
-      if (r.requested_by_user_id) {
-        const notif = {
-          id: String(Date.now()) + Math.random().toString(36).slice(2),
-          user_id: r.requested_by_user_id,
-          type: 'request_discussion',
-          title: 'Expense Needs Discussion',
-          body: `Your expense request "${r.data?.title}" needs discussion — find ${username} to talk it through.`,
-        }
-        await fetch(`${supabaseUrl}/rest/v1/notifications`, { method: 'POST', headers: { ...headers, Prefer: 'return=minimal' }, body: JSON.stringify(notif) })
-        triggerPush(notif)
-      }
+      notify('request_decided', r.id)
     } catch (err) { console.error('Failed to mark for discussion:', err) }
     loadLists()
   }

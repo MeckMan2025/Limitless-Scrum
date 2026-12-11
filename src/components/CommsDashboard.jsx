@@ -7,6 +7,7 @@ import AddInline from './AddInline'
 import { useCommsBoard } from '../hooks/useCommsBoard'
 import { usePermissions } from '../hooks/usePermissions'
 import { useUser } from '../contexts/UserContext'
+import { shownOnCalendar } from '../lib/calendarShown'
 
 // Communications role dashboard: what still needs communicating, which calendar
 // events need promo (pulled from the real calendar, not retyped), drafts
@@ -51,10 +52,10 @@ export default function CommsDashboard({ editable = false, publicOnly = false })
         const today = todayKey()
         const until = todayKey(30)
         const res = await fetch(
-          `${supabaseUrl}/rest/v1/calendar_events?${SCOPE}&date_key=gte.${today}&date_key=lte.${until}&order=date_key.asc&limit=8&select=id,name,date_key,category,event_type`,
+          `${supabaseUrl}/rest/v1/calendar_events?${SCOPE}&date_key=gte.${today}&date_key=lte.${until}&order=date_key.asc&limit=12&select=id,name,date_key,category,event_type`,
           { headers: restHeaders() }
         )
-        if (res.ok) setEvents(await res.json())
+        if (res.ok) setEvents((await res.json()).filter(shownOnCalendar).slice(0, 8))
       } catch { /* ignore */ }
     })()
   }, [])

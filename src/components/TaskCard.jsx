@@ -1,12 +1,12 @@
 import { Calendar, User, Pencil, Trash2, Zap, LogOut, Hand, CheckCircle, LifeBuoy, Star } from 'lucide-react'
-import { isTeamAssignee, teamLabel, SIDES } from '../lib/taskTeams'
+import { isTeamAssignee, teamLabel, SIDES, boardSides, boardForSide, sideKeyForBoard } from '../lib/taskTeams'
 import { taskLabel } from '../lib/taskProject'
 import { signoffState, signoffSummary } from '../lib/taskSignoff'
 
 const UP_FOR_GRABS = '__up_for_grabs__'
 const EVERYONE = '__everyone__'
 
-function TaskCard({ task, isDragging, onEdit, onDelete, canEdit, onOpen, onClaim, onLeaveTask, onMarkDone, currentUser, isGuest, myTags = [], leaveIsImmediate = false }) {
+function TaskCard({ task, isDragging, onEdit, onDelete, canEdit, onOpen, onClaim, onLeaveTask, onMarkDone, currentUser, isGuest, myTags = [], leaveIsImmediate = false, boards }) {
   const isOverdue = task.dueDate && new Date(task.dueDate) < new Date() && task.status !== 'done'
   const isUpForGrabs = task.assignee === UP_FOR_GRABS
   const isEveryone = task.assignee === EVERYONE
@@ -98,7 +98,9 @@ function TaskCard({ task, isDragging, onEdit, onDelete, canEdit, onOpen, onClaim
               task on each of their boards, so say so — otherwise it reads as a
               duplicate to whoever finds it twice. */}
           {task.sides?.length > 0 && (() => {
-            const on = SIDES.filter(side => task.sides.includes(side.key))
+            // By the boards' current names; a deleted board's side is not shown.
+            const keys = task.sides.map(k => sideKeyForBoard(boardForSide(k)))
+            const on = (boards ? boardSides(boards) : SIDES).filter(side => keys.includes(side.key))
             if (on.length === 0) return null
             return (
               <span

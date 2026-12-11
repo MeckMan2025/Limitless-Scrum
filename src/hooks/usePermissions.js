@@ -12,7 +12,7 @@ import { LEAD_TAGS } from '../lib/leadTags'
 // passwords". The server also keeps a student lead's hands off a mentor's,
 // co-founder's or team's login; those clicks come back with a reason.
 export const ACCOUNT_ADMIN_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead',
-  'Programming Lead', 'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
+  'Programming Lead', 'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead', 'Presentation Lead']
 
 // Same rule as canAddEvents below, but computed from a raw function_tags array
 // so callers can re-check against a freshly-fetched profile (not cached state).
@@ -44,7 +44,7 @@ export function usePermissions() {
   const hasOutreachRole = !!(functionTags && functionTags.includes('Outreach'))
   const hasFinanceRole = !!(functionTags && functionTags.includes('Finance'))
   const hasCommsRole = !!(functionTags && functionTags.includes('Communications'))
-  // Mechanical department: Mechanical ('Assembly/Building'), Electrical
+  // Technical department: Building/Assembly ('Assembly/Building'), Electrical
   // ('Wiring'), CAD and Pit Crew. The tags are the stored ones (orgRoles.js).
   const hasHardwareRole = !!(functionTags && ['CAD', 'Assembly/Building', 'Wiring', 'Pit Crew'].some(r => functionTags.includes(r)))
   const hasProgrammingRole = !!(functionTags && functionTags.includes('Programming'))
@@ -108,9 +108,14 @@ export function usePermissions() {
     // Gives and takes Co-Founder, Mentor and Coach (server/profiles-rule.js).
     isSeniorLead: !isTeam && (role === 'lead' || !!(functionTags && functionTags.some(t => SENIOR_TAGS.includes(t)))),
     hasLeadTag,
-    // The team's own settings (feature switches, the home screen): a lead on
-    // our team, not a visiting team's login. Same rule as server/teamDocs.js.
-    canEditTeamSettings: hasLeadTag && !isTeam && !onVisitingTeam,
+    // The team's own settings (feature switches, the home screen, the menu
+    // order): a lead of the team, ours or a visiting team's for its own copy
+    // ('feature_switches@1234', teamDoc.js); never a team login or a guest.
+    // Same rule as server/teamDocs.js.
+    canEditTeamSettings: !isTeam && !isGuest && (role === 'lead' || !!(functionTags && functionTags.some(t => LEAD_TAGS.includes(t)))),
+    // The team's wording for its roles: each team keeps its own copy, so a
+    // visiting team's leads edit theirs (server/teamDocs.js role_descriptions).
+    canEditRoleDescriptions: hasLeadTag && !isTeam,
 
     // View permissions (all tiers including guest)
     canViewBoards: true,

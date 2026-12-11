@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { start } from './test-harness.mjs'
 import { mergePatch, diffPatch } from '../src/lib/mergePatch.js'
 
-let captain, h, lead, pm, member, visitor, finance, cad, guest, cf2
+let captain, h, lead, pm, member, visitor, finance, cad, mfg, guest, cf2
 const ON = ['home', 'calendar', 'attendance', 'onlineNow']
 const doc = async (id = 'feature_switches') => (await h.rest(lead.token, 'GET', `/scouting_schedule?id=eq.${id}&select=data`)).body[0]?.data
 // Exactly what teamDoc.set sends: only the change.
@@ -31,6 +31,7 @@ before(async () => {
   visitor = await make('visitor@example.org', 'Vee Visitor', 'Project Manager', { team_number: '1234' })
   finance = await make('finance@example.org', 'Fin Finance', 'Finance')
   cad = await make('cad@example.org', 'Cass CAD', 'CAD')
+  mfg = await make('mfg@example.org', 'Mo Maker', 'Manufacturing')
   cf2 = await make('cf2@example.org', 'Cora Cofounder', 'Co-Founder')
   // Invited as a Guest: a plain invitation makes a member (inviteRoles.js).
   guest = await make('guest@example.org', 'Gil Guest', 'Guest', { authority_tier: 'guest' })
@@ -149,7 +150,7 @@ test('who writes each document: leads and the dashboard role; never guests or ot
   const cases = [
     ['finance_ledger', [lead, pm, finance], [member, cad]],
     ['comms_board', [lead, pm], [member, finance]],
-    ['robot_status', [lead, pm, cad], [member, finance]],
+    ['robot_status', [lead, pm, cad, mfg], [member, finance]],
     ['software_status', [lead, pm, member], [cad, finance]], // member holds Programming
     ['meeting_log', [lead, pm], [member, finance]],
     ['app_settings', [lead, pm], [member, cad]],
@@ -191,8 +192,10 @@ test("role trackers: your own role's trackers only, unless you're a lead", async
   assert.equal((await set(member, tr('prog-2', 'Programming'))).status, 201, 'adds one for their role')
   assert.equal((await set(guest, tr('prog-3', 'Programming'))).status, 403, 'guests: no')
   assert.equal((await set(pm, tr('fin-1', 'Finance', 3))).status, 201, 'a lead changes any')
+  assert.equal((await set(mfg, tr('mfg-1', 'Manufacturing'))).status, 201, 'Manufacturing has a dashboard too')
+  assert.equal((await set(mfg, tr('prog-1', 'Programming', 1))).status, 403, "but not Programming's")
   const t = (await read('role_trackers')).trackers
-  assert.deepEqual(t.map((x) => [x.id, x.value]), [['prog-1', 7], ['fin-1', 3], ['prog-2', 0]])
+  assert.deepEqual(t.map((x) => [x.id, x.value]), [['prog-1', 7], ['fin-1', 3], ['prog-2', 0], ['mfg-1', 0]])
 })
 
 test('idea votes: co-founders only, each their own vote, none lost at once', async () => {
@@ -233,6 +236,85 @@ test("a Team Lead changes the team's settings, like any lead", async () => {
   assert.equal((await save(captain, { calendar: true })).status < 300, true)
 })
 
+// ---- per-team documents: role descriptions --------------------------------------
+
+// Ours is the plain id; a visiting team's carries its number (teamScope.js docTeam).
+const HOME_ROLES = 'role_descriptions'
+const VISIT_ROLES = 'role_descriptions@1234'
+
+test('role descriptions: each team keeps its own copy, changed by its own leads only', async () => {
+  // Our leads and account admins change ours.
+  assert.equal((await save(lead, { CAD: { desc: 'Draws the robot.' } }, HOME_ROLES)).status, 201)
+  assert.equal((await save(pm, { Finance: { summary: 'Money.', objectives: ['Budget', 'Receipts'] } }, HOME_ROLES)).status, 201)
+  assert.deepEqual(await doc(HOME_ROLES), { CAD: { desc: 'Draws the robot.' }, Finance: { summary: 'Money.', objectives: ['Budget', 'Receipts'] } })
+  // A member, a visiting team's lead: not ours.
+  assert.equal((await save(member, { CAD: { desc: 'x' } }, HOME_ROLES)).status, 403)
+  assert.equal((await save(visitor, { CAD: { desc: 'x' } }, HOME_ROLES)).status, 403)
+  assert.equal((await h.rest(visitor.token, 'PATCH', `/scouting_schedule?id=eq.${HOME_ROLES}`, { body: { data: { CAD: null } } })).status, 403)
+  // The visiting team's lead changes theirs; our leads don't.
+  assert.equal((await save(visitor, { CAD: { desc: 'Their CAD.' } }, VISIT_ROLES)).status, 201)
+  assert.equal((await save(lead, { CAD: { desc: 'ours?' } }, VISIT_ROLES)).status, 403)
+  assert.equal((await save(member, { CAD: { desc: 'x' } }, VISIT_ROLES)).status, 403)
+  assert.deepEqual((await h.rest(visitor.token, 'GET', `/scouting_schedule?id=eq.${encodeURIComponent(VISIT_ROLES)}&select=data`)).body[0]?.data, { CAD: { desc: 'Their CAD.' } })
+  assert.equal((await doc(HOME_ROLES)).CAD.desc, 'Draws the robot.', 'ours untouched')
+  // Never deleted.
+  assert.equal((await h.rest(lead.token, 'DELETE', `/scouting_schedule?id=eq.${HOME_ROLES}`)).status, 403)
+})
+
+test("role descriptions: a change merges; null puts a role back to its default", async () => {
+  await save(lead, { Outreach: { desc: 'Events.' } }, HOME_ROLES)
+  assert.equal((await save(lead, { Outreach: { summary: 'Community.' } }, HOME_ROLES)).status, 201)
+  assert.deepEqual((await doc(HOME_ROLES)).Outreach, { desc: 'Events.', summary: 'Community.' })
+  assert.equal((await save(lead, { Outreach: null }, HOME_ROLES)).status, 201)
+  assert.equal((await doc(HOME_ROLES)).Outreach, undefined)
+  assert.ok((await doc(HOME_ROLES)).CAD, 'the others stay')
+})
+
+test('role descriptions: only text, of sensible size', async () => {
+  const bad = [
+    [{ CAD: 'just text' }, 400], [{ CAD: { desc: 5 } }, 400], [{ CAD: { desc: 'x'.repeat(601) } }, 400],
+    [{ CAD: { objectives: 'one line' } }, 400], [{ CAD: { objectives: Array(21).fill('a') } }, 400],
+    [{ CAD: { owner: 'me' } }, 400], [{ ['x'.repeat(61)]: { desc: 'a' } }, 400], [{ '  ': { desc: 'a' } }, 400],
+  ]
+  for (const [change, status] of bad) assert.equal((await save(lead, change, HOME_ROLES)).status, status, JSON.stringify(change).slice(0, 60))
+  assert.equal((await h.rest(lead.token, 'PATCH', `/scouting_schedule?id=eq.${HOME_ROLES}`, { body: { data: { CAD: { sources: [1] } } } })).status, 400)
+  assert.equal((await doc(HOME_ROLES)).CAD.desc, 'Draws the robot.', 'nothing bad stored')
+  // Saved alongside another row: refused, as for the other settings.
+  const mixed = await h.rest(lead.token, 'POST', '/scouting_schedule', { body: [{ id: HOME_ROLES, data: {} }, { id: 'other-row', data: {} }] })
+  assert.equal(mixed.status, 400)
+})
+
+test("role descriptions: each team reads only its own copy; a visiting member doesn't write theirs", async () => {
+  // 21's repro: a visiting lead saves theirs and reads it back; our members read ours, not theirs.
+  await save(lead, { CAD: { desc: 'Ours.' } }, HOME_ROLES)
+  await save(visitor, { CAD: { desc: 'Theirs.' } }, VISIT_ROLES)
+  const read = async (who, id) => (await h.rest(who.token, 'GET', `/scouting_schedule?id=eq.${encodeURIComponent(id)}&select=data`)).body[0]?.data
+  assert.equal((await read(visitor, VISIT_ROLES))?.CAD.desc, 'Theirs.', 'the visiting lead reads back theirs')
+  assert.equal((await read(member, HOME_ROLES))?.CAD.desc, 'Ours.')
+  assert.equal(await read(member, VISIT_ROLES), undefined, "our members don't read theirs")
+  assert.equal(await read(visitor, HOME_ROLES), undefined, "they don't read ours")
+  const vm = await h.signup('vmember@example.org', 'Programming')
+  await h.rest(vm.token, 'POST', '/profiles', { body: { id: vm.id, display_name: 'Val Member' } })
+  await h.rest(lead.token, 'PATCH', `/profiles?id=eq.${vm.id}`, { body: { team_number: '1234' } })
+  assert.equal((await save(vm, { CAD: { desc: 'x' } }, VISIT_ROLES)).status, 403, 'a member of theirs')
+  assert.equal((await save(visitor, { CAD: { desc: 'x' } }, 'role_descriptions@5555')).status, 403, 'nor a third team')
+})
+
+test("an upsert by another column can't reach a team's role descriptions either", async () => {
+  await save(lead, { CAD: { desc: 'Draws the robot.' } }, HOME_ROLES)
+  const stored = (await h.rest(lead.token, 'GET', `/scouting_schedule?id=eq.${HOME_ROLES}`)).body[0]
+  for (const col of ['created_at', 'updated_at']) {
+    for (const who of [member, visitor]) {
+      const r = await h.rest(who.token, 'POST', `/scouting_schedule?on_conflict=${col}`, {
+        body: { [col]: stored[col], data: { CAD: { desc: 'hijacked' } } },
+        headers: { Prefer: 'resolution=merge-duplicates, return=representation' },
+      })
+      assert.ok(r.status === 400 || r.status === 403, `${col}: ${r.status}`)
+    }
+  }
+  assert.equal((await doc(HOME_ROLES)).CAD.desc, 'Draws the robot.')
+})
+
 test("an upsert can't reach a document by another column (on_conflict=created_at and the like)", async () => {
   // Every document, as its own writer leaves it.
   const IDS = ['feature_switches', 'home_screen', 'finance_ledger', 'comms_board', 'robot_status', 'software_status',
@@ -257,4 +339,29 @@ test("an upsert can't reach a document by another column (on_conflict=created_at
   assert.equal((await h.rest(lead.token, 'POST', '/scouting_schedule?on_conflict=created_at', {
     body: { id: 'feature_switches', data: { x: 1 } }, headers: { Prefer: 'resolution=merge-duplicates' },
   })).status, 400)
+})
+
+test("the menu order: a lead sets it for everyone; only places for menu items", async () => {
+  const set = (who, change) => save(who, change, 'nav_order')
+  assert.equal((await set(lead, { positions: { calendar: 0, home: 1, boards: 2 } })).status, 201)
+  assert.deepEqual((await read('nav_order')).positions, { calendar: 0, home: 1, boards: 2 }, 'everyone reads it')
+  // A change merges: someone else's places stay.
+  assert.equal((await set(pm, { positions: { messages: 3 } })).status, 201)
+  assert.deepEqual((await read('nav_order')).positions, { calendar: 0, home: 1, boards: 2, messages: 3 })
+  // Not a member's, a guest's or a visiting team's to set.
+  for (const [who, name] of [[member, 'member'], [guest, 'guest'], [visitor, 'visitor'], [finance, 'a role holder']]) {
+    assert.equal((await set(who, { positions: { boards: 0 } })).status, 403, name)
+  }
+  // Nothing else rides along into what every screen reads.
+  for (const bad of [
+    { positions: { home: 'first' } }, { positions: { home: -1 } }, { positions: { home: 1.5 } },
+    { positions: { '<img>': 0 } }, { positions: ['home'] }, { script: 'x' },
+  ]) {
+    const r = await set(lead, bad)
+    assert.equal(r.status, 400, JSON.stringify(bad))
+  }
+  assert.deepEqual((await read('nav_order')).positions, { calendar: 0, home: 1, boards: 2, messages: 3 }, 'unchanged')
+  // Back to the usual order: every place removed.
+  assert.equal((await set(lead, { positions: { calendar: null, home: null, boards: null, messages: null } })).status, 201)
+  assert.deepEqual((await read('nav_order')).positions ?? {}, {})
 })

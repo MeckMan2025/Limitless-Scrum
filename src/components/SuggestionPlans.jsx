@@ -13,6 +13,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { Check, X, MessageCircle, Rocket, RotateCcw, ExternalLink, Sparkles, ChevronDown, ChevronUp } from 'lucide-react'
 import { supabase } from '../supabase'
 import { restHeaders, jsonHeaders } from '../lib/restHeaders'
+import { channelName } from '../lib/realtimeChannel'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 
@@ -53,7 +54,7 @@ export function usePlans(enabled) {
       .then((b) => { if (!gone) setCanApprove(!!b?.canApprove) })
       .catch(() => {})
     const channel = supabase
-      .channel('suggestion-plans')
+      .channel(channelName('suggestion-plans'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'suggestion_plans' }, (payload) => {
         if (payload.new?.id) setPlans((prev) => ({ ...prev, [payload.new.id]: payload.new }))
       })

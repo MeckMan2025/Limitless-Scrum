@@ -6,16 +6,14 @@
 // to every socket, visiting teams' included. Now:
 //   - reading, marking read and changing: your own only (others' rows are as
 //     good as not there, as with a row policy);
-//   - deleting: your own, or an account admin's, as User Management does
-//     when it removes a member (a visiting team's controller: their team's
-//     members only);
-//   - writing one for someone else stays open: that is how the app tells
-//     people things (making that server-side is for later).
+//   - deleting: your own; an account admin also clears the notifications of
+//     accounts that no longer exist (User Management's purge after removing one);
+//   - writing one: nobody, from a browser. The server makes them (notify.js,
+//     scheduled.js, agent.js).
 // Realtime applies the same "your own" rule (readRules.js).
 
 import { pool, readTable } from './db.js'
-import { parsePrefer, conflictColumns, upsertTarget } from './restWrite.js'
-import { authorizeAdmin, teamKey } from './functions.js'
+import { authorizeAdmin } from './functions.js'
 
 export const NOTIFICATIONS = 'notifications'
 
@@ -38,27 +36,20 @@ export async function guardNotifications(method, query, body, req, claims) {
   if (method === 'DELETE') {
     const who = await authorizeAdmin(claims)
     if (!who) { query.append('user_id', `eq.${sub}`); return null }
-    if (who.team) {
-      // A visiting team's controller: their own team's members, and themselves.
-      const ids = (await readTable(pool, 'profiles')).filter((p) => teamKey(p.team_number) === who.team).map((p) => String(p.id))
-      query.append('user_id', `in.(${[...new Set([...ids, sub])].map((i) => `"${i}"`).join(',')})`)
-    }
+    // An account admin also clears what a removed account left behind (User
+    // Management purges after admin-delete-user): notifications whose owner no
+    // longer exists. Nobody else's, a Co-Founder's included.
+    const owners = [...new Set((await readTable(pool, NOTIFICATIONS)).map((n) => String(n.user_id ?? '')).filter(Boolean))]
+    const { rows: alive } = await pool.query('select id from auth_users where id = any($1::text[])', [owners])
+    const live = new Set(alive.map((r) => String(r.id)))
+    const gone = owners.filter((id) => !live.has(id))
+    query.append('user_id', `in.(${[sub, ...gone].map((i) => `"${i}"`).join(',')})`)
     return null
   }
   if (method === 'POST') {
-    // A new one for anyone is fine; landing on someone else's existing one
-    // (an upsert) would rewrite it.
-    const pref = parsePrefer(req.headers.prefer)
-    if (!pref.upsert) return null
-    const incoming = Array.isArray(body) ? body : [body]
-    const all = await readTable(pool, NOTIFICATIONS)
-    const cols = conflictColumns(query)
-    for (const next of incoming) {
-      if (!next || typeof next !== 'object') continue
-      const at = upsertTarget(NOTIFICATIONS, all, next, cols)
-      if (at >= 0 && !mine(all[at], sub)) return deny("That is someone else's notification")
-    }
-    return null
+    // Notifications are written by the server only (notify.js): a browser
+    // can't make one, for anyone, upserts included.
+    return deny('Notifications are made by the server')
   }
   return null
 }

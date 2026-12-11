@@ -41,6 +41,8 @@ before(async () => {
   pm = await make('pm@example.org', 'Paula PM', 'Project Manager')
   member = await make('member@example.org', 'Mo Member', 'Programming')
   team = await make('team9082@teams.radical', 'Team Login', 'Team')
+  // A custom board to file tasks on (a task's board must be a real one: taskSignoff.js).
+  assert.equal((await h.rest(lead.token, 'POST', '/boards', { body: { id: 'custom-1', name: 'Custom', permanent: false } })).status, 201)
   visitor = await make('team1234@teams.radical', 'Visiting Team', 'Team')
   teamLead = await make('tlead@example.org', 'Tia Teamlead', 'Team Lead')
 })
@@ -173,7 +175,7 @@ test('a trashed task cannot be edited, however the request is put (review S1)', 
   const c1 = await h.rest(member.token, 'POST', '/tasks', { body: { id: t.id, title: 'edited 3' }, headers: { Prefer: 'resolution=merge-duplicates,return=representation' } })
   assert.equal(c1.status, 409, 'an upsert onto it is refused')
   const c2 = await h.rest(member.token, 'POST', '/tasks?on_conflict=title', { body: { title: 'In the bin', description: 'edited 4' }, headers: { Prefer: 'resolution=merge-duplicates,return=representation' } })
-  assert.equal(c2.status, 409, 'whatever column it matches on')
+  assert.equal(c2.status, 400, 'nor on another column (not a key the app upserts on)')
   await sleep(400)
   c.disconnect()
   assert.deepEqual(seen, [], 'nothing went out over realtime')

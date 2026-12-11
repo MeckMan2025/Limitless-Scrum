@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { useFeatures } from '../lib/features'
 import { restHeaders, ensureUserToken } from '../lib/restHeaders'
 import { createPortal } from 'react-dom'
-import { Bell, Inbox, Megaphone, HelpCircle, CheckCheck, Trash2 } from 'lucide-react'
+import { Bell, Inbox, Megaphone, HelpCircle, Trash2 } from 'lucide-react'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import NotificationPopup from './NotificationPopup'
@@ -10,6 +10,7 @@ import { useRequestsPanel } from '../hooks/useRequestsPanel'
 import { useAnnouncementsPanel } from '../hooks/useAnnouncementsPanel'
 import { useIdeasPanel } from '../hooks/useIdeasPanel'
 import { usePermissions } from '../hooks/usePermissions'
+import { channelName } from '../lib/realtimeChannel'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -78,7 +79,7 @@ export default function NotificationBell() {
   useEffect(() => {
     if (!user) return
     const channel = supabase
-      .channel('notifications-bell')
+      .channel(channelName('notifications-bell'))
       .on('postgres_changes', {
         event: 'INSERT',
         schema: 'public',
@@ -147,21 +148,7 @@ export default function NotificationBell() {
     } catch (err) { console.error('[Notifications] mark read failed:', err) }
   }
 
-  const markAllRead = async () => {
-    const unread = notifications.filter(n => !n.read)
-    if (unread.length === 0) return
-    setNotifications(prev => prev.map(n => ({ ...n, read: true })))
-    try {
-      await ensureUserToken()
-      const res = await fetch(`${supabaseUrl}/rest/v1/notifications?user_id=eq.${user.id}&read=eq.false`, {
-        method: 'PATCH',
-        headers: restHeaders({ 'Content-Type': 'application/json', Prefer: 'return=minimal' }),
-        body: JSON.stringify({ read: true }),
-      })
-      if (!res.ok) console.error('[Notifications] mark all read failed:', res.status, await res.text())
-    } catch (err) { console.error('[Notifications] mark all read failed:', err) }
-  }
-
+  // One Clear: everything leaves the inbox (read or not), for this account only.
   const clearAll = async () => {
     if (notifications.length === 0) return
     setNotifications([])
@@ -300,21 +287,13 @@ export default function NotificationBell() {
               crowd the icon switcher. */}
           {view === 'notifications' && notifications.length > 0 && (
             <div className="flex items-center justify-end gap-1 px-2 py-1 border-b border-gray-100 bg-gray-50/50">
-              {unreadCount > 0 && (
-                <button
-                  onClick={markAllRead}
-                  title="Mark all read"
-                  className="flex items-center gap-1 text-[10px] font-semibold text-gray-400 hover:text-brand-blue-dark px-1.5 py-0.5 rounded hover:bg-white"
-                >
-                  <CheckCheck size={12} /> Read all
-                </button>
-              )}
               <button
                 onClick={clearAll}
-                title="Clear all notifications"
-                className="flex items-center gap-1 text-[10px] font-semibold text-gray-400 hover:text-red-400 px-1.5 py-0.5 rounded hover:bg-white"
+                title="Clear all notifications from your inbox"
+                aria-label="Clear all notifications"
+                className="flex items-center gap-1 text-xs font-semibold text-gray-600 hover:text-red-600 px-2 py-1 rounded hover:bg-white"
               >
-                <Trash2 size={12} /> Clear
+                <Trash2 size={13} /> Clear all
               </button>
             </div>
           )}

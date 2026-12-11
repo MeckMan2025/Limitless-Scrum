@@ -12,12 +12,14 @@
 // read and write those is decided in dm.js, and nowhere else. And
 // suggestion_plans, which is read-only here (planRules.js).
 
+import { notifyStoredChanges } from './notify.js'
 import { randomUUID } from 'node:crypto'
 import { looseEq, filterRows, orderRows, project } from '../src/lib/restQuery.js'
+import { unfilteredRefusal, deleteCapRefusal } from './writeLimits.js'
 import { pool, validTable, readTable, lockTable, putRow, deleteRow, transaction } from './db.js'
 import { approvedRole } from './auth.js'
 import { publish } from './realtime.js'
-import { UNIQUE, parsePrefer, conflictColumns, upsertTarget, insertClash, normalizeBody } from './restWrite.js'
+import { UNIQUE, parsePrefer, conflictColumns, conflictAllowed, upsertTarget, insertClash, normalizeBody } from './restWrite.js'
 import { guardTeamAccounts } from './teamAccountsRule.js'
 import { cascadeRename } from './renameCascade.js'
 import { guardProfiles } from './profiles-rule.js'
@@ -30,9 +32,12 @@ import { ANNOUNCEMENT_TABLE, handleAnnouncements } from './announcementRules.js'
 import { guardTasks } from './taskTrash.js'
 import { signoffCaller, stampTask, notifySignoff } from './taskSignoff.js'
 import { NOTIFICATIONS, guardNotifications } from './notificationsRule.js'
-import { teamScoped, callerScope, mayReach, teamWriteRefusal, movesTeam } from './teamScope.js'
+import { teamScoped, callerScope, mayReach, shapeRow, matchRows, teamWriteRefusal, prepareInsert, movesTeam, rowChangeRefusal, mayAddEvents } from './teamScope.js'
 import { guardSuggestionReview } from './suggestionReview.js'
+import { guardSuggestions } from './suggestionRules.js'
+import { NOTICE_TABLES, guardNotices } from './noticeRules.js'
 import { PLAN_TABLE, guardPlans } from './planRules.js'
+import { SCHEDULED, guardScheduled } from './scheduledRule.js'
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 
@@ -48,6 +53,29 @@ async function callerName(claims) {
   const p = (await readTable(pool, 'profiles', new URLSearchParams({ id: `eq.${claims.sub}` })))
     .find((r) => String(r.id) === String(claims.sub))
   return p?.display_name || claims.email || 'A reviewer'
+}
+// Who made a row, stamped from the sign-in on a new one and kept as stored on
+// every change after: a suggestion's author, a request's requester, a
+// calendar event's maker. A suggestion's decision is stamped likewise.
+const OWNER_FIELDS = {
+  suggestions: (name, sub) => ({ author: name, author_id: sub, user_id: sub }),
+  requests: (name, sub) => ({ requested_by: name, requested_by_user_id: sub }),
+  calendar_events: (name, sub) => ({ added_by: name, added_by_user_id: sub }),
+}
+function stampOwner(table, row, old, name, claims, now) {
+  const fields = OWNER_FIELDS[table]
+  if (!fields) return row
+  const mine = fields(name, String(claims.sub))
+  if (!old) return { ...row, ...mine }
+  // As stored: a column the old row never had stays absent (older rows).
+  const out = { ...row }
+  const keep = (k) => { if (old[k] === undefined) delete out[k]; else out[k] = old[k] }
+  Object.keys(mine).forEach(keep)
+  if (table === 'suggestions') {
+    if (out.status !== old.status) Object.assign(out, { decided_by: name, decided_at: now })
+    else ['decided_by', 'decided_at'].forEach(keep)
+  }
+  return out
 }
 function stampReply(table, row, old, name, now) {
   if (table !== 'suggestions') return row
@@ -73,18 +101,25 @@ export async function handleRest(method, path, query, body, req, claims) {
   normalizeBody(table, body)
   const pref = parsePrefer(req.headers.prefer)
   if (pref.invalid) return pgError(400, 'PGRST102', 'Prefer: resolution must be merge-duplicates or ignore-duplicates, once')
+  // Only the upsert keys the app uses (restWrite.js CONFLICT_KEYS), before any guard reads the request.
+  // A change or removal says which rows (writeLimits.js), on every table.
+  const unfiltered = unfilteredRefusal(method, query); if (unfiltered) return pgError(400, 'PGRST100', unfiltered)
+  if (!conflictAllowed(table, query)) return pgError(400, 'PGRST100', `on_conflict=${query.get('on_conflict')} is not allowed on ${table}`)
   const refusedProfile = table === 'profiles' && await guardProfiles(method, query, body, req, claims); if (refusedProfile) return refusedProfile
   const refusedInvite = table === 'approved_emails' && await guardInvites(method, query, body, req, claims); if (refusedInvite) return refusedInvite
   const attendanceRefusal = await attendanceWriteRefusal(method, table, claims); if (attendanceRefusal) return attendanceRefusal
   const refusedTeamAccount = table === 'team_accounts' && await guardTeamAccounts(method, query, body, req, claims); if (refusedTeamAccount) return refusedTeamAccount
   const refusedNotification = table === NOTIFICATIONS && await guardNotifications(method, query, body, req, claims); if (refusedNotification) return refusedNotification
   const refusedReview = table === 'suggestions' && await guardSuggestionReview(method, query, body, req, claims); if (refusedReview) return refusedReview
+  const refusedNotice = NOTICE_TABLES.includes(table) && await guardNotices(method, table, query, body, req, claims); if (refusedNotice) return refusedNotice
   // Plans: read here, written only through planRules.js (an approver's buttons, the agent's key).
   const refusedPlan = table === PLAN_TABLE && guardPlans(method); if (refusedPlan) return refusedPlan
+  const refusedScheduled = table === SCHEDULED && await guardScheduled(method, query, body, req, claims); if (refusedScheduled) return refusedScheduled
   const teamDocAnswer = table === 'scouting_schedule' && await guardTeamDocs(method, query, body, req, claims); if (teamDocAnswer) return teamDocAnswer
   if (POLL_TABLES.includes(table)) return handlePolls(method, table, query, body, req, claims)
   if (table === ANNOUNCEMENT_TABLE) return handleAnnouncements(method, table, query, body, req, claims)
   const trashAnswer = table === 'tasks' && await guardTasks(method, query, body, req, claims); if (trashAnswer) return trashAnswer
+  const refusedSuggestion = table === 'suggestions' && await guardSuggestions(method, query, body, req, claims); if (refusedSuggestion) return refusedSuggestion
 
   const prefer = String(req.headers.prefer || '')
   const accept = String(req.headers.accept || '')
@@ -110,18 +145,25 @@ export async function handleRest(method, path, query, body, req, claims) {
   // direct_messages: only your own conversations, for reads and writes alike.
   const priv = dm.isPrivate(table)
   // Team-owned tables (teamScope.js): only your own team's rows.
+  // Profiles: everyone's, but of another team's only PUBLIC_PROFILE.
   const scoped = teamScoped(table)
-  const scope = scoped ? await callerScope(claims) : null
-  const tableRows = async (db) => {
+  const scope = scoped || table === 'profiles' ? await callerScope(claims) : null
+  // The calendar: only those who may add events write new ones (a member requests one).
+  if (table === 'calendar_events' && method === 'POST' && !mayAddEvents(scope)) {
+    return pgError(403, '42501', 'Only a lead, Outreach or Finance can add events: send a request instead')
+  }
+  // mode: 'read', 'write' for the rows a PATCH may reach, 'delete' for a DELETE's.
+  const tableRows = async (db, mode = 'read') => {
     if (priv) return dm.visibleRows(db, claims)
     const rows = await readTable(db, table, query)
-    return scoped ? rows.filter((r) => mayReach(table, r, scope)) : rows
+    return scoped ? rows.filter((r) => mayReach(table, r, scope, mode)) : rows
   }
   const refused = (e) => { if (e.pgrst) return e; throw e }
   const otherTeam = (message) => Object.assign(new Error(message), { pgrst: pgError(403, '42501', message) })
 
   if (method === 'GET' || method === 'HEAD') {
-    const rows = await tableRows(pool)
+    // Shaped before filtering, so no filter can test what isn't shown.
+    const rows = (await tableRows(pool)).map((r) => shapeRow(table, r, scope))
     const r = finish(orderRows(filterRows(rows, query), query.get('order')))
     return method === 'HEAD' ? { ...r, body: undefined } : r
   }
@@ -136,7 +178,7 @@ export async function handleRest(method, path, query, body, req, claims) {
     const changes = []
     // An upsert onto an existing suggestion is an edit like PATCH, so its reply
     // is stamped the same way (a forged replied_by is ignored).
-    const name = table === 'suggestions' && upsert ? await callerName(claims) : null
+    const name = OWNER_FIELDS[table] ? await callerName(claims) : null
     // Tasks: sign-offs and completion are the server's (taskSignoff.js).
     const tw = table === 'tasks' ? await signoffCaller(claims, method, query) : null
     const written = await transaction(async (db) => {
@@ -146,13 +188,18 @@ export async function handleRest(method, path, query, body, req, claims) {
       for (const r of incoming) {
         const row = priv ? await dm.newMessage(db, r, claims, now) : { ...r }
         // Into your own team only; a visitor's blank team is stamped with theirs.
-        if (scoped) { const no = teamWriteRefusal(table, row, scope); if (no) throw otherTeam(no) }
+        if (scoped) {
+          const no = teamWriteRefusal(table, row, scope) || await prepareInsert(table, row, scope, db)
+          if (no) throw otherTeam(no)
+        }
         const idx = upsert ? upsertTarget(table, rows, row, conflictCols) : -1
-        if (scoped && idx >= 0 && (!mayReach(table, rows[idx], scope) || movesTeam(table, rows[idx], row))) throw otherTeam('That belongs to another team')
+        if (scoped && idx >= 0 && (!mayReach(table, rows[idx], scope, 'write') || movesTeam(table, rows[idx], row))) throw otherTeam('That belongs to another team')
+        const notYours = scoped && idx >= 0 && rowChangeRefusal(table, rows[idx], row, scope)
+        if (notYours) throw otherTeam(notYours)
         if (idx >= 0) {
           if (ignore) { out.push(rows[idx]); continue }
           // The row keeps its own id whatever the conflict was matched on.
-          let merged = stampReply(table, { ...rows[idx], ...row, id: rows[idx].id, updated_at: now }, rows[idx], name, now)
+          let merged = stampOwner(table, stampReply(table, { ...rows[idx], ...row, id: rows[idx].id, updated_at: now }, rows[idx], name, now), rows[idx], name, claims, now)
           if (tw) merged = stampTask(merged, rows[idx], tw, now)
           await putRow(db, table, merged)
           changes.push({ table, type: 'UPDATE', record: merged, old_record: rows[idx] })
@@ -165,6 +212,7 @@ export async function handleRest(method, path, query, body, req, claims) {
         if (!('created_at' in row)) row.created_at = now
         if (table === 'suggestions') Object.assign(row, stampReply(table, row, null))
         if (tw) Object.assign(row, stampTask(row, null, tw, now))
+        Object.assign(row, stampOwner(table, row, null, name, claims, now))
         // A new row, upsert or not: it may not take another row's id (that
         // would replace it whole) or a UNIQUE value another row holds.
         {
@@ -175,7 +223,8 @@ export async function handleRest(method, path, query, body, req, claims) {
             throw e
           }
         }
-        await putRow(db, table, row)
+        // A group message can arrive hidden from those who left (dm.js): stored with it.
+        await putRow(db, table, priv ? dm.toStore(row) : row)
         changes.push({ table, type: 'INSERT', record: row })
         if (upsert || UNIQUE[table]) rows.push(row)
         out.push(row)
@@ -186,6 +235,7 @@ export async function handleRest(method, path, query, body, req, claims) {
     if (priv) dm.noteSent(claims, written.length)
     publish(changes)
     if (tw) await notifySignoff(tw).catch((e) => console.error('sign-off notifications:', e.message))
+    await notifyStoredChanges(changes, claims).catch((e) => console.error('notify:', e))
     if (!wantRows && !single) return json(201, undefined)
     return finish(written, 201)
   }
@@ -194,12 +244,17 @@ export async function handleRest(method, path, query, body, req, claims) {
     const patch = body && typeof body === 'object' && !Array.isArray(body) ? body : {}
     const now = new Date().toISOString()
     const changes = []
-    const name = table === 'suggestions' ? await callerName(claims) : null
+    const name = OWNER_FIELDS[table] ? await callerName(claims) : null
     const tw = table === 'tasks' ? await signoffCaller(claims, method, query) : null
     const updated = await transaction(async (db) => {
       await lockTable(db, table)
-      const matched = filterRows(await tableRows(db), query)
+      const visible = await tableRows(db, 'write')
+      // Matched on what the caller may see (matchRows); leaving a group leaves all of it, whichever of its messages were named.
+      const picked = matchRows(table, visible, query, scope)
+      const matched = priv ? dm.widenLeave(visible, picked, patch) : picked
       if (scoped && matched.some((r) => movesTeam(table, r, patch))) throw otherTeam("A row can't be moved to another team")
+      const notYours = scoped && matched.map((r) => rowChangeRefusal(table, r, patch, scope)).find(Boolean)
+      if (notYours) throw otherTeam(notYours)
       const out = []
       for (const r of matched) {
         if (priv) {
@@ -217,7 +272,8 @@ export async function handleRest(method, path, query, body, req, claims) {
           out.push(u)
           continue
         }
-        let u = stampReply(table, { ...r, ...patch, id: r.id, updated_at: patch.updated_at ?? now }, r, name, now)
+        // A message's updated_at is the server's: a read receipt can't backdate it.
+        let u = stampOwner(table, stampReply(table, { ...r, ...patch, id: r.id, updated_at: table === 'messages' ? now : (patch.updated_at ?? now) }, r, name, now), r, name, claims, now)
         if (tw) u = stampTask(u, r, tw, now)
         await putRow(db, table, u)
         changes.push({ table, type: 'UPDATE', record: u, old_record: r })
@@ -230,6 +286,7 @@ export async function handleRest(method, path, query, body, req, claims) {
     if (updated instanceof Error) return updated.pgrst
     publish(changes)
     if (tw) await notifySignoff(tw).catch((e) => console.error('sign-off notifications:', e.message))
+    await notifyStoredChanges(changes, claims).catch((e) => console.error('notify:', e))
     if (!wantRows && !single) return json(204, undefined)
     return finish(updated)
   }
@@ -238,7 +295,10 @@ export async function handleRest(method, path, query, body, req, claims) {
     const changes = []
     const removed = await transaction(async (db) => {
       await lockTable(db, table)
-      const matched = filterRows(await tableRows(db), query)
+      const matched = matchRows(table, await tableRows(db, 'delete'), query, scope)
+      // Not too many at once (writeLimits.js): refused whole, nothing removed.
+      const tooMany = deleteCapRefusal(table, query, matched.length)
+      if (tooMany) throw Object.assign(new Error(tooMany), { pgrst: pgError(400, 'PGRST100', tooMany) })
       if (priv) for (const r of matched) dm.checkDelete(r, claims)
       for (const r of matched) {
         await deleteRow(db, table, r.id)

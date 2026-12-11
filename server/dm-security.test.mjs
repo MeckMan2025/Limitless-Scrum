@@ -261,7 +261,7 @@ test("POST: invalid messages are 400 23514 and nothing is stored", async () => {
   assert.equal(max.status, 201, 'exactly 2000 characters is allowed')
 })
 
-test('POST upserts (merge-duplicates, ignore-duplicates) are 403 42501 and change nothing', async () => {
+test('POST upserts (merge-duplicates, ignore-duplicates) are refused and change nothing', async () => {
   const before = await stored(m1.id)
   const attempts = [
     [C, `?on_conflict=id`, { id: m1.id, sender_id: C.id, recipient_id: C.id, body: 'pwned' }],
@@ -278,7 +278,9 @@ test('POST upserts (merge-duplicates, ignore-duplicates) are 403 42501 and chang
       assertOnlyOwn(who, res, what)
       assert.deepEqual(await stored(m1.id), before, `${what}: A → B is unchanged`)
       assert.equal(await storedCount(), n, `${what}: nothing stored`)
-      assertRefused(res, 403, '42501', what)
+      // A key the app never upserts on is refused before the guard (restWrite.js CONFLICT_KEYS).
+      if (/on_conflict=(?!id$)/.test(q)) assertRefused(res, 400, 'PGRST100', what)
+      else assertRefused(res, 403, '42501', what)
     }
   }
 })

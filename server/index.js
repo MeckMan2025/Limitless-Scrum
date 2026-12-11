@@ -19,6 +19,7 @@
 //   node server/index.js                 run it (PG* variables say which database)
 //   node server/cli.js approve <email>   invite someone (the first account, mostly)
 
+import { startScheduler } from './scheduled.js'
 import http from 'node:http'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -27,6 +28,7 @@ import { fileURLToPath } from 'node:url'
 import { pool, migrate, backfillProfileEmails } from './db.js'
 import { handleAuth, callerFrom } from './auth.js'
 import { handleRest } from './rest.js'
+import { withAudit, audited, purgeAudit } from './audit.js'
 import { seedPolls } from './pollRules.js'
 import { purgeTrash } from './taskTrash.js'
 import { handleStorage, openFile } from './storage.js'
@@ -127,13 +129,16 @@ async function serveApi(req, res, path, url) {
     const r = await handleAuth(method, sub.slice(8), url.searchParams, await parseJson(), req)
     return sendJson(res, r.status, r.body)
   }
+  // Writes are recorded (audit.js): who, what, which rows.
+  const audit = (kind, target, body, fn) => (audited(kind, method, target.split(':').pop(), body) ? withAudit({ method, target, claims }, fn) : fn())
   if (sub.startsWith('/rest/v1/')) {
     const body = ['POST', 'PATCH', 'PUT'].includes(method) ? await parseJson() : null
-    const r = await handleRest(method, sub.slice(8), url.searchParams, body, req, claims)
+    const table = decodeURIComponent(sub.slice(9).split('/')[0].split('?')[0])
+    const r = await audit('rest', table, body, () => handleRest(method, sub.slice(8), url.searchParams, body, req, claims))
     return sendJson(res, r.status, r.body, r.headers)
   }
   if (sub.startsWith('/storage/v1/')) {
-    const r = await handleStorage(method, sub.slice(11), req, readBody, claims)
+    const r = await audit('storage', `storage:${sub.slice(12).split('/')[1] || ''}`, null, () => handleStorage(method, sub.slice(11), req, readBody, claims))
     if (!r.file) return sendJson(res, r.status, r.body)
     res.writeHead(200, { 'Content-Type': r.contentType, 'Content-Length': r.size, 'Cache-Control': 'public, max-age=3600' })
     if (method === 'HEAD') return res.end()
@@ -141,11 +146,15 @@ async function serveApi(req, res, path, url) {
   }
   if (sub.startsWith('/agent/v1/')) {
     const body = method === 'POST' ? await parseJson() : null
-    const r = await handleAgent(method, sub.slice(9), url.searchParams, body, req)
+    const r = await (method === 'POST'
+      ? withAudit({ method, target: `agent:${sub.slice(10).split('/')[0]}`, claims: { agent: true } }, () => handleAgent(method, sub.slice(9), url.searchParams, body, req))
+      : handleAgent(method, sub.slice(9), url.searchParams, body, req))
     return sendJson(res, r.status, r.body)
   }
   if (sub.startsWith('/functions/v1/')) {
-    const r = await handleFunction(method, sub.slice(14), await parseJson(), claims)
+    const body = await parseJson()
+    const name = sub.slice(14).split('/')[0]
+    const r = await audit('functions', `fn:${name}`, body, () => handleFunction(method, sub.slice(14), body, claims))
     return sendJson(res, r.status, r.body)
   }
   return sendJson(res, 404, { error: 'Not found' })
@@ -192,7 +201,13 @@ await bindBuiltInApprovers()
 const purge = () => purgeTrash().then((n) => { if (n) console.log(`Trash: removed ${n} task(s) deleted over 30 days ago`) }, (e) => console.error('Trash purge failed:', e.message))
 await purge()
 setInterval(purge, 3 * 60 * 60 * 1000).unref()
+// The audit log keeps 90 days (audit.js): now, and daily.
+const purgeLog = () => purgeAudit().then((n) => { if (n) console.log(`Audit log: removed ${n} entr${n === 1 ? 'y' : 'ies'} over 90 days old`) }, (e) => console.error('Audit purge failed:', e.message))
+await purgeLog()
+setInterval(purgeLog, 24 * 60 * 60 * 1000).unref()
 server.listen(PORT, LISTEN_HOST, () => console.log(`Limitless Scrum on :${PORT}${BASE}/`))
+// Calendar reminders, every minute (scheduled.js).
+startScheduler()
 
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, () => {

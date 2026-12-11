@@ -10,11 +10,11 @@ import PasswordInput from './PasswordInput'
 import { usePermissions } from '../hooks/usePermissions'
 import { HOME_TEAM_NUMBER, isHomeTeamNumber, teamAuthEmail } from '../data/team'
 import NotificationBell from './NotificationBell'
-import { triggerPush } from '../utils/pushHelper'
 import { getSideStyle } from '../utils/sideColors'
-import { ROLE_GUIDE } from '../data/roleGuide'
-import { PICKER_ROLES, ROLE_PICKER_GROUPS, ROLE_DESC, roleLabel } from '../data/orgRoles'
+import { PICKER_ROLES, ROLE_PICKER_GROUPS, roleLabel } from '../data/orgRoles'
+import { roleDesc, roleGuide, useRoleDescriptions } from '../lib/roleDescriptions'
 import { SENIOR_TAGS } from '../hooks/usePermissions'
+import { channelName } from '../lib/realtimeChannel'
 
 // Every role, its group and its description come from the one catalog the
 // Org Chart uses (data/orgRoles.js). Values are stored tags; show roleLabel().
@@ -30,7 +30,6 @@ const isPermanentMember = (m) => !!m && (
   PROTECTED_MEMBER_NAMES.includes((m.display_name || '').trim().toLowerCase())
 )
 
-const ROLE_DESCRIPTIONS = ROLE_DESC
 
 
 // Approved-email display names.
@@ -77,6 +76,7 @@ const inviteName = (email) => {
 }
 
 function UserManagement({ onViewProfile }) {
+  useRoleDescriptions() // re-draw when the team rewords a role
   const { user, username } = useUser()
   const { canManageUsers, canAdminAccounts, canChangeRoles, canRequestRoles, hasLeadTag, canManageOwnTeam, myTeamNumber, isSeniorLead } = usePermissions()
   const SCOPE = teamScope(myTeamNumber)
@@ -370,7 +370,7 @@ function UserManagement({ onViewProfile }) {
   useEffect(() => {
     if (!canManageUsers) return
     const channel = supabase
-      .channel('approved-emails-changes')
+      .channel(channelName('approved-emails-changes'))
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'approved_emails' }, onlyMyTeam((payload) => {
         setWhitelistedEmails(prev => {
           if (prev.some(e => e.id === payload.new.id)) return prev
@@ -773,25 +773,7 @@ function UserManagement({ onViewProfile }) {
       // Sync local state with what the DB actually saved
       const saved = rows[0]
       setRegisteredMembers(prev => prev.map(m => m.id === memberId ? { ...m, function_tags: saved.function_tags, authority_tier: saved.authority_tier } : m))
-      // Notify the user about their role change
-      const notif = {
-        id: String(Date.now()) + Math.random().toString(36).slice(2),
-        user_id: memberId,
-        type: 'role_change',
-        title: wasAdded ? 'New Role Assigned!' : 'Role Removed',
-        body: wasAdded
-          ? `You're now a ${roleLabel(role)}!`
-          : `You're no longer a ${roleLabel(role)}.`,
-        data: JSON.stringify({ role, action: wasAdded ? 'added' : 'removed' }),
-      }
-      getAuthHeaders().then(h =>
-        fetch(`${supabaseUrl}/rest/v1/notifications`, {
-          method: 'POST',
-          headers: { ...h, 'Content-Type': 'application/json' },
-          body: JSON.stringify(notif),
-        })
-      ).catch(() => {})
-      triggerPush(notif)
+      // They're told by the server, from the change as saved (server/notify.js).
     } catch (err) {
       // Rollback
       setRegisteredMembers(prev => prev.map(m => m.id === memberId ? { ...m, function_tags: currentRoles } : m))
@@ -1751,7 +1733,7 @@ function UserManagement({ onViewProfile }) {
                             className="w-full text-left px-4 py-3 text-sm hover:bg-brand-blue/20 active:bg-brand-blue/30 transition-colors text-gray-600 border-b border-gray-50 disabled:opacity-50"
                           >
                             {roleLabel(role)}
-                            <span className="block text-xs text-gray-400 mt-0.5">{ROLE_DESCRIPTIONS[role]}</span>
+                            <span className="block text-xs text-gray-400 mt-0.5">{roleDesc(role)}</span>
                           </button>
                         ))}
                       </div>
@@ -2014,7 +1996,7 @@ function UserManagement({ onViewProfile }) {
               </button>
             </div>
             <div className="p-5 space-y-5 overflow-y-auto">
-              {ROLE_GUIDE.map(group => (
+              {roleGuide().map(group => (
                 <div key={group.category}>
                   <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">{group.category}</h4>
                   <div className="space-y-2">

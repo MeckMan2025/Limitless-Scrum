@@ -1,7 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { onlyMyTeam, stampStored, stampTeam, teamScope } from '../lib/teamScope'
 import { restHeaders } from '../lib/restHeaders'
-import { notifyLeadOfCoLeadAction } from '../lib/coLeadNotice'
 import {
   ChevronLeft, ChevronRight, Plus, X, Trash2, Pencil,
   CalendarDays, CalendarRange, Calendar as CalendarIcon, List,
@@ -17,25 +16,14 @@ import NotificationBell from './NotificationBell'
 import { useToast } from './ToastProvider'
 import RequestsBadge from './RequestsBadge'
 import { taskLabel } from '../lib/taskProject'
+import { shownOnCalendar } from '../lib/calendarShown'
+import { channelName } from '../lib/realtimeChannel'
+import { CATEGORIES, formatTime, reminderText } from '../lib/calendarReminder'
 
 // ---------------------------------------------------------------------------
 // Categories, departments, priorities
 // ---------------------------------------------------------------------------
-const CATEGORIES = {
-  meeting:     { label: 'Meeting',     emoji: '🔵', color: '#3b82f6', soft: '#dbeafe', text: '#1d4ed8', dept: ['team', 'business'] },
-  competition: { label: 'Competition', emoji: '🏆', color: '#ef4444', soft: '#fee2e2', text: '#b91c1c', dept: ['team'] },
-  outreach:    { label: 'Outreach',    emoji: '🌱', color: '#22c55e', soft: '#dcfce7', text: '#15803d', dept: ['business'] },
-  workshop:    { label: 'Workshop',    emoji: '🛠️', color: '#a855f7', soft: '#f3e8ff', text: '#7e22ce', dept: ['programming', 'technical'] },
-  birthday:    { label: 'Birthday',    emoji: '🎂', color: '#ec4899', soft: '#fce7f3', text: '#be185d', dept: ['team'] },
-  fundraising: { label: 'Fundraising', emoji: '💰', color: '#f97316', soft: '#ffedd5', text: '#c2410c', dept: ['business'] },
-  finance:     { label: 'Finance Deadline', emoji: '💸', color: '#eab308', soft: '#fef9c3', text: '#a16207', dept: ['business'] },
-  // A deadline rather than something you turn up to. Teal so it doesn't read
-  // as a Finance Deadline, which is yellow and means money specifically.
-  due:         { label: 'Due Date',    emoji: '📋', color: '#06b6d4', soft: '#cffafe', text: '#0e7490', dept: ['team', 'business', 'programming', 'technical'] },
-  // For anything that isn't one of the above — kept neutral so it doesn't
-  // read as a category with its own meaning.
-  other:       { label: 'Other',       emoji: '📌', color: '#6b7280', soft: '#f3f4f6', text: '#4b5563', dept: ['team'] },
-}
+// CATEGORIES lives in lib/calendarReminder.js: the server's reminders use it too.
 
 // Quick-picks for the finance category — the deadlines Finance schedules most.
 const FINANCE_DEADLINES = [
@@ -89,14 +77,6 @@ const addDays = (d, n) => { const r = new Date(d); r.setDate(r.getDate() + n); r
 const startOfWeek = (d) => addDays(d, -d.getDay())
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
 const formatHuman = (d) => d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
-const formatTime = (t) => {
-  if (!t) return ''
-  const [h, m] = t.split(':').map(Number)
-  if (Number.isNaN(h)) return t
-  const period = h >= 12 ? 'PM' : 'AM'
-  const hh = ((h + 11) % 12) + 1
-  return `${hh}:${pad2(m || 0)} ${period}`
-}
 
 // Compute when a reminder for this event should fire. Returns a Date or null
 // (null = skip — no start_time + reminder.disabled, or computed time is in the past).
@@ -168,7 +148,7 @@ function CalendarView({ tabs = [], tasksByTab = {}, onOpenTask } = {}) {
     // fresh fetch happens in the background.
     try {
       const cached = localStorage.getItem('calendar-events-cache')
-      return cached ? JSON.parse(cached) : []
+      return cached ? JSON.parse(cached).filter(shownOnCalendar) : []
     } catch { return [] }
   })
   const [reactions, setReactions] = useState(() => {
@@ -199,8 +179,9 @@ function CalendarView({ tabs = [], tasksByTab = {}, onOpenTask } = {}) {
         })
         const data = await res.json()
         if (!alive || !Array.isArray(data)) return
-        setEvents(data)
-        try { localStorage.setItem('calendar-events-cache', JSON.stringify(data)) } catch {}
+        const shown = data.filter(shownOnCalendar)
+        setEvents(shown)
+        try { localStorage.setItem('calendar-events-cache', JSON.stringify(shown)) } catch {}
       } catch (err) {
         console.error('Calendar load failed:', err)
       }
@@ -209,12 +190,13 @@ function CalendarView({ tabs = [], tasksByTab = {}, onOpenTask } = {}) {
     // Patch state in place instead of refetching — avoids races that wipe
     // optimistic inserts before the new row is visible to a SELECT.
     const channel = supabase
-      .channel('calendar-events-changes')
+      .channel(channelName('calendar-events-changes'))
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'calendar_events' }, onlyMyTeam((payload) => {
+        if (!shownOnCalendar(payload.new)) return
         setEvents(prev => prev.some(e => e.id === payload.new.id) ? prev : [...prev, payload.new])
       }))
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'calendar_events' }, onlyMyTeam((payload) => {
-        setEvents(prev => prev.map(e => e.id === payload.new.id ? payload.new : e))
+        setEvents(prev => prev.map(e => e.id === payload.new.id ? payload.new : e).filter(shownOnCalendar))
       }))
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'calendar_events' }, onlyMyTeam((payload) => {
         setEvents(prev => prev.filter(e => e.id !== payload.old.id))
@@ -247,7 +229,7 @@ function CalendarView({ tabs = [], tasksByTab = {}, onOpenTask } = {}) {
     }
     load()
     const channel = supabase
-      .channel('calendar-reactions-changes')
+      .channel(channelName('calendar-reactions-changes'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'calendar_birthday_reactions' }, load)
       .subscribe()
     return () => { alive = false; supabase.removeChannel(channel) }
@@ -344,17 +326,15 @@ function CalendarView({ tabs = [], tasksByTab = {}, onOpenTask } = {}) {
   const scheduleReminder = async (event) => {
     const sendAt = computeReminderSendAt(event)
     if (!sendAt) return
-    const r = event.metadata?.reminder || {}
     const url = import.meta.env.VITE_SUPABASE_URL
     const key = import.meta.env.VITE_SUPABASE_ANON_KEY
-    const cat = CATEGORIES[event.category] || CATEGORIES[event.event_type] || CATEGORIES.meeting
     // Stamped with the team, so process-scheduled sends it to this team only.
     const row = stampTeam({
       id: 'sn_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
       event_id: event.id,
       send_at: sendAt.toISOString(),
-      title: `${cat.emoji} ${event.name}`,
-      body: r.message || (event.start_time ? `Starts at ${formatTime(event.start_time)}${event.location ? ' · ' + event.location : ''}` : `Today${event.location ? ' · ' + event.location : ''}`),
+      // What it will say; the server builds it again from the event when it fires.
+      ...reminderText(event),
       type: 'calendar_event',
       force: false,
       created_by: username,
@@ -449,8 +429,7 @@ function CalendarView({ tabs = [], tasksByTab = {}, onOpenTask } = {}) {
     setEvents(prev => [...prev, newEvent])
     addToast('Event created', 'success')
     // A member would have had to request this; a co-lead just does it, so the
-    // lead they share the job with is told.
-    notifyLeadOfCoLeadAction({ actor: username, tags: functionTags, type: 'calendar_event', detail: newEvent.name })
+    // lead they share the job with is told, by the server once it is saved.
 
     const url = import.meta.env.VITE_SUPABASE_URL
     const key = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -863,7 +842,6 @@ function Dashboard({ events, taskEvents, username, onOpenEvent, onOpenTask, onTo
     .filter(t => t.date_key >= todayKey && t.date_key <= weekEndKey && (t.assignee || '').toLowerCase() === (username || '').toLowerCase() && t.status !== 'done' && t.status !== 'completed')
     .sort((a, b) => a.date_key.localeCompare(b.date_key))
     .slice(0, 4), [taskEvents, username, todayKey, weekEndKey])
-  const birthdays = all.filter(e => e.category === 'birthday').slice(0, 3)
   const nextComp = all.find(e => e.category === 'competition')
 
   const Card = ({ title, children, accent, action }) => (
@@ -878,7 +856,7 @@ function Dashboard({ events, taskEvents, username, onOpenEvent, onOpenTask, onTo
   )
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
       <Card title="This Week" accent="#3b82f6">
         {upcoming.length === 0 ? <p className="text-xs text-gray-400">Nothing scheduled this week.</p> : (
           <ul className="space-y-1">
@@ -900,18 +878,6 @@ function Dashboard({ events, taskEvents, username, onOpenEvent, onOpenTask, onTo
                 <span className="w-1.5 h-1.5 rounded-full inline-block mr-1.5" style={{ background: TASK_PRIORITY_COLOR[t.priority] || '#9ca3af' }} />
                 <span className="font-medium text-gray-700">{t.name}</span>
                 <span className="text-gray-400"> · {formatHuman(fromKey(t.date_key))}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-      <Card title="Birthdays This Week" accent="#ec4899">
-        {birthdays.length === 0 ? <p className="text-xs text-gray-400">No birthdays this week.</p> : (
-          <ul className="space-y-1">
-            {birthdays.map(b => (
-              <li key={b.id + b.date_key} onClick={() => onOpenEvent(b)} className="text-xs cursor-pointer hover:bg-gray-50 rounded px-1 py-0.5 truncate">
-                🎂 <span className="font-medium text-gray-700">{b.name}</span>
-                <span className="text-gray-400"> · {formatHuman(fromKey(b.date_key))}</span>
               </li>
             ))}
           </ul>

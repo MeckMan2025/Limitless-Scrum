@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, Component } from 'react'
-import { onlyMyTeam, teamScope } from '../lib/teamScope'
+import { onlyMyTeam, teamScope, rowBelongs } from '../lib/teamScope'
 import { restHeaders } from '../lib/restHeaders'
 import { Send, Trash2 } from 'lucide-react'
 import { supabase } from '../supabase'
@@ -7,7 +7,7 @@ import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import NotificationBell from './NotificationBell'
 import { triggerPush } from '../utils/pushHelper'
-import { HOME_TEAM_NUMBER } from '../data/team'
+import { channelName } from '../lib/realtimeChannel'
 
 class ChatErrorBoundary extends Component {
   state = { hasError: false }
@@ -130,9 +130,9 @@ function QuickChat({ channel = 'all' }) {
   useEffect(() => {
     fetchMessages()
 
-    // Clean up messages older than 24 hours from the DB
+    // Clean up our own team's messages older than 24 hours (each team its own chat)
     const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
-    fetch(`${supabaseUrl}/rest/v1/messages?created_at=lt.${cutoff}`, {
+    fetch(`${supabaseUrl}/rest/v1/messages?${SCOPE}&created_at=lt.${cutoff}`, {
       method: 'DELETE',
       headers: restHeaders(),
     }).catch(err => console.error('Failed to clean up old messages:', err))
@@ -155,7 +155,7 @@ function QuickChat({ channel = 'all' }) {
   // Real-time subscription — filter client-side by channel
   useEffect(() => {
     const sub = supabase
-      .channel('messages-changes-' + channel)
+      .channel(channelName('messages-changes-' + channel))
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, onlyMyTeam((payload) => {
         if ((payload.new.channel || 'all') !== channel) return
         const age = Date.now() - new Date(payload.new.created_at).getTime()
@@ -199,7 +199,8 @@ function QuickChat({ channel = 'all' }) {
 
     const message = {
       id: (user?.id || 'anon') + ':' + Date.now() + Math.random().toString(36).slice(2),
-      sender: isTeam ? `${teamNumber} ${username}` : `${HOME_TEAM_NUMBER} Limitless Scrum`,
+      // The server stamps it from the profile (teamScope.js senderFor); the same here.
+      sender: isTeam ? `${teamNumber} ${username}` : username,
       content: newMessage.trim(),
       created_at: new Date().toISOString(),
       channel,
@@ -229,13 +230,14 @@ function QuickChat({ channel = 'all' }) {
         const now = Date.now()
         if (now - lastPushTimestamp.current > 30000) {
           lastPushTimestamp.current = now
-          const senderName = isTeam ? `${teamNumber} ${username}` : `${HOME_TEAM_NUMBER} Limitless Scrum`
+          const senderName = message.sender
           const channelLabel = CHANNEL_LABELS[channel] || 'All'
           const truncatedMsg = message.content.length > 80 ? message.content.slice(0, 80) + '...' : message.content
-          supabase.from('profiles').select('id').then(({ data: profiles }) => {
+          // Only our own team hears our chat (other teams can't read it).
+          supabase.from('profiles').select('id,team_number').then(({ data: profiles }) => {
             if (!profiles) return
             for (const p of profiles) {
-              if (p.id === user?.id) continue
+              if (p.id === user?.id || !rowBelongs(p, myTeamNumber)) continue
               triggerPush({
                 user_id: p.id,
                 type: 'chat_message',

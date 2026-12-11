@@ -319,7 +319,7 @@ function blankPit() {
   return {
     kind: 'pit', v: 1, id: '', ts: 0, scouter: settings.scouter, event: settings.event, team: '',
     robotName: '', drivers: '', drive: null, swerve: '', gearRatio: '', intake: null, capacity: 0, scoring: '', autos: '', climbMax: null, canGetDown: null,
-    beachRisk: null, strengths: '', problems: [], probNotes: '', strategy: '', notes: ''
+    beachRisk: null, strengths: '', problems: [], probNotes: '', strategy: '', notes: '', song: ''
   };
 }
 // Scouting a team before the event, from match videos and past results.
@@ -509,6 +509,7 @@ $('#pitForm').innerHTML = `
   ${text('probNotes', 'Problems in their words', 'What do they struggle with or keep fixing?')}
   ${text('strategy', 'Their strategy', 'What do they plan to do in a match? e.g. score from the hub, play defense, climb early')}
   ${text('notes', 'Other notes')}
+  ${input('song', 'What song best defines your team? (optional)', 'Ask them, just for fun')}
 </div></div>
 <div class="savebar"><button type="button" class="btn primary" id="btnSavePit">Save pit entry</button><button type="button" class="btn" id="btnResetPit">Reset</button></div>
 <div class="card"><h2>Pit entries on this device</h2><div id="pitList" class="row"></div></div>`;
@@ -887,7 +888,7 @@ const TABLES = {
   },
   pits: {
     rows: () => pits,
-    cols: [['Team', p => +p.team], ['Robot', p => p.robotName || null], ['Driver', p => p.drivers || null], ['Drive', p => p.drive], ['Swerve', p => p.swerve || null], ['Gear ratio', p => p.gearRatio || null], ['Intake', p => p.intake], ['Holds', p => p.capacity], ['Rung', p => p.climbMax], ['Gets down', p => p.canGetDown, yn], ['Beach risk', p => p.beachRisk, yn], ['Scouter', p => p.scouter]],
+    cols: [['Team', p => +p.team], ['Robot', p => p.robotName || null], ['Driver', p => p.drivers || null], ['Drive', p => p.drive], ['Swerve', p => p.swerve || null], ['Gear ratio', p => p.gearRatio || null], ['Intake', p => p.intake], ['Holds', p => p.capacity], ['Rung', p => p.climbMax], ['Gets down', p => p.canGetDown, yn], ['Beach risk', p => p.beachRisk, yn], ['Song', p => p.song || null], ['Scouter', p => p.scouter]],
     open: p => openTeam(p.team)
   }
 };
@@ -955,7 +956,7 @@ function pitBlock(list) {
     fact('intake: ', p => p.intake), num('holds ', p => p.capacity, ' balls', true), num('highest rung ', p => p.climbMax),
     fact('', p => p.canGetDown, v => v === 'true' ? 'can get down' : "can't get down"), fact('', p => p.beachRisk, v => v === 'true' ? 'gets beached often' : 'rarely beached')].filter(Boolean);
   const who = p => many && p.scouter ? ` <span class="muted">— ${esc(p.scouter)}</span>` : '';
-  const notes = [['Scoring', p => p.scoring], ['Autos', p => p.autos], ['Strengths', p => p.strengths], ['Problems', p => [p.problems.join(', '), p.probNotes].filter(Boolean).join(': ')], ['Strategy', p => p.strategy], ['Notes', p => p.notes]]
+  const notes = [['Scoring', p => p.scoring], ['Autos', p => p.autos], ['Strengths', p => p.strengths], ['Problems', p => [p.problems.join(', '), p.probNotes].filter(Boolean).join(': ')], ['Strategy', p => p.strategy], ['Notes', p => p.notes], ['Team song', p => p.song]]
     .flatMap(([k, f]) => list.filter(p => f(p)).map(p => `<div class="quote"><b>${k}:</b> ${esc(f(p))}${who(p)}</div>`)).join('');
   const entries = list.map(p => `<div class="row" style="margin:6px 0"><span class="muted">${esc(p.scouter || 'Unknown scout')} · ${p.ts ? new Date(p.ts).toLocaleString() : ''}</span>${formButtons('pit', p.id)}</div>`).join('');
   return `${facts.length ? `<p>${facts.join(' · ')}</p>` : ''}${notes}

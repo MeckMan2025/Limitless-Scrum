@@ -18,7 +18,7 @@
 // until the new one is in, they are sent nothing from these tables (an event
 // published in the same instant as a demotion can't slip through).
 
-import { teamScoped, mayReach, callerScope } from './teamScope.js'
+import { teamScoped, mayReach, callerScope, shapeRow } from './teamScope.js'
 
 const TTL_MS = 30_000
 const cache = new Map() // sub -> { who, at, pending }
@@ -72,6 +72,14 @@ export function readAllowed(table, row, claims) {
   // Team-owned tables (teamScope.js): your own team's rows only.
   if (scoped) return mayReach(table, row, entry.scope)
   return rule(entry.who, row, functions.teamKey)
+}
+
+// What this socket may see of a row it may read: profiles of another team are
+// cut to their public columns (teamScope.js shapeRow). Not known yet: public.
+export function shapeFor(table, row, claims) {
+  if (table !== 'profiles' || !row) return row
+  const entry = cache.get(claims?.sub)
+  return shapeRow(table, row, entry?.known ? entry.scope : undefined)
 }
 
 // For tests.

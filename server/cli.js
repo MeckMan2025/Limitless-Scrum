@@ -14,16 +14,21 @@
 //                                                (the old one stops working); `agent-key off` removes it
 //   node server/cli.js plan-approver [list | add <email> | remove <email>]
 //                                                who approves plans and presses Go live (planRules.js)
+//   node server/cli.js audit [--table suggestions] [--since 2d] [--caller <id or name>]
+//                              [--method DELETE] [--limit 200] [--rows] [--json]
+//                                                who wrote what, newest first (audit.js; kept 90
+//                                                days); --rows also shows what deleted rows held
 //
 // On the robotics server, inside the running container:
 //   sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js create-user someone@example.org "Pat Lead" Co-Founder
 
 import { randomBytes, randomUUID } from 'node:crypto'
-import { inviteRoles } from '../src/lib/inviteRoles.js'
+import { accountRoles } from '../src/lib/inviteRoles.js'
 import { pool, migrate, readTable, lockTable, putRow, transaction } from './db.js'
 import { createUser, findUserByEmail, hashPassword, signupAllowed } from './auth.js'
 import { makeAgentKey, removeAgentKey } from './agent.js'
 import { KNOWN_TAGS as KNOWN_ROLES, newUnknownRoles, unknownMessage } from '../src/lib/roleCatalog.js'
+import { readAudit } from './audit.js'
 import { BUILT_IN_APPROVERS, approverEntries, addApprover, removeApprover, bindBuiltInApprovers, allApprovers } from './planRules.js'
 
 const [cmd, emailArg, ...rest] = process.argv.slice(2)
@@ -36,9 +41,11 @@ async function main() {
   await migrate()
   if (cmd === 'create-user') {
     const name = String(rest[0] || '').trim()
-    // Roles read the way an invitation's are (src/lib/inviteRoles.js), so
-    // "member"/"teammate" are access levels, not tags, and "Guest" alone is guest.
-    const { tags, tier } = inviteRoles(rest[1] || 'member')
+    // Roles read the way an invitation's are, and as admin-create-user reads
+    // them (accountRoles in src/lib/inviteRoles.js): "member"/"teammate" are
+    // access levels, not tags, "Guest" alone is guest, and 'lead' is the
+    // profile's role, never a tag.
+    const { role: given, tags, tier } = accountRoles(rest[1])
     if (!email.includes('@') || !name) {
       console.error('Usage: node server/cli.js create-user <email> "<name>" [roles, comma-separated]')
       process.exitCode = 1
@@ -62,7 +69,7 @@ async function main() {
         id: user.id,
         display_name: name,
         email,
-        role: 'member',
+        role: given,
         authority_tier: tier,
         function_tags: tags,
         must_change_password: true,
@@ -143,6 +150,24 @@ async function main() {
     }
     return
   }
+  if (cmd === 'audit') {
+    const args = process.argv.slice(3)
+    const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined }
+    const known = new Set(['--table', '--since', '--caller', '--method', '--limit', '--rows', '--json'])
+    const bad = args.find((a, i) => a.startsWith('--') && !known.has(a))
+    if (bad) { console.error(`Unknown option ${bad}. Usage: node server/cli.js audit [--table t] [--since 2d] [--caller who] [--method DELETE] [--limit n] [--rows] [--json]`); process.exitCode = 1; return }
+    const entries = await readAudit({ table: opt('table'), since: opt('since') || '2d', caller: opt('caller'), method: opt('method'), limit: opt('limit') })
+    if (args.includes('--json')) { console.log(JSON.stringify(entries, null, 2)); return }
+    if (!entries.length) { console.log('No entries.'); return }
+    for (const e of entries) {
+      const who = e.caller ? `${e.name || '?'}${e.team ? ` [${e.team}]` : ''} ${e.caller}` : 'signed out'
+      const ids = (e.row_ids || []).slice(0, 10).join(', ') + (e.row_count > 10 ? `, ... (${e.row_count})` : '')
+      console.log(`${e.ts.toISOString()}  ${e.method.padEnd(6)} ${e.target}  ${e.status}  ${who}  rows=${e.row_count}${ids ? `  ${ids}` : ''}`)
+      if (args.includes('--rows') && e.deleted) for (const r of e.deleted) console.log(`    deleted: ${JSON.stringify(r)}`)
+    }
+    console.log(`${entries.length} entr${entries.length === 1 ? 'y' : 'ies'}, newest first.`)
+    return
+  }
   if (cmd === 'agent-key') {
     if (emailArg === 'off') {
       await removeAgentKey()
@@ -153,7 +178,7 @@ async function main() {
     console.log('Put it in the Keychain of the Mac that runs the agent (tools/suggestion-agent/README.txt).')
     return
   }
-  console.log('Usage: node server/cli.js create-user <email> "<name>" [roles] | reset <email> | list | approve <email> [roles] | agent-key [off] | plan-approver [list | add <email> | remove <email>]')
+  console.log('Usage: node server/cli.js create-user <email> "<name>" [roles] | reset <email> | list | approve <email> [roles] | agent-key [off] | plan-approver [list | add <email> | remove <email>] | audit [--table t] [--since 2d] [--caller who] [--method m] [--rows] [--json]')
   process.exitCode = 1
 }
 

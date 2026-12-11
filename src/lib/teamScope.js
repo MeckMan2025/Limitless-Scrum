@@ -36,6 +36,31 @@ export function storedTeamScope(column = 'team_number') {
   return teamScope(n, column)
 }
 
+// Which team this browser is signed in as, kept where the rest of the app
+// reads it. Changing it tells whoever follows the team (teamDoc.js), so they
+// move to the new team's copies: it is set after sign-in, often after they
+// first asked.
+export const TEAM_CHANGED = 'scrum-team-changed'
+export function setStoredTeamNumber(n) {
+  let before = null
+  try {
+    before = window.localStorage.getItem('scrum-team-number')
+    if (n === null || n === undefined) window.localStorage.removeItem('scrum-team-number')
+    else window.localStorage.setItem('scrum-team-number', String(n))
+  } catch { /* ignore */ }
+  const after = n === null || n === undefined ? null : String(n)
+  if (before !== after) { try { window.dispatchEvent(new Event(TEAM_CHANGED)) } catch { /* ignore */ } }
+}
+
+// A team's own copy of one of the shared settings documents (server/teamDocs.js,
+// teamScope.js docTeam): ours keep their plain ids, a visiting team's carry
+// its number ('app_settings@1234'). Read when called, so it follows sign-in.
+export function storedDocId(id) {
+  let n = ''
+  try { n = (window.localStorage.getItem('scrum-team-number') || '').trim() } catch { n = '' }
+  return n && n !== HOME ? `${id}@${n}` : id
+}
+
 // Stamp a row with its owner on the way in, so the filter above has something
 // to match next time. Radical rows are left unstamped, matching NULL.
 // `column` is 'team_number' except where a table keeps its owner elsewhere:

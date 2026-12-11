@@ -10,7 +10,7 @@ export const ROLE_GUIDE = [
     roles: [
       {
         name: 'Team Lead',
-        summary: 'The student team captain: leads the whole team, across Business, Mechanical and Software.',
+        summary: 'The student team captain: leads the whole team, across Business, Technical and Software.',
         objectives: [
           'Set the team\'s student priorities with the leads, mentors and coaches.',
           'Keep the departments working toward the same robot and the same season goals.',
@@ -145,7 +145,7 @@ export const ROLE_GUIDE = [
     ],
   },
   {
-    category: 'Mechanical & Software',
+    category: 'Technical & Software',
     roles: [
       {
         name: 'Technical Lead',
@@ -238,6 +238,21 @@ export const ROLE_GUIDE = [
         ],
       },
       {
+        name: 'Manufacturing',
+        summary: "Makes the robot's parts from the CAD drawings.",
+        objectives: [
+          'Cut, drill, machine and 3D print parts to the drawings.',
+          'Check parts against the drawings before they go to assembly.',
+          'Keep stock, tools and machines ready, and follow the shop safety rules.',
+          'Tell CAD when a part is hard to make, so the design can change.',
+        ],
+        sources: [
+          'CAD drawings and the parts list',
+          'The Technical Lead and assembly',
+          'The Safety Captain and shop rules',
+        ],
+      },
+      {
         name: 'Pit Crew',
         summary: 'Keeps the robot ready to play between matches at competitions.',
         objectives: [
@@ -253,6 +268,32 @@ export const ROLE_GUIDE = [
           'Notes from the drive team after each match',
           'The Safety Captain and pit rules',
         ],
+      },
+    ],
+  },
+  {
+    category: 'Presentation',
+    roles: [
+      {
+        name: 'Presentation Lead',
+        summary: "Leads the presentation team: the team's judged presentations, award interviews and pitch.",
+        objectives: [
+          'Plan what the team presents for each award and event, and who presents it.',
+          'Run practice sessions and give feedback before judging.',
+          'Gather the facts, photos and numbers presentations need from every department.',
+          'Make sure presenters are ready and on time for judging slots.',
+        ],
+        sources: ['FIRST award descriptions and judging guidance', 'The Business Lead and the Impact submission', 'Coaches and mentors', 'Every department, for what the team built and did'],
+      },
+      {
+        name: 'Presentation Member',
+        summary: "Writes and gives the team's presentations: to judges, at events and to sponsors.",
+        objectives: [
+          'Learn the team story, the robot and the season well enough to answer questions.',
+          'Help write and rehearse presentations and interview answers.',
+          'Present at judging, events and sponsor meetings.',
+        ],
+        sources: ['The Presentation Lead', 'Department leads, about the robot and outreach', 'Past presentations and judges\' feedback'],
       },
     ],
   },

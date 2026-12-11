@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react'
-import { teamScope } from '../lib/teamScope'
+import { teamScope, storedDocId } from '../lib/teamScope'
 import { usePermissions } from '../hooks/usePermissions'
 import { lazyHeadersWith } from '../lib/restHeaders'
 import { ThumbsUp } from 'lucide-react'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
+import { channelName } from '../lib/realtimeChannel'
 
 // The "?" panel in the bell: ideas pitched from under-construction pages (and
 // the suggestions box generally). EVERYONE can see them and thumbs-up the ones
@@ -29,8 +30,8 @@ export function useIdeasPanel(canReview) {
     const load = async () => {
       try {
         const [sRes, vRes] = await Promise.all([
-          fetch(`${supabaseUrl}/rest/v1/suggestions?${SCOPE}&status=eq.pending&order=created_at.desc&limit=20&select=id,author,text,created_at`, { headers }),
-          fetch(`${supabaseUrl}/rest/v1/scouting_schedule?${SCOPE}&id=eq.idea_votes&select=data`, { headers }),
+          fetch(`${supabaseUrl}/rest/v1/suggestions?${SCOPE}&or=(status.is.null,status.eq.pending)&order=created_at.desc&limit=20&select=id,author,text,created_at`, { headers }),
+          fetch(`${supabaseUrl}/rest/v1/scouting_schedule?${SCOPE}&id=eq.${storedDocId('idea_votes')}&select=data`, { headers }),
         ])
         if (!active) return
         if (sRes.ok) setItems(await sRes.json())
@@ -42,10 +43,10 @@ export function useIdeasPanel(canReview) {
     }
     load()
     const ch = supabase
-      .channel('ideas-bell')
+      .channel(channelName('ideas-bell'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'suggestions' }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule' }, (p) => {
-        if (p.new?.id === 'idea_votes' && p.new?.data) setVotes(p.new.data)
+        if (p.new?.id === storedDocId('idea_votes') && p.new?.data) setVotes(p.new.data)
       })
       .subscribe()
     return () => { active = false; supabase.removeChannel(ch) }
@@ -61,7 +62,7 @@ export function useIdeasPanel(canReview) {
     fetch(`${supabaseUrl}/rest/v1/scouting_schedule`, {
       method: 'POST',
       headers: { ...headers, Prefer: 'resolution=merge-duplicates, return=representation' },
-      body: JSON.stringify({ id: 'idea_votes', data: { [id]: mine ? '-' : '+' } }),
+      body: JSON.stringify({ id: storedDocId('idea_votes'), data: { [id]: mine ? '-' : '+' } }),
     })
       .then(res => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
       .then(rows => { if (rows?.[0]?.data) setVotes(rows[0].data) })

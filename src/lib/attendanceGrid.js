@@ -35,14 +35,14 @@ export function patchForCode(code, record) {
 
 // Subteams, the same groups as the role pickers and the Org Chart, built from
 // the role catalog (data/orgRoles.js) so a role added there is counted here:
-// Business (with Media), Mechanical (with Pit Crew; key 'hardware' as on the
+// Business (with Media), Technical (with Pit Crew; key 'hardware' as on the
 // boards), Software (with Strategy/Scouting) and the Drive Team. Leads sit in
 // the department they lead as well as in Leadership. Tags are what's stored;
 // the labels people see come from roleLabel().
 export const SUBTEAMS = [
   { key: 'all', label: 'Everyone', tags: null },
   { key: 'leadership', label: 'Leadership', tags: ['Co-Founder', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
-    'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead'] },
+    'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead', 'Presentation Lead'] },
   ...DEPARTMENTS.map(d => ({ key: d.key, label: d.label, tags: [d.leadTag, d.coLeadTag, ...d.roles.map(r => r.tag)] })),
   { key: 'drive', label: 'Drive Team', tags: DRIVE_TEAM_ROLES.map(r => r.tag) },
 ]

@@ -15,11 +15,12 @@
 // joins some before sign-in) but is sent no changes and no presence. A signed-in
 // one is sent only changes it could read over REST (readRules.js).
 
+import { noteChanges } from './audit.js'
 import { randomUUID } from 'node:crypto'
 import { WebSocketServer } from 'ws'
 import { filterRows } from '../src/lib/restQuery.js'
 import { verifyJwt } from './auth.js'
-import { readAllowed, primeReadAccess } from './readRules.js'
+import { readAllowed, primeReadAccess, shapeFor } from './readRules.js'
 import { isPrivate, canSee } from './dm.js'
 
 const sockets = new Set()
@@ -183,6 +184,8 @@ const matches = (b, table, type, row) => {
 // [{ table, type: 'INSERT'|'UPDATE'|'DELETE', record, old_record, only? }].
 // only: a Set of user ids; when given, nobody else hears about the change.
 export function publish(changes) {
+  // The request making these changes records them (audit.js), sockets or not.
+  noteChanges(changes)
   if (!changes?.length || !sockets.size) return
   const commit_timestamp = new Date().toISOString()
   for (const c of changes) {
@@ -196,14 +199,16 @@ export function publish(changes) {
       // A change meant only for some people (polls: who voted) goes only to them.
       if (c.only && !c.only.has(String(s.claims.sub))) continue
       for (const [topic, ch] of s.channels) {
-        const ids = ch.bindings.filter((b) => matches(b, c.table, c.type, row)).map((b) => b.id)
+        // Matched on what this socket may see, so a filter can't probe the rest.
+        const ids = ch.bindings.filter((b) => matches(b, c.table, c.type, shapeFor(c.table, row, s.claims))).map((b) => b.id)
         if (!ids.length) continue
         send(s, ch.joinRef, null, topic, 'postgres_changes', {
           ids,
           data: {
             schema: 'public', table: c.table, commit_timestamp, type: c.type, columns: [],
-            record: c.type === 'DELETE' ? {} : c.record,
-            old_record: c.type === 'INSERT' ? {} : (c.old_record || {}),
+            // Shaped for this socket (another team's profile: its public columns).
+            record: c.type === 'DELETE' ? {} : shapeFor(c.table, c.record, s.claims),
+            old_record: c.type === 'INSERT' ? {} : (shapeFor(c.table, c.old_record, s.claims) || {}),
             errors: null,
           },
         })

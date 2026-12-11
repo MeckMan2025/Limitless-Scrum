@@ -183,7 +183,7 @@ test('GET /suggestions?status=approved: only approved, oldest first, never the a
   assert.deepEqual(r.body.map((s) => s.id), ['s-old', 's-mid', 's-new'])
   for (const s of r.body) {
     assert.equal(s.status, 'approved')
-    assert.deepEqual(Object.keys(s).sort(), ['created_at', 'id', 'reply', 'status', 'team_number', 'text'])
+    assert.deepEqual(Object.keys(s).sort(), ['created_at', 'id', 'priority', 'reply', 'status', 'team_number', 'text'])
     assert.ok(!JSON.stringify(s).includes('Sam Secret'), 'no author name anywhere')
   }
 
@@ -321,9 +321,10 @@ test('an upsert onto an existing suggestion stamps the reply like PATCH; a forge
 })
 
 test('upserts on other tables are untouched by reply stamping', async () => {
-  const body = { id: 'n-1', user_id: userId, title: 'T', reply: 'kept', replied_by: 'kept' }
-  await rest('POST', '/notifications', { headers: { Prefer: 'return=representation,resolution=merge-duplicates' }, body })
-  const r = await rest('POST', '/notifications', { headers: { Prefer: 'return=representation,resolution=merge-duplicates' }, body: { ...body, title: 'T2' } })
-  assert.equal(r.body[0].title, 'T2')
+  // (Notifications were the example here; browsers no longer write those.)
+  const body = { id: 'n-1', name: 'T', reply: 'kept', replied_by: 'kept' }
+  await rest('POST', '/boards', { headers: { Prefer: 'return=representation,resolution=merge-duplicates' }, body })
+  const r = await rest('POST', '/boards', { headers: { Prefer: 'return=representation,resolution=merge-duplicates' }, body: { ...body, name: 'T2' } })
+  assert.equal(r.body[0].name, 'T2')
   assert.equal(r.body[0].replied_by, 'kept')
 })

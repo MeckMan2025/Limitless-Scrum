@@ -74,3 +74,23 @@ test('"Create account" from an invitation gives its roles and access', async () 
   assert.equal(both.role, 'lead', "'lead' is the profile's role")
   assert.deepEqual(both.function_tags, ['CAD'], 'never a role tag')
 })
+
+// cli.js create-user (the first account, and any made from the server's
+// shell) reads roles with the same accountRoles.
+test('cli create-user gives roles the same way', async () => {
+  const signIn = async (email) => (await h.api('POST', '/auth/v1/token?grant_type=password', { body: { email, password: 'test-password-1' } })).body
+  for (const [email, roles, role, tags, tier] of [
+    ['cli-prog@example.org', 'Programming', 'member', ['Programming'], 'teammate'],
+    ['cli-lead@example.org', 'lead, CAD', 'lead', ['CAD'], 'teammate'],
+    ['cli-guest@example.org', 'Guest', 'member', ['Guest'], 'guest'],
+  ]) {
+    h.cli('create-user', email, 'Cli Person', roles)
+    const who = (await h.api('POST', '/functions/v1/admin-reset-password', { auth: P.mentor.token, body: { userId: (await h.rest(P.mentor.token, 'GET', `/profiles?email=eq.${email}`)).body[0]?.id, newPassword: 'test-password-1' } }))
+    assert.equal(who.status, 200, `${roles}: ${JSON.stringify(who.body)}`)
+    const s = await signIn(email)
+    const p = (await h.rest(s.access_token, 'GET', `/profiles?id=eq.${s.user.id}`)).body[0]
+    assert.equal(p.role, role, roles)
+    assert.deepEqual(p.function_tags, tags, roles)
+    assert.equal(p.authority_tier, tier, roles)
+  }
+})

@@ -5,6 +5,7 @@ import { storedTeamScope } from '../lib/teamScope'
 import { useUser } from './UserContext'
 import { useFeatures } from '../lib/features'
 import { useToast } from '../components/ToastProvider'
+import { channelName } from '../lib/realtimeChannel'
 
 // Direct messages: one person to another, live.
 //
@@ -19,10 +20,11 @@ import { useToast } from '../components/ToastProvider'
 //     slept or the signal dropped goes missing;
 //   - sends optimistically: your message shows at once, under an id chosen
 //     here that the server keeps, and is marked if it fails;
-//   - sends one message to several people at once (sendMany): each gets it
-//     as their own direct message, in their own conversation with you;
+//   - a message to several people starts a group conversation (sendGroup):
+//     one thread everyone in it reads and answers (server/dm.js);
 //   - deletes a conversation for you only (deleteConversation): the server
-//     hides those messages from you and leaves the other person's copy alone;
+//     hides those messages from you and leaves the other person's copy alone.
+//     For a group that is leaving it: you stop getting its messages too;
 //   - toasts "New message from <name>" (never the text) unless you are
 //     already looking at that thread, at most once every 20 seconds per sender.
 
@@ -45,11 +47,27 @@ const rest = (path, init = {}) => fetch(`${url}/rest/v1/${path}`, {
 
 const MessagesContext = createContext({
   enabled: false, messages: [], people: [], conversations: [], unreadTotal: 0,
-  personById: () => null, send: async () => {}, sendMany: async () => {}, retry: () => {}, markRead: () => {},
+  personById: () => null, send: async () => {}, sendGroup: async () => null, retry: () => {}, markRead: () => {},
   deleteConversation: async () => true, setActiveThread: () => {},
 })
 
 const byTime = (a, b) => String(a.created_at).localeCompare(String(b.created_at))
+
+// A conversation is known by a key: the other person's id for one-to-one, or
+// 'g:<conversation_id>' for a group.
+// A group can have at most this many people, you included (server/dm.js MAX_SEND).
+export const MAX_GROUP = 50
+export const groupKey = (cid) => `g:${cid}`
+export const isGroupKey = (key) => String(key || '').startsWith('g:')
+const cidOf = (key) => String(key).slice(2)
+// Which conversation a message belongs to, for this person.
+export const keyOf = (m, me) => (m.conversation_id ? groupKey(m.conversation_id)
+  : String(m.sender_id) === me ? String(m.recipient_id) : String(m.sender_id))
+// Unread for me: someone else's message I haven't read. A group's read stamps
+// are per person (read_by); read_at covers no-account mode, which has no server.
+const unreadFor = (m, me) => (m.conversation_id
+  ? String(m.sender_id) !== me && !m.read_by?.[me] && !m.read_at
+  : String(m.recipient_id) === me && !m.read_at)
 
 export function MessagesProvider({ children }) {
   const { user } = useUser()
@@ -121,21 +139,22 @@ export function MessagesProvider({ children }) {
   // ---- live -----------------------------------------------------------------------
 
   const toastFor = useCallback((m) => {
-    if (String(m.recipient_id) !== me || String(m.sender_id) === me) return
-    const onScreen = activeRef.current === String(m.sender_id) && document.visibilityState === 'visible'
+    if (!unreadFor(m, me)) return
+    const key = keyOf(m, me)
+    const onScreen = activeRef.current === key && document.visibilityState === 'visible'
     if (onScreen) return
     const now = Date.now()
-    if (now - (lastToast.current[m.sender_id] || 0) < TOAST_GAP_MS) return
-    lastToast.current[m.sender_id] = now
+    if (now - (lastToast.current[key] || 0) < TOAST_GAP_MS) return
+    lastToast.current[key] = now
     const name = peopleRef.current.find(p => String(p.id) === String(m.sender_id))?.display_name || 'Someone'
     // The name only, never the text: what a message says stays in the thread.
-    addToast(`💬 New message from ${name}`, 'info', 5000)
+    addToast(m.conversation_id ? `💬 New group message from ${name}` : `💬 New message from ${name}`, 'info', 5000)
   }, [me, addToast])
 
   useEffect(() => {
     if (!enabled) return
     const channel = supabase
-      .channel(`direct-messages-${me}`)
+      .channel(channelName(`direct-messages-${me}`))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'direct_messages' }, (payload) => {
         if (payload.eventType === 'DELETE') {
           const gone = payload.old?.id
@@ -159,7 +178,11 @@ export function MessagesProvider({ children }) {
     try {
       const res = await rest('direct_messages', {
         method: 'POST',
-        body: JSON.stringify({ id: m.id, recipient_id: m.recipient_id, body: m.body }),
+        // A group's message names its members: the first creates the group with
+        // them; on later ones the server keeps the group's own (server/dm.js).
+        body: JSON.stringify(m.conversation_id
+          ? { id: m.id, conversation_id: m.conversation_id, members: m.members, body: m.body }
+          : { id: m.id, recipient_id: m.recipient_id, body: m.body }),
       })
       if (!res.ok) {
         let why = 'Not sent'
@@ -173,23 +196,39 @@ export function MessagesProvider({ children }) {
     }
   }, [])
 
+  // To a conversation: a person's id, or a group's key.
   const send = useCallback(async (to, text) => {
     const body = String(text || '').trim()
     if (!enabled || !to || !body || body.length > MAX_BODY) return
-    const m = {
-      id: crypto.randomUUID(), sender_id: me, recipient_id: String(to), body,
-      created_at: new Date().toISOString(), read_at: null, pending: true,
+    const base = { id: crypto.randomUUID(), sender_id: me, body, created_at: new Date().toISOString(), read_at: null, pending: true }
+    let m
+    if (isGroupKey(to)) {
+      const cid = cidOf(to)
+      const members = Object.values(byIdRef.current).find(x => x.conversation_id === cid)?.members || [me]
+      m = { ...base, recipient_id: null, conversation_id: cid, members, read_by: {} }
+    } else {
+      m = { ...base, recipient_id: String(to) }
     }
     setById(prev => ({ ...prev, [m.id]: m }))
     await post(m)
   }, [enabled, me, post])
 
-  // The same text to several people: one direct message each.
-  const sendMany = useCallback(async (ids, text) => {
-    const to = [...new Set((ids || []).map(String))].filter(id => id && id !== me)
-    await Promise.all(to.map(id => send(id, text)))
-    return to.length
-  }, [me, send])
+  // A message to several people: one person gets a direct message, two or
+  // more start a group conversation. Returns the conversation's key.
+  const sendGroup = useCallback(async (ids, text) => {
+    const others = [...new Set((ids || []).map(String))].filter(id => id && id !== me)
+    const body = String(text || '').trim()
+    if (!enabled || !others.length || !body || body.length > MAX_BODY || others.length + 1 > MAX_GROUP) return null
+    if (others.length === 1) { await send(others[0], body); return others[0] }
+    const cid = crypto.randomUUID()
+    const m = {
+      id: crypto.randomUUID(), sender_id: me, recipient_id: null, conversation_id: cid, members: [me, ...others].sort(),
+      body, created_at: new Date().toISOString(), read_at: null, read_by: {}, pending: true,
+    }
+    setById(prev => ({ ...prev, [m.id]: m }))
+    await post(m)
+    return groupKey(cid)
+  }, [enabled, me, send, post])
 
   // Delete my side of the conversation with `other`. Gone here at once; the
   // server hides each message from me (server/dm.js) and the other person
@@ -197,6 +236,19 @@ export function MessagesProvider({ children }) {
   // loaded back.
   const deleteConversation = useCallback(async (other) => {
     if (!enabled || !other) return false
+    if (isGroupKey(other)) {
+      // Leaving a group: the server hides all of it from me, and what comes after.
+      const cid = cidOf(other)
+      setById(prev => Object.fromEntries(Object.entries(prev).filter(([, m]) => m.conversation_id !== cid)))
+      try {
+        const res = await rest(`direct_messages?conversation_id=eq.${encodeURIComponent(cid)}`, {
+          method: 'PATCH', body: JSON.stringify({ hidden: true }), headers: { Prefer: 'return=minimal' },
+        })
+        if (res.ok) return true
+      } catch { /* offline */ }
+      load()
+      return false
+    }
     const them = String(other)
     const mine = (m) => (String(m.sender_id) === me && String(m.recipient_id) === them) || (String(m.sender_id) === them && String(m.recipient_id) === me)
     setById(prev => Object.fromEntries(Object.entries(prev).filter(([, m]) => !mine(m))))
@@ -223,15 +275,25 @@ export function MessagesProvider({ children }) {
   // read here at once, stamped by the server.
   const markRead = useCallback((other) => {
     if (!enabled || !other) return
-    const unread = Object.values(byIdRef.current)
-      .filter(m => String(m.sender_id) === String(other) && String(m.recipient_id) === me && !m.read_at)
+    const key = String(other)
+    const unread = Object.values(byIdRef.current).filter(m => keyOf(m, me) === key && unreadFor(m, me))
     if (!unread.length) return
     const now = new Date().toISOString()
     setById(prev => {
       const next = { ...prev }
-      for (const m of unread) if (next[m.id]) next[m.id] = { ...next[m.id], read_at: now }
+      for (const m of unread) {
+        if (!next[m.id]) continue
+        next[m.id] = m.conversation_id ? { ...next[m.id], read_by: { ...(next[m.id].read_by || {}), [me]: now } } : { ...next[m.id], read_at: now }
+      }
       return next
     })
+    if (isGroupKey(key)) {
+      // The server stamps read_by for me alone (server/dm.js).
+      rest(`direct_messages?conversation_id=eq.${encodeURIComponent(cidOf(key))}`, {
+        method: 'PATCH', body: JSON.stringify({ read_at: now }), headers: { Prefer: 'return=minimal' },
+      }).catch(() => {})
+      return
+    }
     rest(`direct_messages?sender_id=eq.${encodeURIComponent(other)}&recipient_id=eq.${encodeURIComponent(me)}&read_at=is.null`, {
       method: 'PATCH', body: JSON.stringify({ read_at: now }), headers: { Prefer: 'return=minimal' },
     }).catch(() => {})
@@ -246,18 +308,19 @@ export function MessagesProvider({ children }) {
     const personById = (id) => people.find(p => String(p.id) === String(id)) || null
     const convs = {}
     for (const m of messages) {
-      const other = String(m.sender_id) === me ? String(m.recipient_id) : String(m.sender_id)
-      const c = (convs[other] ||= { other, last: null, unread: 0 })
+      const key = keyOf(m, me)
+      // other: the key (a person's id, or 'g:…'); members: a group's people.
+      const c = (convs[key] ||= { other: key, members: m.conversation_id ? m.members || [] : null, last: null, unread: 0 })
       c.last = m
-      if (String(m.recipient_id) === me && !m.read_at) c.unread++
+      if (unreadFor(m, me)) c.unread++
     }
     const conversations = Object.values(convs).sort((a, b) => byTime(b.last, a.last))
     const unreadTotal = conversations.reduce((n, c) => n + c.unread, 0)
     return {
       enabled, me, messages, people: people.filter(p => String(p.id) !== me), conversations, unreadTotal,
-      personById, send, sendMany, retry, markRead, deleteConversation, setActiveThread,
+      personById, send, sendGroup, retry, markRead, deleteConversation, setActiveThread,
     }
-  }, [byId, people, enabled, me, send, sendMany, retry, markRead, deleteConversation, setActiveThread])
+  }, [byId, people, enabled, me, send, sendGroup, retry, markRead, deleteConversation, setActiveThread])
 
   return <MessagesContext.Provider value={value}>{children}</MessagesContext.Provider>
 }

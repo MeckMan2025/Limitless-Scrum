@@ -1,4 +1,4 @@
-// Home page announcements (announcementRules.js): leads post and delete them,
+// Home page announcements (announcementRules.js): leads post, edit and delete them,
 // for everyone or for chosen positions; everyone on the team reads them.
 //
 // Needs Postgres (see test-harness.mjs): npm run test:server:db
@@ -22,6 +22,7 @@ before(async () => {
   h = await start('scrum-announce-test-')
   await person('lead', 'lead@example.org', 'Project Manager', 'Paula PM')
   await person('member', 'member@example.org', 'Programming', 'Mo Member')
+  await person('boss', 'boss@example.org', 'Co-Founder', 'Bo Boss')
 })
 after(async () => { await h?.stop() })
 
@@ -51,12 +52,11 @@ test('an announcement needs text, at most 1000 characters, and a real date', asy
   }
 })
 
-test('a member cannot post, change or delete; nobody edits', async () => {
+test('a member cannot post, change or delete; nobody upserts', async () => {
   const [a] = (await h.rest(P.lead.token, 'POST', T, { body: { body: 'Keep me' } })).body
   assert.equal((await h.rest(P.member.token, 'POST', T, { body: { body: 'From a member' } })).status, 403)
   assert.equal((await h.rest(P.member.token, 'DELETE', `${T}?id=eq.${a.id}`)).status, 403)
   assert.equal((await h.rest(P.member.token, 'PATCH', `${T}?id=eq.${a.id}`, { body: { body: 'Changed' } })).status, 403)
-  assert.equal((await h.rest(P.lead.token, 'PATCH', `${T}?id=eq.${a.id}`, { body: { body: 'Changed' } })).status, 405)
   assert.equal((await h.rest(P.lead.token, 'POST', T, { body: { id: a.id, body: 'Replaced' }, headers: { Prefer: 'return=representation,resolution=merge-duplicates' } })).status, 403)
   assert.equal((await h.rest(P.member.token, 'GET', `${T}?id=eq.${a.id}`)).body[0].body, 'Keep me')
 })
@@ -72,4 +72,37 @@ test('a lead deletes one, and must say which', async () => {
 
 test('signed out, nothing', async () => {
   assert.equal((await h.api('GET', `/rest/v1${T}`)).status, 401)
+})
+
+test('a lead edits text, who it is for and the last day; who posted it stays (S11)', async () => {
+  const [a] = (await h.rest(P.lead.token, 'POST', T, { body: { body: 'Pizza Friday' } })).body
+  assert.equal(a.edited_at, undefined, 'a new one is not edited')
+  const r = await h.rest(P.boss.token, 'PATCH', `${T}?id=eq.${a.id}`, { body: {
+    body: '  Pizza Saturday  ', audience: { roles: ['Programming'] }, expires_at: '2030-02-01',
+    created_by: 'Forged', created_by_id: 'x', created_at: '2020-01-01', team_number: '9999', edited_by: 'Forged',
+  } })
+  assert.equal(r.status, 200, 'another lead edits it, as another lead may delete it')
+  const [e] = r.body
+  assert.equal(e.body, 'Pizza Saturday')
+  assert.deepEqual(e.audience, { everyone: false, roles: ['Programming'] })
+  assert.equal(e.expires_at, '2030-02-01T00:00:00.000Z')
+  assert.equal(e.created_by, 'Paula PM')
+  assert.equal(e.created_by_id, P.lead.id)
+  assert.equal(e.created_at, a.created_at)
+  assert.equal(e.team_number, a.team_number)
+  assert.equal(e.edited_by, 'Bo Boss')
+  assert.ok(Date.parse(e.edited_at) >= Date.parse(a.created_at))
+  // Only what the edit names changes.
+  const r2 = await h.rest(P.lead.token, 'PATCH', `${T}?id=eq.${a.id}`, { body: { expires_at: null } })
+  assert.equal(r2.body[0].body, 'Pizza Saturday')
+  assert.deepEqual(r2.body[0].audience, { everyone: false, roles: ['Programming'] })
+  assert.equal(r2.body[0].expires_at, null)
+  assert.equal(r2.body[0].edited_by, 'Paula PM')
+  // Checked as a new one is; a bad edit writes nothing.
+  for (const body of [{ body: '  ' }, { body: 'x'.repeat(1001) }, { expires_at: 'someday' }]) {
+    assert.equal((await h.rest(P.lead.token, 'PATCH', `${T}?id=eq.${a.id}`, { body })).status, 400, JSON.stringify(body).slice(0, 40))
+  }
+  assert.equal((await h.rest(P.lead.token, 'PATCH', T, { body: { body: 'All of them' } })).status, 400, 'no filter: refused')
+  assert.equal((await h.rest(P.member.token, 'PATCH', `${T}?id=eq.${a.id}`, { body: { body: 'Mine' } })).status, 403)
+  assert.equal((await h.rest(P.member.token, 'GET', `${T}?id=eq.${a.id}`)).body[0].body, 'Pizza Saturday')
 })

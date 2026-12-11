@@ -56,5 +56,5 @@ export async function start(prefix = 'scrum-test-') {
     rmSync(dir, { recursive: true, force: true })
   }
 
-  return { base, env, api, rest, cli, signup, stop }
+  return { base, env, api, rest, cli, signup, stop, server }
 }

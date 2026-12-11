@@ -1,8 +1,9 @@
 import { useEffect, useState, useCallback } from 'react'
-import { Bell, Check, CheckCheck } from 'lucide-react'
+import { Bell, Check, Trash2 } from 'lucide-react'
 import { supabase } from '../supabase'
 import { restHeaders, ensureUserToken } from '../lib/restHeaders'
 import { useUser } from '../contexts/UserContext'
+import { channelName } from '../lib/realtimeChannel'
 
 // What you have not read yet, on the home page itself.
 //
@@ -34,7 +35,7 @@ export default function HomeNotifications() {
     if (!me) return
     load()
     // Any change to my notifications, from this page, the bell or another device.
-    const ch = supabase.channel('home-notifications')
+    const ch = supabase.channel(channelName('home-notifications'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${me}` }, load)
       .subscribe()
     return () => { supabase.removeChannel(ch) }
@@ -50,9 +51,12 @@ export default function HomeNotifications() {
     setItems(prev => prev.filter(n => n.id !== id))
     patch(`id=eq.${encodeURIComponent(id)}`)
   }
-  const markAll = () => {
+  // Clear, as in the bell: these leave the inbox for good, not just marked read.
+  const clearAll = () => {
     setItems([])
-    patch(`user_id=eq.${me}&read=not.is.true`)
+    ensureUserToken().then(() => fetch(`${url}/rest/v1/notifications?user_id=eq.${me}&read=not.is.true`, {
+      method: 'DELETE', headers: restHeaders(),
+    })).catch(() => {}).finally(load)
   }
 
   if (!items.length) return null
@@ -66,8 +70,8 @@ export default function HomeNotifications() {
           {items.length} new {items.length === 1 ? 'notification' : 'notifications'}
         </h2>
         {items.length > 1 && (
-          <button type="button" onClick={markAll} className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-gray-700 border border-gray-300 hover:bg-gray-100">
-            <CheckCheck size={13} /> Mark all read
+          <button type="button" onClick={clearAll} title="Clear these from your inbox" className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-gray-700 border border-gray-300 hover:bg-gray-100">
+            <Trash2 size={13} /> Clear all
           </button>
         )}
       </div>

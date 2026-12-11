@@ -8,13 +8,17 @@
 //    old copy, can't undo what others did, and two people saving at once both
 //    keep their change. Items in lists go one at a time and only ever leave
 //    when a change says so, even from a browser still on the old code.
-// 2. Who may write each one is below (WRITERS). Always someone on our own
-//    team: these rows have one id for everyone, so a visiting team's write
-//    would land on ours. Never a guest. Nobody deletes a known document.
-// 3. Reading stays open: every screen needs them.
+// 2. Who may write each one is below (WRITERS), always someone on the
+//    document's own team. Each team has its own copy: ours keep their plain
+//    ids, a visiting team's carry theirs ('app_settings@1234', teamScope.js
+//    docTeam). Never a guest or a team login. Nobody deletes a known document.
+// 3. Each team reads its own (teamScope.js).
 //
 // Any other id in the table: written whole, as before, by non-guest members
 // of our own team.
+//
+// 4. Some documents' contents are checked before they are merged (CHECKS):
+//    the role descriptions (Settings › Role descriptions) are text only.
 
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { publish } from './realtime.js'
@@ -24,11 +28,12 @@ import { mergePatch } from '../src/lib/mergePatch.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 // The lead roles, the same list the app uses (usePermissions), Team Lead included.
 import { LEAD_TAGS } from '../src/lib/leadTags.js'
+import { callerScope, docTeam } from './teamScope.js'
 
 const TABLE = 'scouting_schedule'
 
 // The roles with a dashboard: DASHBOARD_ROLES in src/data/roleTrackers.js.
-const DASHBOARD_ROLES = ['Communications', 'Finance', 'Outreach', 'CAD', 'Assembly/Building', 'Wiring', 'Programming', 'Scouting']
+const DASHBOARD_ROLES = ['Communications', 'Finance', 'Outreach', 'CAD', 'Manufacturing', 'Assembly/Building', 'Wiring', 'Programming', 'Scouting']
 
 const tagsOf = (p) => (Array.isArray(p?.function_tags) ? p.function_tags : [])
 const isLead = (p) => p.role === 'lead' || tagsOf(p).some((t) => LEAD_TAGS.includes(t))
@@ -45,7 +50,7 @@ const WRITERS = {
   comms_board: holds('Communications'),
   // TODO: add 'Pit Crew' and the drive roles once the FRC role catalog
   // (src/data/orgRoles.js on feature-frc-people) is on main.
-  robot_status: holds('CAD', 'Assembly/Building', 'Wiring'),
+  robot_status: holds('CAD', 'Manufacturing', 'Assembly/Building', 'Wiring'),
   software_status: holds('Programming'),
   // Anyone with a dashboard role; which trackers they may touch is checked
   // item by item (trackersRefusal).
@@ -53,13 +58,45 @@ const WRITERS = {
   meeting_log: leads,
   app_settings: leads,
   season_goals: leads,
+  // The order of the left menu (Settings, src/lib/navOrder.js): { positions:
+  // { <item>: <place> } }, the team's, set by an admin (our leads).
+  nav_order: leads,
+  // The team's wording for its roles (Settings › Role descriptions).
+  role_descriptions: leads,
   // Reviewing ideas is the co-founders' (the bell's Ideas panel). Each changes
   // only their own vote (votes).
   idea_votes: (p) => tagsOf(p).includes('Co-Founder'),
 }
 const CONTRACT = 'team_contract_v1::' // + the user's id: only that user
 
-const known = (id) => Object.hasOwn(WRITERS, id) || String(id).startsWith(CONTRACT)
+
+// Role descriptions (Settings > Role descriptions): { [role]: null (back to
+// the default) or { desc, summary, objectives: [], sources: [] } }.
+const MAX_TEXT = 600, MAX_ITEMS = 20, MAX_ROLES = 120, MAX_BYTES = 64 * 1024
+const shortText = (v) => v === null || (typeof v === 'string' && v.length <= MAX_TEXT)
+const textList = (v) => v === null || (Array.isArray(v) && v.length <= MAX_ITEMS && v.every((x) => typeof x === 'string' && x.length <= MAX_TEXT))
+function checkRoleDescriptions(data) {
+  const roles = Object.entries(data)
+  if (roles.length > MAX_ROLES) return 'Too many roles at once'
+  for (const [role, d] of roles) {
+    if (!role.trim() || role.length > 60) return 'A role name is 1 to 60 characters'
+    if (d === null) continue
+    if (!isPlain(d)) return `${role}: a role's description is an object`
+    for (const [k, v] of Object.entries(d)) {
+      if (k === 'desc' || k === 'summary') { if (!shortText(v)) return `${role}: ${k} is text of at most ${MAX_TEXT} characters` }
+      else if (k === 'objectives' || k === 'sources') { if (!textList(v)) return `${role}: ${k} is a list of at most ${MAX_ITEMS} lines` }
+      else return `${role}: ${k} can't be set`
+    }
+  }
+  return null
+}
+
+// By base id, every team's copy alike: a change is checked before it is
+// merged; the merged document may be at most maxBytes.
+const CHECKS = { role_descriptions: { check: checkRoleDescriptions, maxBytes: MAX_BYTES } }
+
+// Known by its base id: 'app_settings' and a visiting team's 'app_settings@1234' alike.
+const known = (id) => { const { base } = docTeam(id); return Object.hasOwn(WRITERS, base) || base.startsWith(CONTRACT) }
 const json = (status, body) => ({ status, body, headers: {} })
 const refuse = (status, code, message) => json(status, { code, message, details: null, hint: null })
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -70,22 +107,41 @@ async function profileOf(claims) {
     .find((r) => String(r.id) === String(claims.sub)) || null
 }
 
-// Why this person may not write this document, or null.
-function refusal(p, claims, id) {
-  if (!p) return 'Make your profile first'
-  const team = String(p.team_number ?? '').trim()
-  if ((team && team !== HOME_TEAM_NUMBER) || tagsOf(p).includes('Team')) return "Only our own team's members can change this"
+// Why this person may not write this document, or null. A document is its
+// own team's (docTeam): only that team's members write it, by WRITERS.
+function refusal(p, claims, id, scope) {
+  if (!p || !scope) return 'Make your profile first'
+  const { base, team } = docTeam(id)
+  // Ours have one spelling, the plain id: never 'x@<our number>'.
+  if (team === null && /@\d+$/.test(String(id))) return 'Our own documents are saved by their plain id'
+  if (scope.team !== team) return team === null ? "Only our own team's members can change this" : "That is another team's document"
+  if (tagsOf(p).includes('Team') || /@teams\.radical$/i.test(String(claims.email || ''))) return "A team login can't change this"
   if (p.authority_tier === 'guest' || tagsOf(p).includes('Guest')) return "Guests can't change this"
-  if (String(id).startsWith(CONTRACT)) return id === CONTRACT + claims.sub ? null : 'You can only answer for yourself'
-  const may = WRITERS[id]
-  if (may && !may(p)) return id === 'idea_votes' ? 'Only a co-founder votes on ideas'
-    : (id === 'feature_switches' || id === 'home_screen') ? "Only a lead can change the team's settings"
+  if (base.startsWith(CONTRACT)) return base === CONTRACT + claims.sub ? null : 'You can only answer for yourself'
+  const may = WRITERS[base]
+  if (may && !may(p)) return base === 'idea_votes' ? 'Only a co-founder votes on ideas'
+    : (base === 'feature_switches' || base === 'home_screen') ? "Only a lead can change the team's settings"
       : "Only a lead, or someone in this role, can change this"
   return null
 }
 
 // role_trackers: someone who isn't a lead may add, change or remove only
 // trackers of a role they hold, and the change can't move one out of it.
+// The menu order is only places for menu items: nothing else rides along
+// into what every screen reads.
+function navOrderRefusal(doc) {
+  const keys = Object.keys(doc)
+  if (keys.some((k) => k !== 'positions')) return 'The menu order holds only positions'
+  const pos = doc.positions ?? {}
+  if (!isPlain(pos)) return 'The menu order holds only positions'
+  const items = Object.entries(pos)
+  if (items.length > 50) return 'Too many menu items'
+  for (const [k, v] of items) {
+    if (!/^[a-z][a-z0-9-]{0,39}$/.test(k) || !Number.isInteger(v) || v < 0 || v > 999) return 'A menu position is a menu item and a whole number'
+  }
+  return null
+}
+
 function trackersRefusal(p, before, after) {
   if (isLead(p)) return null
   const mine = (t) => !!t && tagsOf(p).includes(t.role)
@@ -147,8 +203,9 @@ export async function guardTeamDocs(method, query, body, req, claims) {
   }
 
   const p = await profileOf(claims)
+  const scope = await callerScope(claims)
   for (const t of targets) {
-    const why = refusal(p, claims, t.id)
+    const why = refusal(p, claims, t.id, scope)
     if (why) return refuse(403, '42501', why)
   }
   const ours = targets.filter((t) => known(t.id))
@@ -159,13 +216,28 @@ export async function guardTeamDocs(method, query, body, req, claims) {
   if (ours.some((t) => t.patch.data !== undefined && t.patch.data !== null && !isPlain(t.patch.data))) {
     return refuse(400, '22023', 'A shared document is an object')
   }
+  for (const t of ours) {
+    const rule = CHECKS[docTeam(t.id).base]
+    const why = rule && isPlain(t.patch.data) ? rule.check(t.patch.data) : null
+    if (why) return refuse(400, '22023', why)
+  }
 
-  const name = p.display_name || claims.email || ''
+  const name = p?.display_name || claims.email || ''
   const result = await merge(ours, (id, before, change) => {
-    const after = id === 'idea_votes' ? votes(before, change, name) : mergePatch(before, change)
-    if (id === 'role_trackers') {
+    const { base } = docTeam(id)
+    const after = base === 'idea_votes' ? votes(before, change, name) : mergePatch(before, change)
+    if (base === 'role_trackers') {
       const why = trackersRefusal(p, before, after)
       if (why) { const e = new Error(why); e.refuse = refuse(403, '42501', why); throw e }
+    }
+    const rule = CHECKS[base]
+    if (rule?.maxBytes && JSON.stringify(after).length > rule.maxBytes) {
+      const e = new Error('too big'); e.refuse = refuse(413, '54000', 'That change is too big'); throw e
+    }
+    // Every team's copy ('nav_order@1234' too, team-isolation-all).
+    if (String(id).split('@')[0] === 'nav_order') {
+      const why = navOrderRefusal(after)
+      if (why) { const e = new Error(why); e.refuse = refuse(400, '22023', why); throw e }
     }
     return after
   }).catch((e) => { if (e.refuse) return e; throw e })
@@ -189,6 +261,9 @@ async function merge(items, apply) {
       const { data, id: _id, team_number: _team, ...cols } = patch
       const before = isPlain(old?.data) ? old.data : {}
       const next = { ...(old || { created_at: now }), ...cols, id, data: apply(id, before, data ?? {}), updated_at: now }
+      // A visiting team's copy carries its team, as every team-owned row does.
+      const { team } = docTeam(id)
+      if (team) next.team_number = team; else delete next.team_number
       await putRow(db, TABLE, next)
       changes.push(old ? { table: TABLE, type: 'UPDATE', record: next, old_record: old } : { table: TABLE, type: 'INSERT', record: next })
       if (old) rows[rows.indexOf(old)] = next; else rows.push(next)

@@ -1,10 +1,13 @@
 import { useState, useEffect } from 'react'
 import { restHeaders } from '../lib/restHeaders'
-import { ScrollText, Plus, FolderKanban, ClipboardList, ChevronRight, ChevronsRight, ChevronsLeft, LineChart, CalendarCheck, Settings, User, LogOut, GitBranch, Calendar, Shield, Home, Gamepad2, MessageCircle, Lightbulb, UserCog, LayoutGrid, Construction } from 'lucide-react'
+import { ScrollText, Plus, FolderKanban, ClipboardList, ChevronRight, ChevronsRight, ChevronsLeft, LineChart, CalendarCheck, Settings, User, LogOut, GitBranch, Calendar, Shield, Home, Gamepad2, MessageCircle, Lightbulb, UserCog, LayoutGrid, Construction, Sparkles } from 'lucide-react'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { useToast } from './ToastProvider'
 import { useFeatures } from '../lib/features'
+import { ChangelogModal } from './ChangelogPopup'
+import { LATEST_VERSION } from '../data/changelog'
+import { NAV_ITEMS, useNavPositions, isCustomOrder, arrange } from '../lib/navOrder'
 import { useMessages } from '../contexts/MessagesContext'
 import { notifyRequestReviewers } from '../utils/requestRouting'
 
@@ -16,7 +19,7 @@ import { notifyRequestReviewers } from '../utils/requestRouting'
 // is no menu button: every page keeps a 56px column free for the rail (the
 // spacer below), so nothing on a page sits under it.
 //
-// Profile, Settings, the Org Chart, User Management, Suggestions and Log out
+// What's New, Profile, Settings, the Org Chart, User Management, Suggestions and Log out
 // used to be behind a three-dot menu. They are icons at the foot of the rail.
 
 const SYSTEM_TYPES = ['home', 'boards', 'ai-manual', 'frc-scouting', 'messages', 'tasks', 'org-chart', 'suggestions', 'calendar', 'attendance', 'logs', 'user-management', 'special-controls']
@@ -78,10 +81,12 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
   const { addToast } = useToast()
   // Optional features switched off in Settings have no icon here.
   const feat = useFeatures()
+  const navPositions = useNavPositions()
   const { unreadTotal } = useMessages()
   const extraNav = ['home', 'attendance', 'frcScouting', 'calendar', 'logs', 'specialControls'].some(k => feat[k])
   const [newTabName, setNewTabName] = useState('')
   const [isAdding, setIsAdding] = useState(false)
+  const [showChangelog, setShowChangelog] = useState(false)
   // Wide when the mouse is over it, or when the arrows opened it (touch).
   const [hovered, setHovered] = useState(false)
   const [pinned, setPinned] = useState(false)
@@ -207,39 +212,40 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
             </div>
           )}
 
-          {feat.home && <Item wide={wide} icon={Home} label="Home" iconClass="text-brand-yellow-dark" active={activeTab === 'home'} onClick={() => go('home')} />}
-
-          {navMode !== 'role' && (<>
-            {/* Attendance: members, or a team running the full app. */}
-            {member && feat.attendance && (
-              <Item wide={wide} icon={CalendarCheck} label="Attendance" active={activeTab === 'attendance'} onClick={() => go('attendance')} />
-            )}
-            {/* RoleSpec is local-only for now — import.meta.env.DEV is false
-                in a production build, so it isn't on the deployed site. */}
-            {member && feat.attendance && import.meta.env.DEV && (
-              <Item wide={wide} icon={LineChart} label="RoleSpec" active={activeTab === 'role-spec'} onClick={() => go('role-spec')} />
-            )}
-
-            {/* Messages: direct messages, with how many are unread. */}
-            {/* Not for guests or team logins: they can't send or receive (server/dm.js). */}
-            {feat.messages && !isGuest && !isTeamAccount && (
-              <Item wide={wide} icon={MessageCircle} label="Messages" active={activeTab === 'messages'} onClick={() => go('messages')} badge={unreadTotal} />
-            )}
-
-            {/* Scouting: the FRC Scouting app. Ours only — a visiting team's
-                scouts have their own, and the access rule refuses it anyway. */}
-            {feat.frcScouting && member && (
-              <Item wide={wide} icon={ClipboardList} label="Scouting" active={activeTab === 'frc-scouting'} onClick={() => go('frc-scouting')} />
-            )}
-
-            {/* Open to visiting teams too. */}
-            {feat.calendar && (
-              <Item wide={wide} icon={Calendar} label="Calendar" iconClass="text-brand-yellow-dark" active={activeTab === 'calendar'} onClick={() => go('calendar')} />
-            )}
-
-            {/* Logs holds two pages, so it opens rather than being one. Ours
-                only: a visiting team has no outreach or expenses here. */}
-            {feat.logs && member && (
+          {/* The items, in the order the team's admins chose in Settings
+              (navOrder.js); none chosen: the usual order, with its rules. */}
+          {(() => {
+            const inRole = navMode === 'role'
+            const entries = {
+              home: feat.home && (
+                <Item wide={wide} icon={Home} label="Home" iconClass="text-brand-yellow-dark" active={activeTab === 'home'} onClick={() => go('home')} />
+              ),
+              // Attendance: members, or a team running the full app.
+              attendance: !inRole && member && feat.attendance && (
+                <Item wide={wide} icon={CalendarCheck} label="Attendance" active={activeTab === 'attendance'} onClick={() => go('attendance')} />
+              ),
+              // RoleSpec is local-only for now: import.meta.env.DEV is false
+              // in a production build, so it isn't on the deployed site.
+              'role-spec': !inRole && member && feat.attendance && import.meta.env.DEV && (
+                <Item wide={wide} icon={LineChart} label="RoleSpec" active={activeTab === 'role-spec'} onClick={() => go('role-spec')} />
+              ),
+              // Messages: direct messages, with how many are unread. Not for
+              // guests or team logins: they can't send or receive (server/dm.js).
+              messages: !inRole && feat.messages && !isGuest && !isTeamAccount && (
+                <Item wide={wide} icon={MessageCircle} label="Messages" active={activeTab === 'messages'} onClick={() => go('messages')} badge={unreadTotal} />
+              ),
+              // Scouting: the FRC Scouting app. Ours only: a visiting team's
+              // scouts have their own, and the access rule refuses it anyway.
+              scouting: !inRole && feat.frcScouting && member && (
+                <Item wide={wide} icon={ClipboardList} label="Scouting" active={activeTab === 'frc-scouting'} onClick={() => go('frc-scouting')} />
+              ),
+              // Open to visiting teams too.
+              calendar: !inRole && feat.calendar && (
+                <Item wide={wide} icon={Calendar} label="Calendar" iconClass="text-brand-yellow-dark" active={activeTab === 'calendar'} onClick={() => go('calendar')} />
+              ),
+              // Logs holds two pages, so it opens rather than being one. Ours
+              // only: a visiting team has no outreach or expenses here.
+              logs: !inRole && feat.logs && member && (
               <>
                 <Item
                   wide={wide}
@@ -256,11 +262,10 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
                   </div>
                 )}
               </>
-            )}
-
-            {(feat.home || extraNav || feat.messages) && <Rule />}
-
-            {/* Boards: the list opens under the icon when the rail is wide. */}
+              ),
+              // Boards: the list opens under the icon when the rail is wide.
+              boards: !inRole && (
+                <>
             <Item
                   wide={wide}
               icon={FolderKanban}
@@ -317,16 +322,26 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
                 )}
               </div>
             )}
-          </>)}
-
-          {/* Requests is not a nav item — it's the row under the notification
-              bell, so there's one way in for everyone. */}
-          {(!isTeamAccount || teamFullAccess) && navMode !== 'role' && canViewSpecialControls && feat.specialControls && (
-            <>
-              <Rule />
-              <Item wide={wide} icon={Gamepad2} label="Special Controls" iconClass="text-brand-yellow-dark" active={activeTab === 'special-controls'} onClick={() => go('special-controls')} />
-            </>
-          )}
+                </>
+              ),
+              // Requests is not a nav item: it's the row under the notification
+              // bell, so there's one way in for everyone.
+              'special-controls': (!isTeamAccount || teamFullAccess) && !inRole && canViewSpecialControls && feat.specialControls && (
+                <Item wide={wide} icon={Gamepad2} label="Special Controls" iconClass="text-brand-yellow-dark" active={activeTab === 'special-controls'} onClick={() => go('special-controls')} />
+              ),
+            }
+            // The usual look's dividers: above Boards, and above Special Controls.
+            const ruleBefore = { boards: feat.home || extraNav || feat.messages, 'special-controls': true }
+            const custom = isCustomOrder(navPositions)
+            return arrange(NAV_ITEMS.map((i) => i.id), navPositions)
+              .filter((id) => entries[id])
+              .map((id) => (
+                <div key={id} className="space-y-0.5">
+                  {!custom && ruleBefore[id] && <Rule />}
+                  {entries[id]}
+                </div>
+              ))
+          })()}
         </nav>
 
         {/* Online Now: names need the room, so only when wide. */}
@@ -362,11 +377,18 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
           {feat.specialControls && isCofounder && import.meta.env.DEV && (
             <Item wide={wide} icon={Construction} label="Unfinished Tabs" iconClass="text-gray-600" active={activeTab === 'unfinished-tabs'} onClick={() => go('unfinished-tabs')} />
           )}
+          {/* Every What's New entry; the popup shows each version only once. */}
+          <Item
+            wide={wide} icon={Sparkles} label="What's New" iconClass="text-brand-silver-dark"
+            trailing={<span className="text-[10px] text-gray-400 pr-2">v{LATEST_VERSION}</span>}
+            onClick={() => { setShowChangelog(true); setPinned(false); setHovered(false) }}
+          />
           <Item wide={wide} icon={User} label="Profile" active={activeTab === 'profile'} onClick={() => go('profile')} />
           <Item wide={wide} icon={Settings} label="Settings" iconClass="text-brand-silver-dark" active={activeTab === 'settings'} onClick={() => go('settings')} />
           <Item wide={wide} icon={LogOut} label="Log out" danger onClick={() => logout()} />
         </div>
       </aside>
+      {showChangelog && <ChangelogModal onClose={() => setShowChangelog(false)} />}
     </>
   )
 }

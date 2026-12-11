@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { storedTeamScope } from '../lib/teamScope'
+import { storedTeamScope, storedDocId } from '../lib/teamScope'
 import { saveTeamDocChange } from '../lib/teamDocSave'
 import { restHeaders } from '../lib/restHeaders'
 import { supabase } from '../supabase'
+import { channelName } from '../lib/realtimeChannel'
 
 // Finance ledger — one JSON doc (scouting_schedule row id='finance_ledger'),
 // same no-table pattern as the role trackers. Anon REST + realtime.
@@ -33,7 +34,7 @@ export function useFinanceLedger() {
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch(`${url}/rest/v1/scouting_schedule?${storedTeamScope()}&id=eq.${DOC_ID}&select=data`, { headers })
+        const res = await fetch(`${url}/rest/v1/scouting_schedule?${storedTeamScope()}&id=eq.${storedDocId(DOC_ID)}&select=data`, { headers })
         if (res.ok) {
           const rows = await res.json()
           const d = rows?.[0]?.data
@@ -43,9 +44,9 @@ export function useFinanceLedger() {
       } catch { apply(EMPTY) }
     })()
     const ch = supabase
-      .channel('finance-ledger')
+      .channel(channelName('finance-ledger'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule' }, (p) => {
-        if (p.new?.id === DOC_ID && p.new?.data) { stored.current = p.new.data; apply({ ...EMPTY, ...p.new.data }) }
+        if (p.new?.id === storedDocId(DOC_ID) && p.new?.data) { stored.current = p.new.data; apply({ ...EMPTY, ...p.new.data }) }
       })
       .subscribe()
     return () => supabase.removeChannel(ch)

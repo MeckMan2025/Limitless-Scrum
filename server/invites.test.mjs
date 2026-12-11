@@ -51,7 +51,7 @@ test("members can't write invitations at all (403)", async () => {
     ['PATCH', await invites(member, 'PATCH', `?id=eq.${id}`, { body: { role: 'member' } })],
     ['DELETE', await invites(member, 'DELETE', `?id=eq.${id}`)],
     ['upsert', await invites(member, 'POST', '?on_conflict=email', { body: { email: 'cli-mentor@example.org', role: 'member' }, headers: { Prefer: 'return=representation,resolution=merge-duplicates' } })],
-  ]) assert.equal(r.status, 403, why)
+  ]) assert.equal(r.status, why === 'upsert' ? 400 : 403, why)
   assert.equal((await rpc('cli-mentor@example.org')).body, 'Mentor', 'unchanged')
   assert.equal((await rpc('friend@example.org')).body, null)
 })
@@ -88,7 +88,7 @@ test("a PM can't give or take senior roles on invitations (403)", async () => {
   assert.equal((await invites(pm, 'POST', '', { body: { email: 'x@example.org', role: 'member' } })).status, 201)
   const x = await inviteId('x@example.org')
   assert.equal((await invites(pm, 'PATCH', `?id=eq.${x}`, { body: { role: 'Mentor' } })).status, 403, 'PATCH to Mentor')
-  assert.equal((await invites(pm, 'POST', '?on_conflict=email', { body: { email: 'X@example.org', role: 'Co-Founder' }, headers: { Prefer: 'return=representation,resolution=merge-duplicates' } })).status, 403, 'upsert to Co-Founder')
+  assert.equal((await invites(pm, 'POST', '?on_conflict=email', { body: { email: 'X@example.org', role: 'Co-Founder' }, headers: { Prefer: 'return=representation,resolution=merge-duplicates' } })).status, 400, 'upsert to Co-Founder')
   assert.equal((await invites(pm, 'PATCH', `?id=eq.${mentorInvite}`, { body: { role: 'member' } })).status, 403, 'taking Mentor away')
   assert.equal((await invites(pm, 'DELETE', `?id=eq.${mentorInvite}`)).status, 403, 'deleting a Mentor invitation')
   const msg = (await invites(pm, 'POST', '', { body: { email: 'coachy@example.org', role: 'Coach' } })).body.message
@@ -156,30 +156,65 @@ test("'teammate' and 'guest' invitations are access levels, not roles", async ()
 // ---- live updates (realtime.js + readRules.js) ------------------------------
 
 // A signed-in socket subscribed to every change on a table, as the app does.
+// It also hears its own team's tasks: those are judged by the same lookup of
+// who the socket is (readRules.js), and events before that lookup is done
+// are dropped, so a task heard means the socket is ready (ready() below).
+// Never sleeps, never hangs: a refused or slow subscription disconnects and
+// fails the test (an open socket would keep the whole run alive).
 async function listen(who, table) {
   const { RealtimeClient } = await import('../node_modules/@supabase/realtime-js/dist/main/index.js')
   const client = new RealtimeClient(`${h.base.replace(/^http/, 'ws')}/api/realtime/v1`, { params: { apikey: 'anon' } })
-  await client.setAuth(who.token)
   const got = []
-  await new Promise((ok, fail) => {
-    client.channel(`t-${table}-${Math.random()}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table }, (p) => got.push(p))
-      .subscribe((status) => (status === 'SUBSCRIBED' ? ok() : status === 'CHANNEL_ERROR' && fail(new Error(status))))
+  const probes = []
+  const join = (name, tbl, into) => new Promise((ok, fail) => {
+    const timer = setTimeout(() => fail(new Error(`${name}: not subscribed in 10 s`)), 10_000)
+    client.channel(`${name}-${Math.random()}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: tbl }, (p) => into.push(p))
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') { clearTimeout(timer); ok() }
+        else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) { clearTimeout(timer); fail(new Error(`${name}: ${status}`)) }
+      })
   })
-  return { got, close: () => client.disconnect() }
+  try {
+    await client.setAuth(who.token)
+    await Promise.all([join(`t-${table}`, table, got), join('probe', 'tasks', probes)])
+  } catch (e) { client.disconnect(); throw e }
+  return { who, got, probes, close: () => client.disconnect() }
 }
-const settle = () => new Promise((r) => setTimeout(r, 400))
+
+// Wait for something, up to 10 s, instead of sleeping and hoping.
+async function until(check, what) {
+  const end = Date.now() + 10_000
+  while (!check()) {
+    if (Date.now() > end) throw new Error(`waited 10 s for ${what}`)
+    await new Promise((r) => setTimeout(r, 20))
+  }
+}
+
+// Each listener writes a task into its own team and waits to hear it. Before
+// the writes under test: the socket knows who it is. After them: everything
+// published before the probe has arrived too (one socket's messages come in
+// order), so "heard nothing" means nothing was sent.
+async function ready(...listeners) {
+  await Promise.all(listeners.map(async (l) => {
+    const title = `probe ${Math.random()}`
+    const r = await h.rest(l.who.token, 'POST', '/tasks', { body: { title } })
+    assert.equal(r.status, 201, `probe task: ${JSON.stringify(r.body)}`)
+    await until(() => l.probes.some((p) => p.new?.title === title), `the probe on ${l.who.email || l.who.id}`)
+  }))
+}
 
 test("live invitation changes reach account admins only, a visiting controller only their team's", async () => {
   const [m, admin, ctl] = await Promise.all([listen(member, 'approved_emails'), listen(pm, 'approved_emails'), listen(coach, 'approved_emails')])
   try {
-    await settle() // each socket's admin status is looked up as it signs in
+    await ready(m, admin, ctl)
     const ours = await invites(lead, 'POST', '', { body: { email: 'live-home@example.org', role: 'Programming' } })
     assert.equal(ours.status, 201)
     const theirs = await invites(coach, 'POST', '', { body: { email: 'live-visit@example.org', role: 'teammate', team_number: '1234' } })
     assert.equal(theirs.status, 201)
     assert.equal((await invites(lead, 'DELETE', `?id=eq.${ours.body[0].id}`)).status, 200)
-    await settle()
+    await until(() => admin.got.length >= 3 && ctl.got.length >= 1, 'the admins to hear the changes')
+    await ready(m, admin, ctl)
 
     assert.deepEqual(m.got, [], 'a member hears nothing: no insert, no delete')
     const seen = (l) => l.got.map((p) => `${p.eventType} ${(p.new?.email || p.old?.email)}`)
@@ -191,10 +226,8 @@ test("live invitation changes reach account admins only, a visiting controller o
 test('profile changes still reach everyone live (names and presence need them)', async () => {
   const m = await listen(member, 'profiles')
   try {
-    await settle()
     assert.equal((await h.rest(pm.token, 'PATCH', `/profiles?id=eq.${pm.id}`, { body: { nickname: 'P' } })).status, 200)
-    await settle()
-    assert.ok(m.got.some((p) => p.eventType === 'UPDATE' && p.new.id === pm.id), "a member hears the PM's profile change")
+    await until(() => m.got.some((p) => p.eventType === 'UPDATE' && p.new.id === pm.id), "a member to hear the PM's profile change")
   } finally { m.close() }
 })
 
@@ -203,14 +236,13 @@ test('losing admin roles stops live invitations at once', async () => {
   assert.equal((await h.rest(p2.token, 'POST', '/profiles', { body: { id: p2.id, display_name: 'Pia PM' } })).status, 201)
   const l = await listen(p2, 'approved_emails')
   try {
-    await settle()
+    await ready(l)
     await invites(lead, 'POST', '', { body: { email: 'live-a@example.org', role: 'member' } })
-    await settle()
+    await until(() => l.got.length >= 1, 'the PM to hear the invitation')
     assert.equal(l.got.length, 1, 'heard while a PM')
     assert.equal((await h.rest(lead.token, 'PATCH', `/profiles?id=eq.${p2.id}`, { body: { function_tags: ['Programming'] } })).status, 200)
-    await settle()
     await invites(lead, 'POST', '', { body: { email: 'live-b@example.org', role: 'member' } })
-    await settle()
+    await ready(l) // the new answer is in, and anything sent before it has arrived
     assert.equal(l.got.length, 1, 'nothing once the role is gone')
   } finally { l.close() }
 })

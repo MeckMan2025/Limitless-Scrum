@@ -1,14 +1,16 @@
 import { useEffect, useState, useCallback, useMemo } from 'react'
-import { Megaphone, Plus, Trash2, Users } from 'lucide-react'
+import { Megaphone, Plus, Trash2, Users, Pencil } from 'lucide-react'
 import { supabase } from '../supabase'
 import { restHeaders } from '../lib/restHeaders'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { ROLE_PICKER_GROUPS, roleLabel } from '../data/orgRoles'
 import { storedTeamScope } from '../lib/teamScope'
+import { channelName } from '../lib/realtimeChannel'
+import { notify } from '../lib/notify'
 
 // Announcements on the home screen. Leads (account admins) post them, for
-// everyone or for the people holding chosen positions, and delete them.
+// everyone or for the people holding chosen positions, edit and delete them.
 // Everyone else sees the ones meant for them; a lead sees them all, each
 // marked with who it is for. The server decides who may post
 // (server/announcementRules.js) and only ever shows this team's.
@@ -38,7 +40,7 @@ function useAnnouncements() {
   }, [])
   useEffect(() => {
     load()
-    const ch = supabase.channel('home-announcements')
+    const ch = supabase.channel(channelName('home-announcements'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'home_announcements' }, load)
       .subscribe()
     return () => { supabase.removeChannel(ch) }
@@ -47,37 +49,25 @@ function useAnnouncements() {
 }
 
 // A bell notification for each person the announcement is for, so it is seen
-// by someone who is not on the home page. Best effort: the announcement is
-// already posted.
-async function notifyAudience(announcement, myId) {
-  try {
-    const res = await rest(`profiles?${storedTeamScope()}&select=id,function_tags,authority_tier`)
-    if (!res.ok) return
-    const everyone = announcement.audience?.everyone || !announcement.audience?.roles?.length
-    const to = (await res.json()).filter(p => p.id && String(p.id) !== String(myId)
-      && (everyone || (p.function_tags || []).some(t => announcement.audience.roles.includes(t))))
-    if (!to.length) return
-    const stamp = String(Date.now())
-    await rest('notifications', {
-      method: 'POST',
-      headers: { Prefer: 'return=minimal' },
-      body: JSON.stringify(to.map((p, i) => ({
-        id: `${stamp}${i}${String(p.id).slice(0, 6)}`,
-        user_id: p.id,
-        type: 'announcement',
-        title: `Announcement from ${announcement.created_by || 'a lead'}`,
-        body: announcement.body.slice(0, 140),
-      }))),
-    })
-  } catch { /* the announcement itself is on the home page */ }
+// by someone who is not on the home page. The server reads the announcement
+// and its audience (server/notify.js).
+const notifyAudience = (announcement) => notify('announcement', announcement.id)
+
+// The local calendar day of a stored last-day time, for a date input.
+const dayInput = (iso) => {
+  if (!iso) return ''
+  const d = new Date(iso)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
-function NewAnnouncementForm({ onDone }) {
+// A new announcement, or (with `a`) editing one. An edit tells nobody again.
+function AnnouncementForm({ a, onDone }) {
   const { user, username } = useUser()
-  const [text, setText] = useState('')
-  const [everyone, setEveryone] = useState(true)
-  const [roles, setRoles] = useState(() => new Set())
-  const [until, setUntil] = useState('')
+  const [text, setText] = useState(a?.body || '')
+  const [everyone, setEveryone] = useState(a ? !!(a.audience?.everyone || !a.audience?.roles?.length) : true)
+  const [roles, setRoles] = useState(() => new Set(a?.audience?.roles || []))
+  const [until, setUntil] = useState(dayInput(a?.expires_at))
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const ready = text.trim() && text.length <= MAX && (everyone || roles.size > 0)
@@ -92,26 +82,33 @@ function NewAnnouncementForm({ onDone }) {
     e.preventDefault()
     if (!ready || saving) return
     setSaving(true); setError('')
-    const res = await rest('home_announcements', {
-      method: 'POST',
-      headers: { Prefer: 'return=representation' },
-      body: JSON.stringify({
-        body: text.trim(),
-        audience: everyone ? { everyone: true, roles: [] } : { everyone: false, roles: [...roles] },
-        // Through the end of that day.
-        expires_at: until ? new Date(`${until}T23:59:59`).toISOString() : null,
-        // The server stamps these itself; sent for no-account mode, which has no server.
-        created_by: username, created_by_id: user?.id,
-      }),
-    }).catch(() => null)
+    const fields = {
+      body: text.trim(),
+      audience: everyone ? { everyone: true, roles: [] } : { everyone: false, roles: [...roles] },
+      // Through the end of that day.
+      expires_at: until ? new Date(`${until}T23:59:59`).toISOString() : null,
+    }
+    const res = await (a
+      ? rest(`home_announcements?id=eq.${encodeURIComponent(a.id)}`, {
+          method: 'PATCH',
+          headers: { Prefer: 'return=representation' },
+          // The server stamps these itself; sent for no-account mode, which has no server.
+          body: JSON.stringify({ ...fields, edited_at: new Date().toISOString(), edited_by: username }),
+        })
+      : rest('home_announcements', {
+          method: 'POST',
+          headers: { Prefer: 'return=representation' },
+          body: JSON.stringify({ ...fields, created_by: username, created_by_id: user?.id }),
+        })
+    ).catch(() => null)
     setSaving(false)
     if (res?.ok) {
       const [saved] = await res.json().catch(() => [])
-      if (saved) notifyAudience(saved, user?.id)
+      if (saved && !a) notifyAudience(saved, user?.id)
       return onDone(true)
     }
     const body = await res?.json().catch(() => null)
-    setError(body?.message || 'Could not post the announcement. Try again.')
+    setError(body?.message || (a ? 'Could not save the change. Try again.' : 'Could not post the announcement. Try again.'))
   }
 
   const chip = (on) => `px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
@@ -119,7 +116,7 @@ function NewAnnouncementForm({ onDone }) {
   }`
 
   return (
-    <form onSubmit={save} className="rounded-lg border border-gray-200 p-3 space-y-3 bg-gray-50">
+    <form onSubmit={save} className="rounded-lg border border-gray-200 p-3 space-y-3 bg-gray-50" aria-label={a ? 'Edit announcement' : 'New announcement'}>
       <textarea
         value={text}
         onChange={e => setText(e.target.value)}
@@ -170,7 +167,7 @@ function NewAnnouncementForm({ onDone }) {
         <button type="button" onClick={() => onDone(false)} className="px-3 py-1.5 rounded-lg text-sm text-gray-700 hover:bg-gray-200">Cancel</button>
         <button type="submit" disabled={!ready || saving}
           className={`px-3 py-1.5 rounded-lg text-sm font-semibold ${ready && !saving ? 'bg-brand-yellow hover:bg-brand-yellow-dark text-brand-black' : 'bg-gray-200 text-gray-600 cursor-not-allowed'}`}>
-          {saving ? 'Posting…' : 'Post announcement'}
+          {saving ? (a ? 'Saving…' : 'Posting…') : (a ? 'Save changes' : 'Post announcement')}
         </button>
       </div>
     </form>
@@ -179,6 +176,7 @@ function NewAnnouncementForm({ onDone }) {
 
 function Announcement({ a, isAdmin, onChanged }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [editing, setEditing] = useState(false)
   const [error, setError] = useState('')
   const remove = async () => {
     setError('')
@@ -187,11 +185,13 @@ function Announcement({ a, isAdmin, onChanged }) {
     onChanged()
   }
   const expired = !live(a)
+  if (editing) return <AnnouncementForm a={a} onDone={(saved) => { setEditing(false); if (saved) onChanged() }} />
   return (
     <div className={`rounded-lg border border-gray-200 border-l-4 border-l-brand-yellow-dark p-3 ${expired ? 'opacity-60' : ''}`}>
       <p className="text-sm text-gray-800 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{a.body}</p>
       <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-gray-600">
         <span>From {a.created_by || 'a lead'} · {whenText(a.created_at)}</span>
+        {a.edited_at && <span title={`Edited ${whenText(a.edited_at)}${a.edited_by ? ` by ${a.edited_by}` : ''}`}>· edited</span>}
         <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 font-medium">
           <Users size={11} /> {audienceText(a)}
         </span>
@@ -201,6 +201,7 @@ function Announcement({ a, isAdmin, onChanged }) {
       {error && <p className="mt-1 text-xs text-red-700">{error}</p>}
       {isAdmin && (
         <div className="mt-2 flex flex-wrap justify-end gap-2">
+          <button type="button" onClick={() => setEditing(true)} className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-gray-700 border border-gray-300 hover:bg-gray-100"><Pencil size={12} /> Edit</button>
           {confirmDelete
             ? <>
                 <button type="button" onClick={remove} className="px-2.5 py-1 rounded-lg text-xs font-semibold text-white bg-red-700 hover:bg-red-800">Delete announcement</button>
@@ -241,7 +242,7 @@ export default function AnnouncementsCard() {
         )}
       </div>
       <div className="space-y-3">
-        {adding && <NewAnnouncementForm onDone={(saved) => { setAdding(false); if (saved) reload() }} />}
+        {adding && <AnnouncementForm onDone={(saved) => { setAdding(false); if (saved) reload() }} />}
         {shown.length === 0 && !adding && <p className="text-sm text-gray-600">No announcements. Tell the team something with New announcement.</p>}
         {shown.map(a => <Announcement key={a.id} a={a} isAdmin={isAdmin} onChanged={reload} />)}
       </div>

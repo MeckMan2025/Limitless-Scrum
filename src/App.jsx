@@ -4,11 +4,9 @@ import { completionFields, daysLate, latenessLabel, prettyDone } from './lib/tas
 import { signoffSummary } from './lib/taskSignoff'
 import { onlyMyTeam, scopeQuery, stampStored, storedTeamScope, teamScope } from './lib/teamScope'
 import { lazyHeadersWith, lazyRestHeaders, restHeaders } from './lib/restHeaders'
-import { notifyLeadOfCoLeadAction } from './lib/coLeadNotice'
-import { isTeamAssignee, teamLabel, boardsForSides, assigneeLabel, SIDES, sidesForTags, EVERYONE, UP_FOR_GRABS } from './lib/taskTeams'
+import { isTeamAssignee, teamLabel, boardsForSides, boardForSide, sideKeyForBoard, assigneeLabel, SIDES, sidesForTags, EVERYONE, UP_FOR_GRABS } from './lib/taskTeams'
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd'
 import { Plus, ChevronRight, CheckCircle, User, Calendar, Trash2, ArrowLeft } from 'lucide-react'
-import { triggerPush } from './utils/pushHelper'
 import { TEAM_TAB_IDS } from './data/teamTabs'
 import { todayKey } from './lib/teamTime'
 import { HOME_TEAM_NUMBER } from './data/team'
@@ -43,7 +41,6 @@ import InterestedTeams from './components/InterestedTeams'
 import TeamSurveyResponses from './components/TeamSurveyResponses'
 import DesignMatrix from './components/DesignMatrix'
 import ChangelogPopup from './components/ChangelogPopup'
-import BirthdayConfetti from './components/BirthdayConfetti'
 import MatrixRatingRequired from './components/MatrixRatingRequired'
 import DailyPulsePopup from './components/DailyPulsePopup'
 import TeamPulseDashboard from './components/TeamPulseDashboard'
@@ -74,7 +71,9 @@ import NotificationBell from './components/NotificationBell'
 import TaskTrash from './components/TaskTrash'
 import { useToast } from './components/ToastProvider'
 import { useNativePush } from './hooks/useNativePush'
+import { LEAD_TAGS } from './lib/leadTags'
 import { supabase, authLinkError } from './supabase'
+import { channelName } from './lib/realtimeChannel'
 
 // REST API helpers (avoids Supabase JS client auth token issues)
 const REST_URL = import.meta.env.VITE_SUPABASE_URL
@@ -304,13 +303,14 @@ function getCachedData() {
 // label (data/orgRoles.js), so 'Wiring' announces itself as Electrical.
 const ROLE_EMOJI = {
   'Communications': '📣', 'Finance': '💰', 'Outreach': '🌍', 'Media': '📸',
-  'CAD': '📐', 'Assembly/Building': '🔧', 'Wiring': '🔌', 'Pit Crew': '🧰',
+  'CAD': '📐', 'Assembly/Building': '🔧', 'Wiring': '🔌', 'Manufacturing': '🏭', 'Pit Crew': '🧰',
   'Programming': '⌨️', 'Scouting': '🔍',
   'Driver': '🎮', 'Operator': '🕹️', 'Drive Coach': '📋', 'Human Player': '🙌', 'Technician': '🛠️',
   'Safety Captain': '🦺',
   'Co-Founder': '👑', 'Mentor': '🎓', 'Coach': '🏆', 'Team Lead': '🧭', 'Project Manager': '🚀',
   'Business Lead': '💼', 'Technical Lead': '⚙️', 'Programming Lead': '💻',
   'Co-Project Manager': '🚀', 'Co-Business Lead': '💼', 'Co-Technical Lead': '⚙️', 'Co-Programming Lead': '💻',
+  'Presentation Lead': '🎤', 'Co-Presentation Lead': '🎤', 'Presentation Member': '🎙️',
 }
 const ROLE_EMOJIS = Object.fromEntries(Object.entries(ROLE_EMOJI).map(([tag, emoji]) => [tag, { emoji, label: roleLabel(tag) }]))
 
@@ -442,6 +442,8 @@ function App() {
       : SYSTEM_TABS.filter(t => TEAM_ALLOWED_TABS.includes(t.id))
     return [...SYSTEM_TABS, ...DEFAULT_BOARDS]
   })
+  // This team's boards, by their current names: the sides a task can be given (taskTeams.js).
+  const teamBoards = useMemo(() => tabs.filter(t => !t.type && !t.readOnly && t.id !== MAIN_BOARD.id).map(t => ({ id: t.id, name: t.name })), [tabs])
   const [activeTab, setActiveTab] = useState(() => {
     // Opening the app lands on Home. The tab is remembered only for this
     // browser tab (sessionStorage), so a refresh stays where you were but a
@@ -577,20 +579,7 @@ function App() {
     return () => { clearInterval(interval); document.removeEventListener('visibilitychange', ping) }
   }, [username, user?.id])
 
-  // Scheduled-notification processor: leads poll every 60s to fire due notifications
-  useEffect(() => {
-    if (!canEditContent) return
-    const processScheduled = () => {
-      fetch(`${REST_URL}/functions/v1/process-scheduled`, {
-        method: 'POST',
-        headers: restHeaders({ 'Content-Type': 'application/json' }),
-        body: '{}',
-      }).catch(() => {})
-    }
-    processScheduled()
-    const interval = setInterval(processScheduled, 60000)
-    return () => clearInterval(interval)
-  }, [canEditContent])
+  // Calendar reminders are fired by the server every minute (server/scheduled.js).
 
   // Keep localStorage cache in sync so refresh always has latest data
   const syncCache = useCallback((updatedTasks) => {
@@ -601,71 +590,6 @@ function App() {
       }
     } catch (e) { /* ignore quota errors */ }
   }, [tabs])
-
-  // Send a notification when someone is assigned a task
-  const notifyAssignee = useCallback(async (assigneeName, taskTitle) => {
-    if (!assigneeName || assigneeName === '__up_for_grabs__' || !taskTitle) return
-    // Don't notify yourself
-    if (assigneeName.toLowerCase() === username.toLowerCase()) return
-    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
-    const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
-    const headers = restHeaders()
-    try {
-      // Look up the assignee's user ID by display_name
-      const res = await fetch(
-        // This team's people only: another team's "Pat" isn't ours (teamScope.js).
-        `${supabaseUrl}/rest/v1/profiles?${storedTeamScope()}&display_name=ilike.${encodeURIComponent(likeLiteral(assigneeName))}&select=id`,
-        { headers }
-      )
-      if (!res.ok) return
-      const profiles = await res.json()
-      if (!profiles || profiles.length === 0) return
-      const targetUserId = profiles[0].id
-      const notif = {
-        id: String(Date.now()) + Math.random().toString(36).slice(2),
-        user_id: targetUserId,
-        type: 'task_assigned',
-        title: 'Task Assigned',
-        body: `${username} assigned you to "${taskTitle}"`,
-      }
-      await fetch(`${supabaseUrl}/rest/v1/notifications`, {
-        method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-        body: JSON.stringify(notif),
-      })
-      triggerPush(notif)
-    } catch (err) {
-      console.error('Failed to notify assignee:', err)
-    }
-  }, [username])
-
-  // Tell a task's new lead, the way assignees are told. In-app only: no push.
-  const notifyLead = useCallback(async (leadName, taskTitle) => {
-    if (!leadName || !taskTitle || leadName.toLowerCase() === username.toLowerCase()) return
-    try {
-      const headers = restHeaders()
-      const res = await fetch(
-        `${import.meta.env.VITE_SUPABASE_URL}/rest/v1/profiles?${storedTeamScope()}&display_name=ilike.${encodeURIComponent(likeLiteral(leadName))}&select=id`,
-        { headers }
-      )
-      if (!res.ok) return
-      const profiles = await res.json()
-      if (!profiles?.length) return
-      await fetch(`${import.meta.env.VITE_SUPABASE_URL}/rest/v1/notifications`, {
-        method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-        body: JSON.stringify({
-          id: String(Date.now()) + Math.random().toString(36).slice(2),
-          user_id: profiles[0].id,
-          type: 'task_assigned',
-          title: 'Task Lead',
-          body: `${username} made you the lead of "${taskTitle}"`,
-        }),
-      })
-    } catch (err) {
-      console.error('Failed to notify task lead:', err)
-    }
-  }, [username])
 
   // Load boards and tasks from Supabase once user is authenticated
   const loadData = useCallback(async () => {
@@ -859,7 +783,7 @@ function App() {
   // Real-time: listen for board changes (use payload, no re-query)
   useEffect(() => {
     const channel = supabase
-      .channel('boards-changes')
+      .channel(channelName('boards-changes'))
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'boards' }, onlyMyTeam((payload) => {
         const b = payload.new
         // Only add board if it belongs to our view
@@ -873,6 +797,12 @@ function App() {
           return [...prev, { id: b.id, name: b.name, permanent: b.permanent }]
         })
         setTasksByTab(prev => ({ ...prev, [b.id]: prev[b.id] || [] }))
+      }))
+      // A renamed board: its tab, and every task side named after it, follow.
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'boards' }, onlyMyTeam((payload) => {
+        const b = payload.new
+        if (!b?.id || !b.name) return
+        setTabs(prev => prev.map(t => (t.id === b.id && !t.type ? { ...t, name: b.name } : t)))
       }))
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'boards' }, onlyMyTeam((payload) => {
         const id = payload.old.id
@@ -891,7 +821,7 @@ function App() {
   // Real-time: listen for task changes (use payload, no re-query)
   useEffect(() => {
     const channel = supabase
-      .channel('tasks-changes')
+      .channel(channelName('tasks-changes'))
       .on('postgres_changes', {
         event: 'INSERT', schema: 'public', table: 'tasks',
         // Server-side, so another team's rows never reach this browser. The UI
@@ -1006,7 +936,7 @@ function App() {
     if (sessionTeam) boardData.owner_team = sessionTeam
     try {
       await restInsert('boards', boardData)
-      notifyLeadOfCoLeadAction({ actor: username, tags: functionTags, type: 'board', detail: name })
+      // A co-lead's new board reaches their lead from the server (server/notify.js).
     } catch (err) {
       console.error('Failed to save board:', err.message)
       setTabs(prev => prev.filter(t => t.id !== newId))
@@ -1154,7 +1084,7 @@ function App() {
     // The sides picked in the modal decide which boards the task lands on.
     // With none picked it just lives on the board it was made from, as before.
     const sides = newTask.sides || []
-    const sideBoards = boardsForSides(sides)
+    const sideBoards = boardsForSides(sides, teamBoards)
     const boardList = sideBoards.length ? sideBoards : [targetBoard]
     // The home board is what requests and calendar links read, so keep it on
     // the board it was created from whenever that is one of the chosen sides.
@@ -1195,12 +1125,8 @@ function App() {
       // screen. NULL means ours, matching how boards already read.
       if (sessionTeam) task.owner_team = sessionTeam
       await restInsert('tasks', task)
-      // Everyone put on it hears about it, not just the first name.
-      const told = task.assignees?.length ? task.assignees : [task.assignee]
-      // The lead hears that they lead it, instead of also being told they are on it.
-      told.filter(who => who && who !== task.lead).forEach(who => notifyAssignee(who, taskLabel(task)))
-      if (task.lead) notifyLead(task.lead, taskLabel(task))
-      notifyLeadOfCoLeadAction({ actor: username, tags: functionTags, type: 'task', detail: taskLabel(task) })
+      // Its assignees, its lead and (for a co-lead's task) their lead are told
+      // by the server, from the task as saved (server/notify.js).
     } catch (err) {
       console.error('Failed to save task:', err.message)
       const msg = saveError(err, 'Failed to save task.')
@@ -1408,19 +1334,8 @@ function App() {
         gone.trashed = true
         throw gone
       }
-      // Only people who weren't already on it get told, so an edit that
-      // changes the due date doesn't re-notify the whole list.
-      const before = new Set(oldTask?.assignees?.length
-        ? oldTask.assignees
-        : [oldTask?.assignee].filter(Boolean))
-      const after = updatedTask.assignees?.length
-        ? updatedTask.assignees
-        : [updatedTask.assignee].filter(Boolean)
-      const newLead = updatedTask.lead && updatedTask.lead !== (oldTask?.lead || '') ? updatedTask.lead : ''
-      after.filter(who => who && !before.has(who) && who !== newLead)
-        .forEach(who => notifyAssignee(who, taskLabel(updatedTask)))
-      // Only when the lead changes, so other edits don't re-notify them.
-      if (newLead) notifyLead(newLead, taskLabel(updatedTask))
+      // Whoever was just put on it, and a new lead, are told by the server from
+      // the change as saved (server/notify.js); other edits tell nobody.
     } catch (err) {
       console.error('Failed to update task:', err.message)
       const msg = err.trashed ? err.message : saveError(err, 'Failed to update task.')
@@ -1506,9 +1421,14 @@ function App() {
     const names = task.assignees?.length ? task.assignees : [task.assignee].filter(Boolean)
     if (names.some(n => n && n.toLowerCase() === username.toLowerCase())) return true
     if (names.includes(EVERYONE) || names.includes(UP_FOR_GRABS)) return true
-    return (task.sides || []).some(sd => mySides.includes(sd))
+    // An older task may store a side by its board id ('technical').
+    return (task.sides || []).some(sd => mySides.includes(sideKeyForBoard(boardForSide(sd))))
   }
-  const canDragTask = (task) => canDragAnyTask || (canDragOwnTask && isMyTask(task))
+  // Undoing a sign-off (reopening a completed task, or moving a signed one off
+  // 100%) is a lead's call; the server refuses anyone else (taskSignoff.js).
+  const locksSignoff = (task) => task.status === 'completed' || (task.status === 'done' && Object.keys(task.doneSignoffs || {}).length > 0)
+  const signsOff = (functionTags || []).some(t => LEAD_TAGS.includes(t))
+  const canDragTask = (task) => (signsOff || !locksSignoff(task)) && (canDragAnyTask || (canDragOwnTask && isMyTask(task)))
 
   if (loading) {
     return (
@@ -1565,7 +1485,7 @@ function App() {
       )}
       {/* Guests and kiosk accounts aren't people we send notifications to. */}
       {features.whatsNew && !isLoading && !effectiveIsTeam && <ChangelogPopup />}
-      {features.popups && !isLoading && !effectiveIsTeam && (<><MeetingRecapPopup /><BirthdayConfetti />{!isGuest && features.notifications && <NotificationNudge />}</>)}
+      {features.popups && !isLoading && !effectiveIsTeam && (<><MeetingRecapPopup />{!isGuest && features.notifications && <NotificationNudge />}</>)}
       {viewTask && (
         <TaskDetailModal
           task={viewTask}
@@ -1795,7 +1715,7 @@ function App() {
             <DesignMatrix onBack={closeSpecial} />
           ) : specialView === 'meeting-stats' ? (
             <MeetingStatsView onBack={closeSpecial} />
-          ) : specialView === 'team-pulse' && import.meta.env.DEV ? (
+          ) : specialView === 'team-pulse' && import.meta.env.DEV && hasLeadTag ? (
             <TeamPulseDashboard onBack={() => setSpecialView(null)} />
           ) : (
             <div className="flex-1 p-6">
@@ -2027,6 +1947,7 @@ function App() {
                                   currentUser={username}
                                   isGuest={isGuest}
                                   myTags={functionTags || []}
+                                  boards={teamBoards}
                                 />
                               </div>
                             )}
@@ -2140,6 +2061,7 @@ function App() {
           isLead={canEditContent}
           isTeam={effectiveIsTeam}
           projects={projectList}
+          boards={teamBoards}
           backToPerson={cameFromPerson}
           onBackToPerson={() => {
             setIsModalOpen(false)
@@ -2158,6 +2080,7 @@ function App() {
           onSave={handleRequestTask}
           onClose={() => setIsRequestModalOpen(false)}
           projects={projectList}
+          boards={teamBoards}
           requestMode
         />
       )}

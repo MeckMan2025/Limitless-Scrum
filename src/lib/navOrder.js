@@ -1,0 +1,51 @@
+import { teamDoc } from './teamDoc'
+import { arrange } from './navArrange.js'
+
+export { arrange }
+
+// The order of the left menu (the icon rail), for the whole team. An admin
+// (a lead) sets it in Settings; it is the team's document (teamDoc.js,
+// server/teamDocs.js 'nav_order'), so every account sees the same menu.
+//
+// Stored as { positions: { home: 0, calendar: 1, ... } }: a map, not a list,
+// so a change merges cleanly with anyone else's (mergePatch.js). An item with
+// no position (new in a later version, or never placed) goes at the end, in
+// its usual order.
+
+// The menu's items, in their usual order. `id` is what is stored.
+export const NAV_ITEMS = [
+  { id: 'home', label: 'Home' },
+  { id: 'attendance', label: 'Attendance' },
+  { id: 'role-spec', label: 'RoleSpec' },
+  { id: 'messages', label: 'Messages' },
+  { id: 'scouting', label: 'Scouting' },
+  { id: 'calendar', label: 'Calendar' },
+  { id: 'logs', label: 'Logs' },
+  { id: 'boards', label: 'Boards' },
+  { id: 'special-controls', label: 'Special Controls' },
+]
+
+const doc = teamDoc('nav_order', 'scrum-nav-order')
+
+// The team's positions ({} when it has never been reordered).
+export function useNavPositions() {
+  const v = doc.use()
+  return v && typeof v.positions === 'object' && v.positions ? v.positions : {}
+}
+
+// Is there an order at all? (Otherwise the menu keeps its usual look.)
+export const isCustomOrder = (positions) => Object.keys(positions || {}).length > 0
+
+// Save a whole order (every item's place). Rejects if it couldn't be saved.
+export function saveNavOrder(ids) {
+  const positions = {}
+  ids.forEach((id, i) => { positions[id] = i })
+  return doc.set({ positions })
+}
+
+// Back to the usual order: every place removed.
+export function resetNavOrder() {
+  const positions = {}
+  for (const { id } of NAV_ITEMS) positions[id] = null
+  return doc.set({ positions })
+}
