@@ -77,7 +77,9 @@ export const TECHNICAL_ROLES = TECHNICAL_GROUPS.flatMap(g => g.roles)
 export const DEPARTMENTS = [
   { key: 'business', label: 'Business', color: 'orange', leadTag: 'Business Lead', coLeadTag: 'Co-Business Lead', roles: BUSINESS_ROLES },
   ...TECHNICAL_GROUPS.map(g => ({ key: g.key, label: g.label, color: g.color, leadTag: g.leadTag, coLeadTag: g.coLeadTag, roles: g.roles })),
-  { key: 'presentation', label: 'Presentation', color: 'teal', leadTag: 'Presentation Lead', coLeadTag: 'Co-Presentation Lead', roles: PRESENTATION_ROLES },
+  // Part of Business (parent): its lead is a Business co-lead, and the Org
+  // Chart draws it inside the Business box.
+  { key: 'presentation', label: 'Presentation', color: 'teal', parent: 'business', leadTag: 'Presentation Lead', coLeadTag: 'Co-Presentation Lead', roles: PRESENTATION_ROLES },
 ]
 
 // The people behind the glass at a match, and at the field's edge.
