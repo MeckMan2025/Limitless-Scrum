@@ -3,7 +3,7 @@ import { isHomeTeamNumber } from '../data/team'
 import { hasRecordingRole } from '../lib/attendanceRoles'
 
 const LEAD_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
-  'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
+  'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead', 'Presentation Lead', 'Co-Presentation Lead']
 
 // Account administration: resetting a password, creating someone's login,
 // deleting a member. These go through the admin-* edge functions, which check
@@ -13,7 +13,7 @@ const LEAD_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manage
 // passwords". The server also keeps a student lead's hands off a mentor's,
 // co-founder's or team's login; those clicks come back with a reason.
 export const ACCOUNT_ADMIN_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead',
-  'Programming Lead', 'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
+  'Programming Lead', 'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead', 'Presentation Lead', 'Co-Presentation Lead']
 
 // Same rule as canAddEvents below, but computed from a raw function_tags array
 // so callers can re-check against a freshly-fetched profile (not cached state).

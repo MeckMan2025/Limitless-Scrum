@@ -20,6 +20,7 @@ const NOTIFY_TAGS = [
   'Co-Founder', 'Team Lead',
   'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
   'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead',
+  'Presentation Lead', 'Co-Presentation Lead',
 ]
 
 const prettyDay = (d) => {

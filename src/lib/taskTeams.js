@@ -10,7 +10,7 @@ import { DEPARTMENTS } from '../data/orgRoles'
 export const UP_FOR_GRABS = '__up_for_grabs__'
 export const EVERYONE = '__everyone__'
 
-const EMOJI = { business: '💼', hardware: '🔧', software: '💻' }
+const EMOJI = { business: '💼', hardware: '🔧', software: '💻', presentation: '🎤' }
 
 // The board each side of the team works out of. The board ids are older than
 // the department keys and were named differently, so the two are mapped here

@@ -15,6 +15,7 @@ import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 export const ADMIN_TAGS = [
   'Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead',
   'Programming Lead', 'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead',
+  'Presentation Lead', 'Co-Presentation Lead',
 ]
 // Must match SENIOR_TAGS in src/hooks/usePermissions.js.
 export const SENIOR_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead']
