@@ -4,6 +4,7 @@ import { supabase } from '../supabase'
 import { restHeaders } from '../lib/restHeaders'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
+import { channelName } from '../lib/realtimeChannel'
 
 // Polls on the home screen. A poll is tracked (under each option are the names
 // of who picked it) or anonymous (counts only; the server never sends names),
@@ -35,7 +36,7 @@ function usePolls() {
   }, [])
   useEffect(() => {
     load()
-    const ch = supabase.channel('home-polls')
+    const ch = supabase.channel(channelName('home-polls'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'polls' }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'poll_votes' }, load)
       .subscribe()

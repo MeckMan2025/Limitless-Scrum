@@ -7,6 +7,7 @@ import { ArrowLeft, AlertTriangle, Calendar, LifeBuoy, Plus, UserPlus, Star } fr
 import NotificationBell from './NotificationBell'
 import { supabase } from '../supabase'
 import { taskLabel } from '../lib/taskProject'
+import { channelName } from '../lib/realtimeChannel'
 
 // A page showing one person's tasks — where the lead task-load popup sends you
 // when you tap a name.
@@ -60,7 +61,7 @@ export default function PersonTasksView({ name, onBack, onOpenTask, onAddTask })
     }
     load()
     const ch = supabase
-      .channel(`person-tasks-${name}`)
+      .channel(channelName(`person-tasks-${name}`))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, load)
       .subscribe()
     return () => { active = false; supabase.removeChannel(ch) }

@@ -3,6 +3,7 @@ import { storedTeamScope, storedDocId } from '../lib/teamScope'
 import { saveTeamDocChange } from '../lib/teamDocSave'
 import { restHeaders } from '../lib/restHeaders'
 import { supabase } from '../supabase'
+import { channelName } from '../lib/realtimeChannel'
 
 // Robot build status — one JSON doc (scouting_schedule row id='robot_status'),
 // shared by every hardware role (CAD, Assembly/Building, Wiring). One robot,
@@ -50,7 +51,7 @@ export function useRobotStatus() {
       } catch { apply(EMPTY) }
     })()
     const ch = supabase
-      .channel('robot-status')
+      .channel(channelName('robot-status'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule' }, (p) => {
         if (p.new?.id === storedDocId(DOC_ID) && p.new?.data) { stored.current = p.new.data; apply({ ...EMPTY, ...p.new.data }) }
       })

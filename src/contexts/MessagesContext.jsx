@@ -5,6 +5,7 @@ import { storedTeamScope } from '../lib/teamScope'
 import { useUser } from './UserContext'
 import { useFeatures } from '../lib/features'
 import { useToast } from '../components/ToastProvider'
+import { channelName } from '../lib/realtimeChannel'
 
 // Direct messages: one person to another, live.
 //
@@ -153,7 +154,7 @@ export function MessagesProvider({ children }) {
   useEffect(() => {
     if (!enabled) return
     const channel = supabase
-      .channel(`direct-messages-${me}`)
+      .channel(channelName(`direct-messages-${me}`))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'direct_messages' }, (payload) => {
         if (payload.eventType === 'DELETE') {
           const gone = payload.old?.id

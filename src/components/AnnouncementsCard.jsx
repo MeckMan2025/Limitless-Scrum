@@ -6,6 +6,7 @@ import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { ROLE_PICKER_GROUPS, roleLabel } from '../data/orgRoles'
 import { storedTeamScope } from '../lib/teamScope'
+import { channelName } from '../lib/realtimeChannel'
 
 // Announcements on the home screen. Leads (account admins) post them, for
 // everyone or for the people holding chosen positions, edit and delete them.
@@ -38,7 +39,7 @@ function useAnnouncements() {
   }, [])
   useEffect(() => {
     load()
-    const ch = supabase.channel('home-announcements')
+    const ch = supabase.channel(channelName('home-announcements'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'home_announcements' }, load)
       .subscribe()
     return () => { supabase.removeChannel(ch) }

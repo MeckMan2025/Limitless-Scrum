@@ -3,6 +3,7 @@ import { storedTeamScope, storedDocId } from '../lib/teamScope'
 import { lazyHeadersWith } from '../lib/restHeaders'
 import { saveTeamDocChange } from '../lib/teamDocSave'
 import { supabase } from '../supabase'
+import { channelName } from './realtimeChannel'
 
 // Season goals + which entry/task maps to which goal. One JSON doc, no schema change.
 //   data = { goals: [{ id, name }], entryGoal: { [entryId]: goalId }, taskGoal: { [taskId]: goalId } }
@@ -30,7 +31,7 @@ export function useGoals() {
       } catch { /* ignore */ }
     })()
     const ch = supabase
-      .channel('season-goals')
+      .channel(channelName('season-goals'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule' }, (p) => {
         if (p.new?.id === storedDocId(DOC_ID)) { stored.current = p.new.data || {}; apply(stored.current) }
       })

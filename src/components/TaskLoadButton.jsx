@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom'
 import { Users, AlertTriangle, X, Plus, Clock } from 'lucide-react'
 import { supabase } from '../supabase'
 import { taskLabel } from '../lib/taskProject'
+import { channelName } from '../lib/realtimeChannel'
 
 // Small lead-only button: who's carrying fewer than three tasks. Kept as a
 // button rather than a list so the dashboard stays quiet — names only appear
@@ -90,7 +91,7 @@ export default function TaskLoadButton() {
     }
     load()
     const ch = supabase
-      .channel('task-load-button')
+      .channel(channelName('task-load-button'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, load)
       .subscribe()
     return () => { active = false; supabase.removeChannel(ch) }

@@ -3,6 +3,7 @@ import { onlyMyTeam, storedTeamScope } from '../lib/teamScope'
 import { restHeaders } from '../lib/restHeaders'
 import { ArrowLeft, Users, Trash2 } from 'lucide-react'
 import { supabase } from '../supabase'
+import { channelName } from '../lib/realtimeChannel'
 
 function InterestedTeams({ onBack, canDelete }) {
   const [submissions, setSubmissions] = useState([])
@@ -32,7 +33,7 @@ function InterestedTeams({ onBack, canDelete }) {
   // Real-time subscription
   useEffect(() => {
     const channel = supabase
-      .channel('interested-teams-changes')
+      .channel(channelName('interested-teams-changes'))
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'interested_teams' }, onlyMyTeam((payload) => {
         setSubmissions(prev => {
           if (prev.some(s => s.id === payload.new.id)) return prev

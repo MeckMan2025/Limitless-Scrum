@@ -74,6 +74,7 @@ import TaskTrash from './components/TaskTrash'
 import { useToast } from './components/ToastProvider'
 import { useNativePush } from './hooks/useNativePush'
 import { supabase, authLinkError } from './supabase'
+import { channelName } from './lib/realtimeChannel'
 
 // REST API helpers (avoids Supabase JS client auth token issues)
 const REST_URL = import.meta.env.VITE_SUPABASE_URL
@@ -859,7 +860,7 @@ function App() {
   // Real-time: listen for board changes (use payload, no re-query)
   useEffect(() => {
     const channel = supabase
-      .channel('boards-changes')
+      .channel(channelName('boards-changes'))
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'boards' }, onlyMyTeam((payload) => {
         const b = payload.new
         // Only add board if it belongs to our view
@@ -891,7 +892,7 @@ function App() {
   // Real-time: listen for task changes (use payload, no re-query)
   useEffect(() => {
     const channel = supabase
-      .channel('tasks-changes')
+      .channel(channelName('tasks-changes'))
       .on('postgres_changes', {
         event: 'INSERT', schema: 'public', table: 'tasks',
         // Server-side, so another team's rows never reach this browser. The UI

@@ -15,6 +15,7 @@ import { getSideStyle } from '../utils/sideColors'
 import { PICKER_ROLES, ROLE_PICKER_GROUPS, roleLabel } from '../data/orgRoles'
 import { roleDesc, roleGuide, useRoleDescriptions } from '../lib/roleDescriptions'
 import { SENIOR_TAGS } from '../hooks/usePermissions'
+import { channelName } from '../lib/realtimeChannel'
 
 // Every role, its group and its description come from the one catalog the
 // Org Chart uses (data/orgRoles.js). Values are stored tags; show roleLabel().
@@ -370,7 +371,7 @@ function UserManagement({ onViewProfile }) {
   useEffect(() => {
     if (!canManageUsers) return
     const channel = supabase
-      .channel('approved-emails-changes')
+      .channel(channelName('approved-emails-changes'))
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'approved_emails' }, onlyMyTeam((payload) => {
         setWhitelistedEmails(prev => {
           if (prev.some(e => e.id === payload.new.id)) return prev

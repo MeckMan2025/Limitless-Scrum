@@ -10,6 +10,7 @@ import { usePendingRequests } from '../hooks/usePendingRequests'
 import { useToast } from './ToastProvider'
 import { triggerPush } from '../utils/pushHelper'
 import { notifyRequestReviewers } from '../utils/requestRouting'
+import { channelName } from '../lib/realtimeChannel'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -69,7 +70,7 @@ export default function ExpenseRequests() {
   useEffect(() => {
     loadLists()
     const ch = supabase
-      .channel('expense-requests-page')
+      .channel(channelName('expense-requests-page'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'requests' }, loadLists)
       .subscribe()
     return () => supabase.removeChannel(ch)

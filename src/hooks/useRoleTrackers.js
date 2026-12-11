@@ -4,6 +4,7 @@ import { restHeaders } from '../lib/restHeaders'
 import { saveTeamDocChange } from '../lib/teamDocSave'
 import { supabase } from '../supabase'
 import { SEED_TRACKERS, SEED_VERSION, RETIRED_SEED_IDS } from '../data/roleTrackers'
+import { channelName } from '../lib/realtimeChannel'
 
 // All role trackers live in one JSON doc (scouting_schedule row id='role_trackers')
 // so the feature needs no new table or migration. Anon REST + realtime.
@@ -59,7 +60,7 @@ export function useRoleTrackers() {
       } catch { apply(SEED_TRACKERS) }
     })()
     const ch = supabase
-      .channel('role-trackers')
+      .channel(channelName('role-trackers'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule' }, (p) => {
         if (p.new?.id === storedDocId(DOC_ID) && Array.isArray(p.new?.data?.trackers)) { stored.current = p.new.data; apply(p.new.data.trackers) }
       })

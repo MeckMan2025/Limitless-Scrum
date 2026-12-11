@@ -5,6 +5,7 @@ import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { MessageSquareQuote, Check, Trash2, X, ArrowLeft } from 'lucide-react'
+import { channelName } from '../lib/realtimeChannel'
 
 export default function QuotesManager({ onBack }) {
   const { username } = useUser()
@@ -32,7 +33,7 @@ export default function QuotesManager({ onBack }) {
 
   useEffect(() => {
     const channel = supabase
-      .channel('quotes-rt')
+      .channel(channelName('quotes-rt'))
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'fun_quotes' }, onlyMyTeam((payload) => {
         if (payload.new.approved) {
           setApprovedQuotes(prev => prev.some(q => q.id === payload.new.id) ? prev : [payload.new, ...prev])

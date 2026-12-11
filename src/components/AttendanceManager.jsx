@@ -16,6 +16,7 @@ import { excludedFromAttendance } from '../lib/attendanceRoster'
 import BadgeScanInput from './BadgeScanInput'
 import BadgeKiosk from './BadgeKiosk'
 import BadgeAssign from './BadgeAssign'
+import { channelName } from '../lib/realtimeChannel'
 
 const REST_URL = import.meta.env.VITE_SUPABASE_URL
 const REST_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -106,7 +107,7 @@ export default function AttendanceManager({ onBack }) {
   // and dropping an id we never had is a no-op.
   useEffect(() => {
     const channel = supabase
-      .channel('attendance-mgr-rt')
+      .channel(channelName('attendance-mgr-rt'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_sessions' }, (payload) => {
         if (payload.eventType !== 'DELETE' && !rowBelongs(payload.new, myTeamNumber)) return
         if (payload.eventType === 'INSERT') {

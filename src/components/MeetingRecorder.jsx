@@ -6,6 +6,7 @@ import { lazyHeadersWith } from '../lib/restHeaders'
 import { Play, Square, Trash2 } from 'lucide-react'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
+import { channelName } from '../lib/realtimeChannel'
 
 // PM meeting recorder. Start takes a snapshot of the team's state (task ids +
 // statuses, robot blocked list, software bugs/tasks); Stop takes another and
@@ -150,7 +151,7 @@ export default function MeetingRecorder() {
   useEffect(() => {
     load()
     const ch = supabase
-      .channel('meeting-log')
+      .channel(channelName('meeting-log'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule' }, (p) => {
         if (p.new?.id === storedDocId(DOC_ID) && p.new?.data) setDoc(p.new.data)
       })

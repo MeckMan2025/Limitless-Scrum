@@ -9,6 +9,7 @@ import OnlineDot from './OnlineDot'
 import { DEPARTMENTS, DRIVE_TEAM_ROLES, SAFETY_ROLES, TEAM_LEAD_ROLE, CATALOG_ROLES, LEADERSHIP_TAGS, roleLabel } from '../data/orgRoles'
 // The team's own wording for a role, or the default (Settings › Role descriptions).
 import { roleDesc, useRoleDescriptions } from '../lib/roleDescriptions'
+import { channelName } from '../lib/realtimeChannel'
 
 const STATUS_MAP = {
   'available': { label: 'Available', icon: CheckCircle, color: 'text-green-500', bg: 'bg-green-50' },
@@ -358,7 +359,7 @@ function OrgChart({ onViewProfile }) {
 
   useEffect(() => {
     const channel = supabase
-      .channel('org-chart-profiles')
+      .channel(channelName('org-chart-profiles'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, onlyMyTeam((payload) => {
         if (payload.eventType === 'INSERT') {
           if (deriveTier(payload.new) !== 'guest') {

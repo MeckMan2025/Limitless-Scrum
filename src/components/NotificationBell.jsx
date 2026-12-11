@@ -10,6 +10,7 @@ import { useRequestsPanel } from '../hooks/useRequestsPanel'
 import { useAnnouncementsPanel } from '../hooks/useAnnouncementsPanel'
 import { useIdeasPanel } from '../hooks/useIdeasPanel'
 import { usePermissions } from '../hooks/usePermissions'
+import { channelName } from '../lib/realtimeChannel'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -78,7 +79,7 @@ export default function NotificationBell() {
   useEffect(() => {
     if (!user) return
     const channel = supabase
-      .channel('notifications-bell')
+      .channel(channelName('notifications-bell'))
       .on('postgres_changes', {
         event: 'INSERT',
         schema: 'public',

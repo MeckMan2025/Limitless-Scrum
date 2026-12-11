@@ -6,6 +6,7 @@ import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { VoteView, RevealCeremony } from './DesignMatrix'
 import { getSession, withSession, hasFinished, tally, hasSeenReveal, withSeen } from '../lib/matrixSession'
+import { channelName } from '../lib/realtimeChannel'
 
 const REST_URL = import.meta.env.VITE_SUPABASE_URL
 const REST_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -127,7 +128,7 @@ export default function MatrixRatingRequired() {
     const onSignal = () => load()
     window.addEventListener('matrix-session-changed', onSignal)
     const ch = supabase
-      .channel('matrix-rating-required')
+      .channel(channelName('matrix-rating-required'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'design_matrices' }, load)
       .subscribe()
     // This used to run every 3s in every open tab, hidden ones included, and
