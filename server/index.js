@@ -5,6 +5,7 @@
 //
 //   /scrum/                         the app (dist/)
 //   /scrum/healthz                  200 when the database answers (robotics.yml)
+//   /scrum/api/version              the running release's version (public)
 //   /scrum/api/auth/v1/...          accounts                       auth.js
 //   /scrum/api/rest/v1/...          the app's tables               rest.js
 //   /scrum/api/realtime/v1/websocket  live updates                 realtime.js
@@ -32,6 +33,8 @@ import { handleStorage, openFile } from './storage.js'
 import { handleFunction } from './functions.js'
 import { attachRealtime } from './realtime.js'
 import { handleAgent } from './agent.js'
+import { bindBuiltInApprovers } from './planRules.js'
+import { CHANGELOG } from '../src/data/changelog.js'
 
 const BASE = (process.env.BASE_PATH_1 || process.env.BASE_PATH || '/scrum').replace(/\/+$/, '')
 const PORT = Number(process.env.PORT || 8080)
@@ -161,6 +164,9 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/plain' })
       return res.end('ok')
     }
+    // Which release is running (the newest What's New entry). Public: the
+    // suggestion agent checks it to know a release really went live.
+    if (path === `${API}/version`) return sendJson(res, 200, { version: CHANGELOG[0]?.version || null }, { 'Cache-Control': 'no-store' })
     if (path === API || path.startsWith(`${API}/`)) return await serveApi(req, res, path, url)
     if (path === BASE || path === '/') { res.writeHead(302, { Location: `${BASE}/` }); return res.end() }
     if (path.startsWith(`${BASE}/`)) return await serveApp(req, res, path)
@@ -180,6 +186,8 @@ await migrate()
 const stamped = await backfillProfileEmails()
 if (stamped) console.log(`Profiles: ${stamped} given their sign-in's email`)
 await seedPolls()
+// Plan approvers are accounts: bind the built-in ones to theirs, if made (planRules.js).
+await bindBuiltInApprovers()
 // Tasks over 30 days in the Trash go for good: now, and every three hours.
 const purge = () => purgeTrash().then((n) => { if (n) console.log(`Trash: removed ${n} task(s) deleted over 30 days ago`) }, (e) => console.error('Trash purge failed:', e.message))
 await purge()

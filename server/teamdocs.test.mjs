@@ -291,3 +291,29 @@ test("role descriptions: a visiting team's controlling login runs its own team's
   assert.equal((await save(ctl, { Finance: { desc: 'x' } }, HOME_ROLES)).status, 403, 'not ours')
   assert.equal((await save(ctl, { Finance: { desc: 'x' } }, 'role_descriptions:5555')).status, 403, 'nor a third team')
 })
+
+test("an upsert can't reach a document by another column (on_conflict=created_at and the like)", async () => {
+  // Every document, as its own writer leaves it.
+  const IDS = ['feature_switches', 'home_screen', 'finance_ledger', 'comms_board', 'robot_status', 'software_status',
+    'role_trackers', 'meeting_log', 'app_settings', 'season_goals', 'idea_votes']
+  for (const id of IDS) {
+    assert.ok([200, 201].includes((await save(lead, { probe: 'kept' }, id)).status), `seed ${id}`)
+    const stored = (await h.rest(lead.token, 'GET', `/scouting_schedule?id=eq.${id}`)).body[0]
+    const before = JSON.stringify(stored.data)
+    // Whatever the stored row holds besides its id, a member keys an upsert on it.
+    for (const col of Object.keys(stored).filter((c) => c !== 'id')) {
+      for (const who of [member, visitor]) {
+        const r = await h.rest(who.token, 'POST', `/scouting_schedule?on_conflict=${col}`, {
+          body: { [col]: stored[col], data: { hijacked: true } },
+          headers: { Prefer: 'resolution=merge-duplicates, return=representation' },
+        })
+        assert.ok(r.status === 400 || r.status === 403, `${id} by ${col}: ${r.status} ${JSON.stringify(r.body).slice(0, 120)}`)
+      }
+    }
+    assert.equal(JSON.stringify((await h.rest(lead.token, 'GET', `/scouting_schedule?id=eq.${id}`)).body[0].data), before, `${id} untouched`)
+  }
+  // Even its own writer saves a document by id only.
+  assert.equal((await h.rest(lead.token, 'POST', '/scouting_schedule?on_conflict=created_at', {
+    body: { id: 'feature_switches', data: { x: 1 } }, headers: { Prefer: 'resolution=merge-duplicates' },
+  })).status, 400)
+})

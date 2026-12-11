@@ -4,7 +4,8 @@
 import { test, mock } from 'node:test'
 import assert from 'node:assert'
 import http from 'node:http'
-const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '')
+import { fileURLToPath } from 'node:url'
+const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
 mock.module(ROOT + '/server/auth.js', { namedExports: {
   verifyJwt: async (t) => (t && t.startsWith('good-') ? { sub: t, exp: 9e9 } : null),
 }})

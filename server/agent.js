@@ -1,15 +1,20 @@
 // The suggestion agent's door into the app, at /api/agent/v1.
 //
 // The agent (tools/suggestion-agent/, on a mentor's Mac) turns suggestions a
-// Co-Founder approved in the app into proposals on a private GitHub repository,
-// and builds the ones that get approved there. It needs very little from here:
+// Co-Founder approved in the app into plans, shown on the Suggestions page. It
+// builds and releases the ones a plan approver approves there, and puts a
+// release live when the approver presses Go live. It needs very little from here:
 //
 //   GET  /suggestions?status=approved   approved suggestions: id, text, team, date, status, priority, reply
 //   GET  /suggestions/<id>              one suggestion, the same fields
+//   GET  /plans[?status=a,b]            the plans (planRules.js)
+//   POST /plans/<suggestion id>         move a plan along, only the agent's own steps (planRules.js)
+//   GET  /approvers                     the plan approvers' emails, for alerts
 //   POST /notify  {emails, title, body} an in-app notification to those accounts
 //
 // Never the author's name: the agent only needs the idea. It cannot read any
-// other table or change anything else.
+// other table or change anything else, and it can never approve a plan or
+// ask for a release to go live: only an approver's buttons do that.
 //
 // It signs in with a data key, not an account. Make one on the robotics server
 // (printed once; making a new one turns the old one off):
@@ -19,6 +24,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { publish } from './realtime.js'
+import { agentPlans, boundApproverEmails } from './planRules.js'
 
 const META = 'agent_key_sha256'
 const sha256 = (s) => createHash('sha256').update(String(s)).digest()
@@ -77,6 +83,10 @@ export async function handleAgent(method, path, query, body, req) {
     const row = (await readTable(pool, 'suggestions')).find((s) => String(s.id) === id)
     return row ? json(200, view(row)) : json(404, { error: 'No such suggestion' })
   }
+
+  if (path === '/plans' || path.startsWith('/plans/')) return agentPlans(method, path, query, body)
+
+  if (method === 'GET' && path === '/approvers') return json(200, await boundApproverEmails())
 
   if (method === 'POST' && path === '/notify') {
     const emails = Array.isArray(body?.emails) ? body.emails.map((e) => String(e).trim().toLowerCase()).filter(Boolean) : []

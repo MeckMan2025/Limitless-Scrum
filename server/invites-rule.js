@@ -20,6 +20,7 @@ import { filterRows } from '../src/lib/restQuery.js'
 import { parsePrefer, conflictColumns, upsertTarget, insertClash } from './restWrite.js'
 import { SENIOR_TAGS, teamKey, authorizeAdmin } from './functions.js'
 import { newUnknownRoles, unknownMessage } from '../src/lib/roleCatalog.js'
+import { isApproverAccountOrEmail } from './planRules.js'
 
 const SENIOR = [...SENIOR_TAGS, 'lead']
 const deny = (message) => ({ status: 403, body: { code: '42501', message, details: null, hint: null }, headers: {} })
@@ -57,6 +58,12 @@ export async function guardInvites(method, query, body, req, claims) {
     return null
   }
 
+  // A plan approver's address (planRules.js) is never invited from the app: an
+  // invitation lets whoever uses it first sign up as that address.
+  const approverAddr = async (next) => !!next && typeof next === 'object' && 'email' in next
+    && await isApproverAccountOrEmail({ email: next.email })
+  const APPROVER_DENY = 'That address belongs to a plan approver; invite it on the server (cli.js approve), not here'
+
   const all = await readTable(pool, 'approved_emails')
   if (method === 'POST') {
     const incoming = Array.isArray(body) ? body : (body && typeof body === 'object' ? [body] : [])
@@ -66,6 +73,7 @@ export async function guardInvites(method, query, body, req, claims) {
     const cols = conflictColumns(query)
     for (const next of incoming) {
       if (!next || typeof next !== 'object') continue
+      if (await approverAddr(next)) return deny(APPROVER_DENY)
       const at = upsert ? upsertTarget('approved_emails', all, next, cols) : -1
       const row = at >= 0 ? all[at] : null
       if (row && ignore) continue // left as it is
@@ -77,6 +85,7 @@ export async function guardInvites(method, query, body, req, claims) {
   }
   if (method === 'PATCH' || method === 'PUT') {
     const patch = body && typeof body === 'object' && !Array.isArray(body) ? body : {}
+    if (await approverAddr(patch)) return deny(APPROVER_DENY)
     for (const row of filterRows(await readTable(pool, 'approved_emails', query), query)) {
       const r = may(row, { ...row, ...patch })
       if (r) return r
