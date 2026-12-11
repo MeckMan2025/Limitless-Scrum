@@ -22,7 +22,9 @@ export const NAME_FIELDS = {
   tasks: { fields: ['assignee', 'lead'], lists: ['assignees'], team: 'owner_team' },
   requests: { fields: ['requested_by'], team: 'team_number' },
   suggestions: { fields: ['author'], team: 'team_number' },
-  poll_votes: { fields: ['voter_name'], team: 'team_number' },
+  // An anonymous poll's vote records no name, and is never touched here: a
+  // rename must not publish it (pollRules.js).
+  poll_votes: { fields: ['voter_name'], team: 'team_number', skip: (r) => r.anonymous === true },
 }
 
 const teamOf = (v) => {
@@ -38,10 +40,10 @@ export async function cascadeRename(db, before, after, changes) {
   if (!from || !to || from === to) return
   const team = teamOf(after.team_number ?? before.team_number)
   for (const tbl of Object.keys(NAME_FIELDS).sort()) {
-    const { fields = [], lists = [], team: teamCol } = NAME_FIELDS[tbl]
+    const { fields = [], lists = [], team: teamCol, skip } = NAME_FIELDS[tbl]
     await lockTable(db, tbl)
     for (const r of await readTable(db, tbl)) {
-      if (teamOf(r[teamCol]) !== team) continue
+      if (teamOf(r[teamCol]) !== team || skip?.(r)) continue
       const u = { ...r }
       let moved = false
       for (const f of fields) if (u[f] === from) { u[f] = to; moved = true }
