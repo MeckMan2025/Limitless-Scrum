@@ -38,6 +38,7 @@ export const DASHBOARD_ROLES = [
   { role: 'Finance', side: 'business' },
   { role: 'Outreach', side: 'business' },
   { role: 'CAD', side: 'hardware' },
+  { role: 'Manufacturing', side: 'hardware' },
   { role: 'Assembly/Building', side: 'hardware' },
   { role: 'Wiring', side: 'hardware' },
   { role: 'Programming', side: 'software' },
