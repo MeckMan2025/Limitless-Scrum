@@ -6,6 +6,7 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { start } from './test-harness.mjs'
+import { departmentsOf, signoffState, LEAD_TAGS, ANY_LEAD } from '../src/lib/taskSignoff.js'
 
 let h
 const P = {}
@@ -43,6 +44,12 @@ before(async () => {
   const moved = await h.rest(P.cof.token, 'PATCH', `/profiles?id=eq.${P.vic.id}`, { body: { team_number: '1234' } })
   assert.equal(moved.status, 200)
   assert.equal(moved.body[0].team_number, '1234')
+  // The custom boards the tests file tasks on: two of the home team's, one of team 1234's.
+  // (The app files a visiting team's board under owner_team, as here.)
+  for (const [id, who, team] of [['custom-board', 'cof'], ['1765000000000abc', 'cof'], ['away-board', 'vic', '1234']]) {
+    const r = await h.rest(P[who].token, 'POST', '/boards', { body: { id, name: id, permanent: false, ...(team ? { owner_team: team } : {}) } })
+    assert.equal(r.status, 201, id)
+  }
 })
 after(() => h?.stop())
 
@@ -178,7 +185,7 @@ test('completed_at is the server\'s, never the client\'s', async () => {
   assert.notEqual(doneAt, forged, 'Mark Done sends a time; the server picks its own')
   await patch('mem', t.id, { completed_at: forged })
   assert.equal((await row(t.id)).completed_at, doneAt, 'a completed task keeps its time')
-  await patch('mem', t.id, { status: '75', completed_at: forged })
+  await patch('pm', t.id, { status: '75', completed_at: forged })
   assert.equal((await row(t.id)).completed_at ?? null, null, 'reopened: none')
 })
 
@@ -200,4 +207,85 @@ test('sides are boards: a custom board has no department; older side keys keep t
   assert.equal((await row(old.id)).status, 'done', 'still waiting for software')
   assert.equal((await markDone('cpl', old.id)).status, 200)
   assert.equal((await row(old.id)).status, 'completed')
+})
+
+test("a member can't lower a waiting task's sign-off by moving its sides or board (Security-2 #1)", async () => {
+  const t = await add({ sides: ['business'], board_id: 'business' })
+  for (const body of [
+    { sides: ['custom-board'], board_id: 'custom-board' },
+    { sides: ['custom-board'] },
+    { board_id: 'custom-board', sides: ['business', 'custom-board'] },
+  ]) assert.equal((await patch('mem', t.id, body)).status, 403, JSON.stringify(body))
+  // Spellings of Business are Business: stored normalised, and Business still signs.
+  for (const sides of [['Business'], [' business'], ['business ', 'BUSINESS']]) {
+    const r = await patch('mem', t.id, { sides })
+    assert.equal(r.status, 200, JSON.stringify(sides))
+    assert.deepEqual(r.body[0].sides, ['business'])
+  }
+  const hw = await add({ sides: ['hardware '], board_id: 'custom-board' })
+  assert.deepEqual(hw.sides, ['hardware'])
+  assert.equal((await markDone('pm', hw.id)).status, 403, 'Technical signs, not any lead')
+  assert.equal((await markDone('pm', t.id)).status, 403, 'still Business')
+  assert.equal((await row(t.id)).status, 'done')
+  // A lead may still move it (and every department signs again); a member may before 100%.
+  assert.equal((await patch('pm', t.id, { sides: ['business', 'custom-board'] })).status, 200)
+  const open = await add({ status: 'todo', sides: ['business'] })
+  assert.equal((await patch('mem', open.id, { sides: ['custom-board'], board_id: 'custom-board' })).status, 200)
+})
+
+test("sides and boards must be the team's own real boards (Security-2 #1, #2)", async () => {
+  assert.equal((await h.rest(P.pm.token, 'POST', '/tasks', { body: { title: 'x', description: 'd', sides: ['made-up'], status: 'todo' } })).status, 400)
+  assert.equal((await h.rest(P.pm.token, 'POST', '/tasks', { body: { title: 'x', description: 'd', sides: ['away-board'], status: 'todo' } })).status, 400, "another team's board")
+  assert.equal((await h.rest(P.pm.token, 'POST', '/tasks', { body: { title: 'x', description: 'd', board_id: 'away-board', sides: [], status: 'todo' } })).status, 400)
+  const t = await add({ status: 'todo', sides: ['business'] })
+  assert.equal((await patch('pm', t.id, { sides: ['away-board'] })).status, 400)
+  assert.equal((await patch('pm', t.id, { board_id: 'nowhere' })).status, 400)
+  // Team 1234's own board is fine for them.
+  assert.equal((await h.rest(P.vic.token, 'POST', '/tasks', { body: { title: 'x', description: 'd', board_id: 'away-board', sides: ['away-board'], status: 'todo', owner_team: '1234' } })).status, 201)
+})
+
+test('a side named after an Object property is no department and breaks nothing (Security-2 #3)', async () => {
+  for (const s of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+    assert.deepEqual(departmentsOf({ sides: [s] }), [ANY_LEAD], s)
+    assert.deepEqual(departmentsOf({ sides: [s, 'business'] }), ['business'], s)
+    assert.deepEqual(departmentsOf({ sides: [], board_id: s }), [ANY_LEAD], s)
+    assert.equal((await h.rest(P.pm.token, 'POST', '/tasks', { body: { title: 'x', description: 'd', sides: [s], status: 'todo' } })).status, 400, s)
+  }
+})
+
+test('only a lead reopens a completed task or undoes its sign-offs (Andrew, 1.8.0)', async () => {
+  // Ann is on the task, so she may move it about until it's signed.
+  const t = await add({ sides: ['business', 'hardware'] })
+  assert.equal((await markDone('bl', t.id)).status, 200)
+  assert.equal((await row(t.id)).status, 'done')
+  for (const status of ['75', 'todo']) {
+    const r = await patch('mem', t.id, { status })
+    assert.equal(r.status, 403, `a member moving a signed task to ${status}`)
+  }
+  assert.ok((await row(t.id)).done_signoffs.business, 'Business sign-off kept')
+  assert.equal((await markDone('tl', t.id)).status, 200)
+  assert.equal((await row(t.id)).status, 'completed')
+  for (const status of ['done', '75', 'todo']) assert.equal((await patch('mem', t.id, { status })).status, 403, `a member reopening to ${status}`)
+  // Editing a completed task in place is still fine.
+  assert.equal((await patch('mem', t.id, { description: 'Notes after' })).status, 200)
+  assert.equal((await row(t.id)).status, 'completed')
+  // A lead reopens it; the sign-offs start again.
+  const r = await patch('pm', t.id, { status: '75' })
+  assert.equal(r.status, 200)
+  assert.deepEqual(r.body[0].done_signoffs, {})
+  // Unsigned at 100%: a member may still move it back.
+  const u = await add({ sides: ['business'] })
+  assert.equal((await patch('mem', u.id, { status: '75' })).status, 200)
+})
+
+test('Presentation is part of Business: its Lead signs Business, its co-lead signs nothing (Andrew, 1.8.0)', () => {
+  // Through the shared rule the server signs with (stampTask -> canSign); the
+  // Presentation roles join the role list with 8a, so no account can hold them yet here.
+  const biz = { sides: ['business'], status: 'done' }
+  const tech = { sides: ['hardware'], status: 'done' }
+  assert.deepEqual(signoffState(biz, ['Presentation Lead']).mine, ['business'])
+  assert.deepEqual(signoffState(biz, ['Co-Presentation Lead']).mine, [])
+  assert.deepEqual(signoffState(tech, ['Presentation Lead']).mine, [])
+  assert.ok(LEAD_TAGS.includes('Presentation Lead') && LEAD_TAGS.includes('Co-Presentation Lead'), 'both are leads (any-lead tasks)')
+  assert.deepEqual(signoffState({ sides: [] }, ['Co-Presentation Lead']).mine, [ANY_LEAD])
 })

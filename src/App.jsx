@@ -74,6 +74,7 @@ import NotificationBell from './components/NotificationBell'
 import TaskTrash from './components/TaskTrash'
 import { useToast } from './components/ToastProvider'
 import { useNativePush } from './hooks/useNativePush'
+import { LEAD_TAGS } from './lib/leadTags'
 import { supabase, authLinkError } from './supabase'
 
 // REST API helpers (avoids Supabase JS client auth token issues)
@@ -1520,7 +1521,11 @@ function App() {
     // An older task may store a side by its board id ('technical').
     return (task.sides || []).some(sd => mySides.includes(sideKeyForBoard(boardForSide(sd))))
   }
-  const canDragTask = (task) => canDragAnyTask || (canDragOwnTask && isMyTask(task))
+  // Undoing a sign-off (reopening a completed task, or moving a signed one off
+  // 100%) is a lead's call; the server refuses anyone else (taskSignoff.js).
+  const locksSignoff = (task) => task.status === 'completed' || (task.status === 'done' && Object.keys(task.doneSignoffs || {}).length > 0)
+  const signsOff = (functionTags || []).some(t => LEAD_TAGS.includes(t))
+  const canDragTask = (task) => (signsOff || !locksSignoff(task)) && (canDragAnyTask || (canDragOwnTask && isMyTask(task)))
 
   if (loading) {
     return (

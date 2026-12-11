@@ -21,7 +21,16 @@
 // - leaving 100% (back to 75%, To Do, ...) clears the sign-offs, and so does
 //   an edit that changes which departments the task involves;
 // - a new task can't start out completed (it lands at 100%, waiting);
-// - tasks already completed stay as they are.
+// - tasks already completed stay as they are, and only a lead takes one back
+//   out of completed, or moves a task with sign-offs off 100% (which clears
+//   them);
+//
+// Sides and board (they decide who signs):
+// - each side is stored normalised (normalSide) and a changed side must be a
+//   department's side or one of the task's own team's boards, and so must a
+//   changed board_id: another team's board, or a made-up one, is refused;
+// - while a task waits at 100%, only a lead may change its sides or board, so
+//   a member can't move a Business task onto a custom board for any lead to sign.
 //
 // When a task reaches 100% the leads and co-leads who must sign are told; when
 // it's completed, its assignees and lead are (in-app notifications).
@@ -30,7 +39,8 @@ import { randomUUID } from 'node:crypto'
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { publish } from './realtime.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
-import { departmentsOf, departmentLabel, signerTags, canSign, sameDepartments } from '../src/lib/taskSignoff.js'
+import { departmentsOf, departmentLabel, signerTags, canSign, sameDepartments, normalSide, isDepartmentSide } from '../src/lib/taskSignoff.js'
+import { LEAD_TAGS } from '../src/lib/leadTags.js'
 
 const COMPLETED = 'completed', DONE = 'done'
 const teamKey = (t) => { const s = String(t ?? '').trim(); return s === '' || s === HOME_TEAM_NUMBER ? null : s }
@@ -56,14 +66,38 @@ export async function signoffCaller(claims, method, query) {
     tags: Array.isArray(p?.function_tags) ? p.function_tags : [],
     team: teamKey(p?.team_number ?? loginTeam),
     signable: byOneId,
+    // Every team's boards, to check a task's sides against its own team's.
+    boards: await readTable(pool, 'boards'),
     events: [],
   }
 }
 
 // One task row as it will be written (`row` already has the request's fields
 // merged over `old`). Returns the row to write, or throws a refusal.
+const isLead = (who) => (who.tags || []).some((t) => LEAD_TAGS.includes(t))
+const sideSet = (sides) => [...new Set((Array.isArray(sides) ? sides : []).map(normalSide))].sort().join('\n')
+
+function checkSides(out, old, who) {
+  const team = teamKey(out.owner_team !== undefined ? out.owner_team : (old?.owner_team ?? who.team))
+  const real = (id) => isDepartmentSide(id) ||
+    (who.boards || []).some((b) => String(b.id) === id && teamKey(b.owner_team) === team)
+  const sidesChanged = Array.isArray(out.sides) && (!old || sideSet(out.sides) !== sideSet(old.sides))
+  const boardChanged = out.board_id != null && (!old || normalSide(out.board_id) !== old.board_id)
+  if (Array.isArray(out.sides)) out.sides = [...new Set(out.sides.map(normalSide))]
+  if (sidesChanged) {
+    const bad = out.sides.find((s) => !real(s))
+    if (bad !== undefined) throw refusal(400, `Not one of this team's boards: ${JSON.stringify(bad).slice(0, 60)}`)
+  }
+  if (out.board_id != null) out.board_id = normalSide(out.board_id)
+  if (boardChanged && !real(out.board_id)) throw refusal(400, "That board isn't one of this team's")
+  if (old && old.status === DONE && (sidesChanged || boardChanged) && !isLead(who)) {
+    throw refusal(403, "Only a lead can change a task's sides while it waits for sign-off")
+  }
+}
+
 export function stampTask(row, old, who, now) {
   const out = { ...row }
+  if (!(old && old.status === COMPLETED && out.status === COMPLETED)) checkSides(out, old, who)
   out.done_signoffs = old?.done_signoffs && typeof old.done_signoffs === 'object' ? { ...old.done_signoffs } : {}
   const wasStatus = old?.status
   // Never the client's: each branch below says what it is.
@@ -71,6 +105,14 @@ export function stampTask(row, old, who, now) {
 
   // Already completed and staying that way: an ordinary edit.
   if (old && wasStatus === COMPLETED && out.status === COMPLETED) return out
+
+  // Undoing a sign-off is a lead's call: reopening a completed task, or
+  // moving one that has sign-offs off 100%.
+  const signed = Object.keys(out.done_signoffs).length > 0
+  if (old && !isLead(who) && ((wasStatus === COMPLETED && out.status !== COMPLETED) ||
+      (wasStatus === DONE && signed && out.status !== DONE && out.status !== COMPLETED))) {
+    throw refusal(403, wasStatus === COMPLETED ? 'Only a lead can reopen a completed task' : "Only a lead can undo a task's sign-offs")
+  }
 
   // Asking to complete it: a sign-off.
   if (out.status === COMPLETED) {
