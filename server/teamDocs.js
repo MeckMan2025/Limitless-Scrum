@@ -78,6 +78,8 @@ async function profileOf(claims) {
 function refusal(p, claims, id, scope) {
   if (!p || !scope) return 'Make your profile first'
   const { base, team } = docTeam(id)
+  // Ours have one spelling, the plain id: never 'x@<our number>'.
+  if (team === null && /@\d+$/.test(String(id))) return 'Our own documents are saved by their plain id'
   if (scope.team !== team) return team === null ? "Only our own team's members can change this" : "That is another team's document"
   if (tagsOf(p).includes('Team') || /@teams\.radical$/i.test(String(claims.email || ''))) return "A team login can't change this"
   if (p.authority_tier === 'guest' || tagsOf(p).includes('Guest')) return "Guests can't change this"

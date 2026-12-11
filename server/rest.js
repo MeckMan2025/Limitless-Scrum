@@ -30,7 +30,7 @@ import { ANNOUNCEMENT_TABLE, handleAnnouncements } from './announcementRules.js'
 import { guardTasks } from './taskTrash.js'
 import { signoffCaller, stampTask, notifySignoff } from './taskSignoff.js'
 import { NOTIFICATIONS, guardNotifications } from './notificationsRule.js'
-import { teamScoped, callerScope, mayReach, shapeRow, teamWriteRefusal, prepareInsert, movesTeam } from './teamScope.js'
+import { teamScoped, callerScope, mayReach, shapeRow, matchRows, teamWriteRefusal, prepareInsert, movesTeam } from './teamScope.js'
 import { guardSuggestionReview } from './suggestionReview.js'
 import { PLAN_TABLE, guardPlans } from './planRules.js'
 
@@ -115,7 +115,7 @@ export async function handleRest(method, path, query, body, req, claims) {
   // Profiles: everyone's, but of another team's only PUBLIC_PROFILE.
   const scoped = teamScoped(table)
   const scope = scoped || table === 'profiles' ? await callerScope(claims) : null
-  // mode: 'read', or 'write' for the rows a PATCH or DELETE may reach.
+  // mode: 'read', 'write' for the rows a PATCH may reach, 'delete' for a DELETE's.
   const tableRows = async (db, mode = 'read') => {
     if (priv) return dm.visibleRows(db, claims)
     const rows = await readTable(db, table, query)
@@ -206,7 +206,7 @@ export async function handleRest(method, path, query, body, req, claims) {
     const tw = table === 'tasks' ? await signoffCaller(claims, method, query) : null
     const updated = await transaction(async (db) => {
       await lockTable(db, table)
-      const matched = filterRows(await tableRows(db, 'write'), query)
+      const matched = matchRows(table, await tableRows(db, 'write'), query, scope)
       if (scoped && matched.some((r) => movesTeam(table, r, patch))) throw otherTeam("A row can't be moved to another team")
       const out = []
       for (const r of matched) {
@@ -246,7 +246,7 @@ export async function handleRest(method, path, query, body, req, claims) {
     const changes = []
     const removed = await transaction(async (db) => {
       await lockTable(db, table)
-      const matched = filterRows(await tableRows(db, 'write'), query)
+      const matched = matchRows(table, await tableRows(db, 'delete'), query, scope)
       if (priv) for (const r of matched) dm.checkDelete(r, claims)
       for (const r of matched) {
         await deleteRow(db, table, r.id)

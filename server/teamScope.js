@@ -16,6 +16,7 @@
 
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 import { LEAD_TAGS } from '../src/lib/leadTags.js'
+import { filterRows } from '../src/lib/restQuery.js'
 import { pool, readTable } from './db.js'
 
 // table -> the column holding its team. Every table here is its own team's:
@@ -92,16 +93,24 @@ const own = (table, row, s) => (table === 'scouting_schedule'
   : keyOf(row?.[TEAM_COLUMN[table]]) === s.team)
 const mine = (row, s) => String(row?.user_id ?? '') === s.id
 // The teams a hub message belongs to, stamped on it when it was posted (prepareInsert).
+const isHubMessage = (row) => Array.isArray(row?.hub_teams) && row.hub_teams.length > 0
 const inHub = (row, s) => Array.isArray(row?.hub_teams) && row.hub_teams.some((t) => keyOf(t) === s.team)
 
-// Special cases: [who reads, who changes or deletes]. The rest: their team.
+// Special cases: [who reads, who changes or deletes, who deletes if not the
+// same]. The rest: their team.
 const RULES = {
   // Feedback on the app: our Co-Founders read and answer every team's.
   suggestions: [(r, s) => own('suggestions', r, s) || s.homeCoFounder, (r, s) => own('suggestions', r, s) || s.homeCoFounder],
   // A hub pairs two teams: both see it; the team that made it changes it.
   alliance_hubs: [(r, s) => own('alliance_hubs', r, s) || [r?.team1, r?.team2].some((t) => keyOf(t) === s.team), (r, s) => own('alliance_hubs', r, s)],
-  // The team's chat, and a hub's chat for every team in the hub.
-  messages: [(r, s) => own('messages', r, s) || inHub(r, s), (r, s) => own('messages', r, s) || inHub(r, s)],
+  // The team's chat, and a hub's chat for every team in the hub. A hub
+  // message is its author's (stamped, prepareInsert) to change; its author or
+  // their own team's leads delete it. Never another team (review: Security-2).
+  messages: [
+    (r, s) => own('messages', r, s) || inHub(r, s),
+    (r, s) => (isHubMessage(r) ? mine(r, s) : own('messages', r, s)),
+    (r, s) => (isHubMessage(r) ? mine(r, s) || (own('messages', r, s) && s.lead) : own('messages', r, s)),
+  ],
   // How someone feels: them and their team's leads.
   daily_pulse: [(r, s) => own('daily_pulse', r, s) && (mine(r, s) || s.lead), (r, s) => own('daily_pulse', r, s) && mine(r, s)],
   // Visiting teams' feedback, read by our Co-Founders.
@@ -112,13 +121,13 @@ const RULES = {
   team_accounts: [(r, s) => own('team_accounts', r, s) || mine(r, s) || s.homeAdmin, (r, s) => own('team_accounts', r, s) || mine(r, s) || s.homeAdmin],
 }
 
-// May this caller reach this row: read it (mode 'read'), or change or delete
-// it ('write')?
+// May this caller reach this row: read it (mode 'read'), change it
+// ('write') or delete it ('delete')?
 export function mayReach(table, row, scope, mode = 'read') {
   if (!scope) return false
-  if (PERSONAL.has(table)) return mine(row, scope) || (mode === 'write' && scope.homeAdmin)
+  if (PERSONAL.has(table)) return mine(row, scope) || (mode !== 'read' && scope.homeAdmin)
   const rule = RULES[table]
-  if (rule) return !!rule[mode === 'write' ? 1 : 0](row, scope)
+  if (rule) return !!(mode === 'read' ? rule[0] : mode === 'delete' ? (rule[2] || rule[1]) : rule[1])(row, scope)
   return own(table, row, scope)
 }
 
@@ -130,6 +139,17 @@ export function shapeRow(table, row, scope) {
   const out = {}
   for (const k of PUBLIC_PROFILE) if (k in row) out[k] = row[k]
   return out
+}
+
+// The rows a change's filters pick, judged on what the caller may see of them
+// (shapeRow), never on the rest: a PATCH filtered on another team's email or
+// roles would otherwise answer 403 or 200 [] by what's hidden, and spell it
+// out a letter at a time (review: Security-2).
+export function matchRows(table, rows, query, scope) {
+  if (table !== 'profiles') return filterRows(rows, query)
+  const shaped = rows.map((r) => shapeRow(table, r, scope))
+  const keep = new Set(filterRows(shaped, query))
+  return rows.filter((_, i) => keep.has(shaped[i]))
 }
 
 // For a new row: null if it goes into the caller's own team (a visitor's
@@ -159,6 +179,8 @@ export function teamWriteRefusal(table, row, scope) {
 export async function prepareInsert(table, row, scope, db = pool) {
   if (table !== 'messages' || !row || typeof row !== 'object') return null
   delete row.hub_teams
+  // Whose it is: the server says, never the body.
+  row.user_id = scope.id
   const hubId = /^alliance-(.+)$/.exec(String(row.channel ?? ''))?.[1]
   if (!hubId) return null
   const hub = (await readTable(db, 'alliance_hubs', new URLSearchParams({ id: `eq.${hubId}` }))).find((h) => String(h.id) === hubId)
@@ -175,7 +197,8 @@ export const movesTeam = (table, row, patch) => {
     if ('user_id' in patch && String(patch.user_id) !== String(row?.user_id)) return true
     if (PERSONAL.has(table)) return false
   }
-  if (table === 'messages' && ('hub_teams' in patch || ('channel' in patch && patch.channel !== row?.channel))) return true
+  if (table === 'messages' && ('hub_teams' in patch || ('channel' in patch && patch.channel !== row?.channel)
+    || ('user_id' in patch && String(patch.user_id) !== String(row?.user_id ?? '')))) return true
   const col = TEAM_COLUMN[table]
   return col in patch && keyOf(patch[col]) !== keyOf(row?.[col])
 }

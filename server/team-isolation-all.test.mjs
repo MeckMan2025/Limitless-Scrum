@@ -229,6 +229,7 @@ test("shared documents: each team its own copy, ours under the plain ids", async
   assert.equal((await save('vic', 'feature_switches', { calendar: false })).status, 403, 'a visitor and ours')
   assert.equal((await save('lead', 'feature_switches@1234', { x: 1 })).status, 403, 'us and theirs')
   assert.equal((await save('zed', 'feature_switches@1234', { x: 1 })).status, 403, 'a third team and theirs')
+  assert.equal((await save('lead', 'feature_switches@9082', { x: 1 })).status, 403, 'ours have one spelling, the plain id')
   // Each reads its own; ours keeps its value.
   assert.deepEqual(ids(await as('vic')('GET', '/scouting_schedule?id=eq.feature_switches')), [], 'they do not read ours')
   assert.deepEqual(ids(await as('ben')('GET', '/scouting_schedule?id=eq.feature_switches@1234')), [], 'we do not read theirs')
@@ -242,4 +243,53 @@ test("shared documents: each team its own copy, ours under the plain ids", async
   assert.equal((await save('val', 'feature_switches@1234', { x: 1 })).status, 403, "their member isn't their lead")
   assert.equal((await save('val', `team_contract_v1::${P.val.id}@1234`, { answers: {} })).status, 201, 'their own contract')
   assert.equal((await save('val', `team_contract_v1::${P.vic.id}@1234`, { answers: {} })).status, 403, "not someone else's")
+})
+
+test("a change's filters can't test what another team's profile hides (review: Security-2)", async () => {
+  const same = async (who, a, b, what) => {
+    const [x, y] = [await as(who)('PATCH', a, { body: { short_bio: 'x' } }), await as(who)('PATCH', b, { body: { short_bio: 'x' } })]
+    assert.deepEqual([x.status, x.body], [y.status, y.body], what)
+  }
+  const lead = `/profiles?id=eq.${P.lead.id}`
+  // A visitor: roles and email of ours answer alike, true or not.
+  await same('vic', `${lead}&function_tags=cs.{Co-Founder}`, `${lead}&function_tags=cs.{Programming}`, 'roles')
+  await same('vic', `${lead}&email=like.lea*`, `${lead}&email=like.zzz*`, 'email')
+  await same('vic', `${lead}&or=(email.like.lea*,id.eq.x)`, `${lead}&or=(email.like.zzz*,id.eq.x)`, 'inside or=()')
+  // Ours the other way round: a member of ours, a visitor's hidden fields.
+  const vic = `/profiles?id=eq.${P.vic.id}`
+  await same('ben', `${vic}&function_tags=cs.{Team Lead}`, `${vic}&function_tags=cs.{Programming}`, "a visitor's roles, from ours")
+  await same('lead', `${vic}&email=like.vic*`, `${vic}&email=like.zzz*`, "a visitor's email, even from our admin")
+  // Within a team the filters still work as before.
+  const mine = await as('ben')('PATCH', `/profiles?id=eq.${P.ben.id}&function_tags=cs.{Programming}`, { body: { short_bio: 'mine' } })
+  assert.equal(mine.status, 200)
+  assert.equal(mine.body[0]?.short_bio, 'mine')
+  assert.equal((await as('lead')('GET', `/profiles?id=eq.${P.lead.id}`)).body[0].short_bio ?? null, null, 'ours untouched')
+})
+
+test("a hub message is its author's to change; the author or their team's leads delete it (review: Security-2)", async () => {
+  await visitor('vim', 'vim@example.org', 'Programming', '1234', 'Vim Visitor')
+  const post = (who, id, content) => as(who)('POST', '/messages', { body: { id, channel: 'alliance-hub-1', content, sender: P[who].name, user_id: P.lead.id } })
+  for (const [who, id] of [['ben', 'hx-ben'], ['vim', 'hx-vim'], ['vim', 'hx-vim2'], ['ben', 'hx-ben2']]) {
+    const r = await post(who, id, `from ${who}`)
+    assert.equal(r.status, 201, JSON.stringify(r.body))
+    assert.equal(r.body[0].user_id, P[who].id, 'the author is stamped, whatever the body says')
+  }
+  const content = async (id) => (await as('lead')('GET', `/messages?id=eq.${id}`)).body[0]?.content
+  // Another team in the hub can't rewrite or delete ours, nor we theirs.
+  assert.deepEqual((await as('vic')('PATCH', '/messages?id=eq.hx-ben', { body: { content: 'rewritten', sender: 'Ben Member' } })).body, [], 'their lead, our message')
+  assert.deepEqual((await as('vic')('DELETE', '/messages?id=eq.hx-ben')).body, [], 'nor delete it')
+  assert.deepEqual((await as('lead')('PATCH', '/messages?id=eq.hx-vim', { body: { content: 'rewritten' } })).body, [], 'our lead, their message')
+  assert.deepEqual((await as('lead')('DELETE', '/messages?id=eq.hx-vim')).body, [], 'nor delete it')
+  assert.equal(await content('hx-ben'), 'from ben')
+  assert.equal(await content('hx-vim'), 'from vim')
+  // Within a team: not another member's to change; the team's lead deletes it.
+  assert.deepEqual((await as('cara')('PATCH', '/messages?id=eq.hx-ben', { body: { content: 'cara was here' } })).body, [], "a teammate can't change it")
+  assert.deepEqual((await as('cara')('DELETE', '/messages?id=eq.hx-ben')).body, [], "nor delete it")
+  assert.deepEqual((await as('vic')('PATCH', '/messages?id=eq.hx-vim', { body: { content: 'lead edit' } })).body, [], "their lead can't change it either")
+  assert.equal((await as('vic')('DELETE', '/messages?id=eq.hx-vim2')).body.length, 1, 'their lead deletes their own team\'s')
+  assert.equal((await as('lead')('DELETE', '/messages?id=eq.hx-ben2')).body.length, 1, 'our lead deletes ours')
+  // The author changes and deletes their own, but can't hand it to someone else.
+  assert.equal((await as('ben')('PATCH', '/messages?id=eq.hx-ben', { body: { content: 'edited' } })).body[0]?.content, 'edited')
+  assert.equal((await as('ben')('PATCH', '/messages?id=eq.hx-ben', { body: { user_id: P.vim.id } })).status, 403)
+  assert.equal((await as('vim')('DELETE', '/messages?id=eq.hx-vim')).body.length, 1)
 })
