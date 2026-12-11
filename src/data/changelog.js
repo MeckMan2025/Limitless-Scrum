@@ -11,6 +11,26 @@
 
 export const CHANGELOG = [
   {
+    version: '1.7.1',
+    date: '2026-12-10',
+    items: [
+      "🗑️ Deleted tasks go to the Trash instead of disappearing. Open Trash under the board's name to see what was deleted, by whom, and how long is left. Restore puts a task back exactly as it was, for 30 days.",
+      "✅ Finished tasks now need a sign-off. When a task reaches 100%, the lead or co-lead of each department it involves marks it done, and it moves to Completed once they all have. The card shows who has signed and who's still to sign, and the leads get a notification.",
+      "🔔 Notifications about suggestions, task assignments and task leads now reach the right person, even when a name has a symbol in it or someone on another team has the same name.",
+      "🤝 Shared team pages (the finance ledger, comms board, robot and software status, role trackers, meeting log, season goals and team settings) now save only what you changed, so two people editing at once no longer wipe out each other's work, and each page can only be changed by the roles that use it.",
+      "🛡️ Your team's tasks, suggestions, requests and attendance are now private to your team: other teams using the app can't see or change them.",
+      "💡 Only Admins can approve, deny or reply to suggestions; you can still withdraw your own while it's waiting.",
+      "📋 Saving the same absence or standing notice again now updates it instead of adding a copy.",
+      '💬 Messages: a message can go to up to 50 people at once. Guests and team logins no longer get a Messages tab.',
+      '🏷️ Only real roles can be given: made-up role names are refused.',
+      '🧭 Team Leads can edit the team pages leads can.',
+      '🔐 New accounts can only be made by a lead: the server no longer accepts sign-ups.',
+      '👥 Accounts a lead creates from an invitation now get the roles the invitation named.',
+      "🔒 Team settings and shared pages can only be changed by the roles allowed to, however the change is sent.",
+      "🛡️ Suggestion plans are visible only to your team, and only the approvers the team's mentor sets up can approve them.",
+    ],
+  },
+  {
     version: '1.7.0',
     date: '2026-12-10',
     items: [
