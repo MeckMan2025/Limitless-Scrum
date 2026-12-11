@@ -460,7 +460,8 @@ test('suggestions: no Prefer variant, on_conflict or forged field gives a member
   ]) {
     for (const prefer of [MERGE, `${MERGE},x-ignore-duplicates`]) {
       const r = await post(P.member2, path, body, prefer)
-      assert.ok([403, 409].includes(r.status) || r.status === 201, `${why} ${prefer}: ${r.status}`)
+      // 400: an on_conflict key the app never upserts on is refused first (team-isolation-all).
+      assert.ok([400, 403, 409].includes(r.status) || r.status === 201, `${why} ${prefer}: ${r.status}`)
     }
   }
   const after = (await h.rest(P.lead.token, 'GET', `/suggestions?id=eq.${theirs.id}`)).body[0]
