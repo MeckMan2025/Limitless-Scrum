@@ -5,8 +5,10 @@
 //                 created_by_id, created_at, closes_at?, closed, edited_at? }
 //   poll_votes  { id, poll_id, user_id, voter_name, option, team_number,
 //                 created_at, updated_at }
-//                 id is `${poll_id}:${user_id}` on a tracked poll, a random
-//                 uuid on an anonymous one (so it names nobody).
+//                 id is `${poll_id}:${user_id}` on a tracked poll. On an
+//                 anonymous one: a random uuid (so it names nobody), no
+//                 voter_name stored at all, and anonymous: true, which the
+//                 rename cascade (renameCascade.js) skips.
 //
 // A poll is tracked (everyone sees who voted for what) or anonymous, chosen
 // when it's made and fixed after. On an anonymous poll nobody, admins
@@ -66,11 +68,12 @@ async function teamAudience(team) {
 const isOpen = (poll, now = Date.now()) => !poll.closed && !(poll.closes_at && Date.parse(poll.closes_at) <= now)
 
 // What a vote shows to `viewer` (a user id). Tracked polls: all of it.
-// Anonymous: no name, and no user_id unless it's the viewer's own.
+// Anonymous: never a name; someone else's vote shows only its poll, option
+// and opaque id (no user_id, and no times that could be matched to a person).
 function visibleVote(v, poll, viewer) {
-  if (!poll?.anonymous) return v
-  const { voter_name, user_id, ...rest } = v
-  return String(user_id) === String(viewer) ? { ...rest, user_id } : rest
+  if (!poll?.anonymous && !v?.anonymous) return v
+  const { voter_name, user_id, created_at, updated_at, ...rest } = v
+  return String(user_id) === String(viewer) ? { ...rest, user_id, created_at, updated_at } : rest
 }
 // For realtime: an anonymous poll's vote goes out naming nobody.
 const publicVote = (v, poll) => (v && poll?.anonymous ? visibleVote(v, poll, null) : v)
@@ -244,8 +247,9 @@ export async function handlePolls(method, table, query, body, req, claims) {
       const old = (await readTable(db, 'poll_votes', new URLSearchParams({ poll_id: `eq.${poll.id}` })))
         .find((v) => String(v.poll_id) === String(poll.id) && String(v.user_id) === String(claims.sub))
       const id = old?.id ?? (poll.anonymous ? randomUUID() : `${poll.id}:${claims.sub}`)
-      const r = { id, poll_id: poll.id, user_id: String(claims.sub), voter_name: me.name, option, team_number: teamNumber,
-        created_at: old?.created_at || now, updated_at: now }
+      const r = poll.anonymous
+        ? { id, poll_id: poll.id, user_id: String(claims.sub), anonymous: true, option, team_number: teamNumber, created_at: old?.created_at || now, updated_at: now }
+        : { id, poll_id: poll.id, user_id: String(claims.sub), voter_name: me.name, option, team_number: teamNumber, created_at: old?.created_at || now, updated_at: now }
       await putRow(db, 'poll_votes', r)
       change = { table, type: old ? 'UPDATE' : 'INSERT', record: publicVote(r, poll), old_record: publicVote(old, poll), only: audience }
       return r
