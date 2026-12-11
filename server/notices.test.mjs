@@ -19,11 +19,17 @@ before(async () => {
     ['amy', 'amy@example.org', 'Programming', 'Amy Member'],
     ['ben', 'ben@example.org', 'Programming', 'Ben Member'],
     ['pm', 'pm@example.org', 'Project Manager', 'Paula PM'],
+    ['cof', 'cof@example.org', 'Co-Founder', 'Cy Founder'],
   ]) {
     const who = await h.signup(email, roles)
     assert.equal((await h.rest(who.token, 'POST', '/profiles', { body: { id: who.id, display_name: name } })).status, 201)
     P[key] = { ...who, name }
   }
+  // A visiting team's Team Lead (a recorder, on their own team), invited the way User Management does.
+  assert.equal((await h.rest(P.cof.token, 'POST', '/approved_emails', { body: { email: 'vic@example.org', role: 'Team Lead', team_number: '1234' } })).status, 201)
+  const s = await h.api('POST', '/auth/v1/signup', { body: { email: 'vic@example.org', password: 'test-password-1' } })
+  P.vic = { token: s.body.access_token, id: s.body.user.id, name: 'Vic Visitor' }
+  assert.equal((await h.rest(P.vic.token, 'POST', '/profiles', { body: { id: P.vic.id, display_name: 'Vic Visitor' } })).status, 201)
 })
 after(async () => { await h?.stop() })
 
@@ -94,5 +100,21 @@ for (const [table, conflict, key] of TABLES) {
     assert.equal((await h.rest(P.amy.token, 'DELETE', `${T}?id=eq.${table}-old-gone`)).status, 403)
     assert.equal((await h.rest(P.ben.token, 'DELETE', `${T}?id=eq.${table}-old-gone`)).status, 403)
     assert.equal((await h.rest(P.pm.token, 'DELETE', `${T}?id=eq.${table}-old-gone`)).status, 200)
+  })
+
+  test(`${table}: to a visitor, our notices are as good as not there (no status oracle)`, async () => {
+    const ben = (await file('ben', 7, { reason: 'secret reason' })).body[0]
+    const as = (method, q, body) => h.rest(P.vic.token, method, `${T}?${q}`, body ? { body } : {})
+    // Ours and made-up ones answer alike, by id, by name, by a pattern on the reason.
+    for (const q of [`id=eq.${ben.id}`, 'id=eq.no-such-notice', 'username=eq.Ben Member', 'username=eq.Nobody', 'reason=like.secret*', 'reason=ilike.*REASON*', 'reason=like.zzz*']) {
+      const p = await as('PATCH', q, { reason: 'changed' })
+      assert.equal(p.status, 200, `PATCH ${q}`)
+      assert.deepEqual(p.body, [], `PATCH ${q}`)
+      const d = await as('DELETE', q)
+      assert.equal(d.status, 200, `DELETE ${q}`)
+      assert.deepEqual(d.body, [], `DELETE ${q}`)
+    }
+    const now = await get(ben.id)
+    assert.equal(now.reason, 'secret reason', 'untouched')
   })
 }
