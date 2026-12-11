@@ -32,7 +32,13 @@ buttons approve a plan or ask for a release to go live.
    server/cli.js, server/auth.js, server/planRules.js, CLAUDE.md, any dotfile, .git/config).
    Only then does it run `npm ci` (always fresh), the What's New check, `npm run build`,
    `npm run test:server` and `node --check` on server/*.js, in a child with only PATH, LANG,
-   CI=1, a temporary HOME and an empty GH_CONFIG_DIR: no GitHub token, no secrets.
+   CI=1, a temporary HOME and TMPDIR and an empty GH_CONFIG_DIR: no GitHub token, no secrets.
+   That child also runs inside macOS's sandbox (sandbox-exec, sandbox_profile in agent.py), as
+   it runs as this same Mac user: it can't read ~/Library (the Keychains, this agent's own
+   files, every app's data), ~/.ssh, ~/.config/gh, ~/.aws or the other login files, nor the ETS
+   .env.local; it can't reach the Keychain's services, so `security` finds nothing; and it
+   writes only in the checkout and its own temporary directory. The network stays open (npm ci).
+   If sandbox-exec is missing, the agent refuses to build rather than build unsandboxed.
    Only after all of that passes does the agent use credentials, and only for its own git and gh
    commands (no hooks, no code from the tree): it pushes Limitless-Scrum main, tags it and makes
    the GitHub release itself (what `npm run release` does). The version is the next free patch
