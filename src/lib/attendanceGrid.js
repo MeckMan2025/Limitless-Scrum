@@ -35,7 +35,7 @@ export function patchForCode(code, record) {
 
 // Subteams, the same groups as the role pickers and the Org Chart, built from
 // the role catalog (data/orgRoles.js) so a role added there is counted here:
-// Business (with Media), Mechanical (with Pit Crew; key 'hardware' as on the
+// Business (with Media), Technical (with Pit Crew; key 'hardware' as on the
 // boards), Software (with Strategy/Scouting) and the Drive Team. Leads sit in
 // the department they lead as well as in Leadership. Tags are what's stored;
 // the labels people see come from roleLabel().
