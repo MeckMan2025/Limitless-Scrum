@@ -5,7 +5,7 @@ import { signoffSummary } from './lib/taskSignoff'
 import { onlyMyTeam, scopeQuery, stampStored, storedTeamScope, teamScope } from './lib/teamScope'
 import { lazyHeadersWith, lazyRestHeaders, restHeaders } from './lib/restHeaders'
 import { notifyLeadOfCoLeadAction } from './lib/coLeadNotice'
-import { isTeamAssignee, teamLabel, boardsForSides, assigneeLabel, SIDES, sidesForTags, EVERYONE, UP_FOR_GRABS } from './lib/taskTeams'
+import { isTeamAssignee, teamLabel, boardsForSides, boardForSide, sideKeyForBoard, assigneeLabel, SIDES, sidesForTags, EVERYONE, UP_FOR_GRABS } from './lib/taskTeams'
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd'
 import { Plus, ChevronRight, CheckCircle, User, Calendar, Trash2, ArrowLeft } from 'lucide-react'
 import { triggerPush } from './utils/pushHelper'
@@ -73,6 +73,7 @@ import NotificationBell from './components/NotificationBell'
 import TaskTrash from './components/TaskTrash'
 import { useToast } from './components/ToastProvider'
 import { useNativePush } from './hooks/useNativePush'
+import { LEAD_TAGS } from './lib/leadTags'
 import { supabase, authLinkError } from './supabase'
 import { channelName } from './lib/realtimeChannel'
 
@@ -443,6 +444,8 @@ function App() {
       : SYSTEM_TABS.filter(t => TEAM_ALLOWED_TABS.includes(t.id))
     return [...SYSTEM_TABS, ...DEFAULT_BOARDS]
   })
+  // This team's boards, by their current names: the sides a task can be given (taskTeams.js).
+  const teamBoards = useMemo(() => tabs.filter(t => !t.type && !t.readOnly && t.id !== MAIN_BOARD.id).map(t => ({ id: t.id, name: t.name })), [tabs])
   const [activeTab, setActiveTab] = useState(() => {
     // Opening the app lands on Home. The tab is remembered only for this
     // browser tab (sessionStorage), so a refresh stays where you were but a
@@ -875,6 +878,12 @@ function App() {
         })
         setTasksByTab(prev => ({ ...prev, [b.id]: prev[b.id] || [] }))
       }))
+      // A renamed board: its tab, and every task side named after it, follow.
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'boards' }, onlyMyTeam((payload) => {
+        const b = payload.new
+        if (!b?.id || !b.name) return
+        setTabs(prev => prev.map(t => (t.id === b.id && !t.type ? { ...t, name: b.name } : t)))
+      }))
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'boards' }, onlyMyTeam((payload) => {
         const id = payload.old.id
         setTabs(prev => prev.filter(t => t.id !== id))
@@ -1155,7 +1164,7 @@ function App() {
     // The sides picked in the modal decide which boards the task lands on.
     // With none picked it just lives on the board it was made from, as before.
     const sides = newTask.sides || []
-    const sideBoards = boardsForSides(sides)
+    const sideBoards = boardsForSides(sides, teamBoards)
     const boardList = sideBoards.length ? sideBoards : [targetBoard]
     // The home board is what requests and calendar links read, so keep it on
     // the board it was created from whenever that is one of the chosen sides.
@@ -1507,9 +1516,14 @@ function App() {
     const names = task.assignees?.length ? task.assignees : [task.assignee].filter(Boolean)
     if (names.some(n => n && n.toLowerCase() === username.toLowerCase())) return true
     if (names.includes(EVERYONE) || names.includes(UP_FOR_GRABS)) return true
-    return (task.sides || []).some(sd => mySides.includes(sd))
+    // An older task may store a side by its board id ('technical').
+    return (task.sides || []).some(sd => mySides.includes(sideKeyForBoard(boardForSide(sd))))
   }
-  const canDragTask = (task) => canDragAnyTask || (canDragOwnTask && isMyTask(task))
+  // Undoing a sign-off (reopening a completed task, or moving a signed one off
+  // 100%) is a lead's call; the server refuses anyone else (taskSignoff.js).
+  const locksSignoff = (task) => task.status === 'completed' || (task.status === 'done' && Object.keys(task.doneSignoffs || {}).length > 0)
+  const signsOff = (functionTags || []).some(t => LEAD_TAGS.includes(t))
+  const canDragTask = (task) => (signsOff || !locksSignoff(task)) && (canDragAnyTask || (canDragOwnTask && isMyTask(task)))
 
   if (loading) {
     return (
@@ -2028,6 +2042,7 @@ function App() {
                                   currentUser={username}
                                   isGuest={isGuest}
                                   myTags={functionTags || []}
+                                  boards={teamBoards}
                                 />
                               </div>
                             )}
@@ -2141,6 +2156,7 @@ function App() {
           isLead={canEditContent}
           isTeam={effectiveIsTeam}
           projects={projectList}
+          boards={teamBoards}
           backToPerson={cameFromPerson}
           onBackToPerson={() => {
             setIsModalOpen(false)
@@ -2159,6 +2175,7 @@ function App() {
           onSave={handleRequestTask}
           onClose={() => setIsRequestModalOpen(false)}
           projects={projectList}
+          boards={teamBoards}
           requestMode
         />
       )}

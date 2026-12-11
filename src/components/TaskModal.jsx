@@ -1,5 +1,5 @@
 import { useMemberNames, useMentorNames } from '../hooks/useMemberNames'
-import { SIDES, boardsForSides, UP_FOR_GRABS, EVERYONE } from '../lib/taskTeams'
+import { SIDES, boardsForSides, boardSides, boardForSide, sideKeyForBoard, UP_FOR_GRABS, EVERYONE } from '../lib/taskTeams'
 import { useState, useRef } from 'react'
 import { X, ArrowLeft } from 'lucide-react'
 import ProjectPicker from './ProjectPicker'
@@ -18,7 +18,14 @@ const SKILL_OPTIONS = [
 ]
 
 
-function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToPerson, onBackToPerson, projects = [] }) {
+function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToPerson, onBackToPerson, projects = [], boards }) {
+  // The sides to pick from: this team's boards, by their current names
+  // (taskTeams.js). Without a board list (no-account previews), the three first ones.
+  const sideOptions = boards ? boardSides(boards) : SIDES
+  // A task's stored sides, as the options' keys: an older 'technical' is the
+  // hardware side; a deleted board's side is dropped.
+  const knownSides = (keys) => [...new Set((keys || []).map(k => sideKeyForBoard(boardForSide(k))))]
+    .filter(k => sideOptions.some(o => o.key === k))
   const memberNames = useMemberNames()
   const mentorNames = useMentorNames()
   const [formData, setFormData] = useState({
@@ -30,7 +37,7 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
     assignees: task?.assignees?.length
       ? task.assignees
       : [task?.assignee].filter(Boolean),
-    sides: task?.sides || [],
+    sides: knownSides(task?.sides),
     dueDate: task?.dueDate || '',
     mentor: task?.mentor || '',
     // Optional: the one person responsible for the task, by name like the
@@ -82,7 +89,7 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
       // Recomputed here because the sides may have just changed, and the
       // boards a task shows on follow straight from them.
       boardIds: formData.sides.length
-        ? boardsForSides(formData.sides)
+        ? boardsForSides(formData.sides, boards)
         : [task?.boardId].filter(Boolean),
       id: task?.id,
     })
@@ -247,7 +254,7 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
               <span className="text-xs font-normal text-gray-600">(it shows on each one's board)</span>
             </label>
             <div className="flex flex-wrap gap-2">
-              {SIDES.map(side => (
+              {sideOptions.map(side => (
                 <button
                   key={side.key}
                   type="button"
