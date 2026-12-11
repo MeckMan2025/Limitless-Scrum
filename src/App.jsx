@@ -1795,7 +1795,7 @@ function App() {
             <DesignMatrix onBack={closeSpecial} />
           ) : specialView === 'meeting-stats' ? (
             <MeetingStatsView onBack={closeSpecial} />
-          ) : specialView === 'team-pulse' && import.meta.env.DEV ? (
+          ) : specialView === 'team-pulse' && import.meta.env.DEV && hasLeadTag ? (
             <TeamPulseDashboard onBack={() => setSpecialView(null)} />
           ) : (
             <div className="flex-1 p-6">
