@@ -99,6 +99,44 @@ def agent_key():
     return run(["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", "agent-key", "-w"]).strip()
 
 
+# Optional per-repository GitHub tokens, in the Keychain next to the data key. Fine-grained
+# tokens belong to one resource owner, so Limitless-Scrum (MeckMan2025) and team-website-9082
+# (Pleasant-Valley-Robotics) each need their own. Without them, the normal gh / git login is used.
+TOKEN_ACCOUNTS = {CODE: "github-token-limitless-scrum", SITE: "github-token-team-website"}
+# git asks this helper for a password; it reads the token from the environment, never argv.
+GIT_TOKEN_HELPER = '!f() { echo username=x-access-token; echo "password=$LIMITLESS_GIT_TOKEN"; }; f'
+
+
+def github_token(repo):
+    """The token for this repository from the Keychain, or None. Never logged."""
+    p = subprocess.run(["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", TOKEN_ACCOUNTS[repo], "-w"],
+                       capture_output=True, text=True)
+    return (p.stdout.strip() or None) if p.returncode == 0 else None
+
+
+def github_env(repo):
+    """Environment for one gh or git call against repo: its own token if there is one, else None
+    (inherit the normal gh login, as before)."""
+    token = github_token(repo)
+    if not token:
+        return None
+    env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY")}
+    env["GH_TOKEN"] = env["LIMITLESS_GIT_TOKEN"] = token
+    return env
+
+
+def gh(args, repo, **kw):
+    """gh for one repository, with that repository's token."""
+    return run(["gh"] + args, env=github_env(repo), **kw)
+
+
+def git_remote(args, cwd, repo, **kw):
+    """git that talks to GitHub (fetch, push, ls-remote) with repo's token when there is one."""
+    env = github_env(repo)
+    auth = ["-c", "credential.helper=", "-c", f"credential.helper={GIT_TOKEN_HELPER}"] if env else []
+    return git(auth + args, cwd=cwd, env=env, **kw)
+
+
 def api(path, body=None):
     req = urllib.request.Request(
         API + path, data=None if body is None else json.dumps(body).encode(),
@@ -201,12 +239,12 @@ def fill(template, **vals):
 
 def sandbox_env(tmp):
     """The whole environment for npm ci, build and tests: no tokens, no gh or git config, no real HOME."""
-    home, gh = os.path.join(tmp, "home"), os.path.join(tmp, "gh")
+    home, gh_dir = os.path.join(tmp, "home"), os.path.join(tmp, "gh")
     os.makedirs(home, exist_ok=True)
-    os.makedirs(gh, exist_ok=True)
+    os.makedirs(gh_dir, exist_ok=True)
     return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home,
             "LANG": os.environ.get("LANG", "en_US.UTF-8"), "CI": "1",
-            "GH_CONFIG_DIR": gh, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+            "GH_CONFIG_DIR": gh_dir, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
 
 
 def sandboxed(cmds, cwd, timeout=900):
@@ -244,9 +282,9 @@ def claude(prompt, allow, deny):
 def sync(repo, path):
     if not os.path.isdir(os.path.join(path, ".git")):
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        run(["gh", "repo", "clone", repo, path, "--", "-q"], timeout=600)
+        gh(["repo", "clone", repo, path, "--", "-q"], repo, timeout=600)
     reset_hooks(path)
-    git(["fetch", "-q", "--tags", "--force", "origin"], cwd=path, timeout=300)
+    git_remote(["fetch", "-q", "--tags", "--force", "origin"], path, repo, timeout=300)
     git(["checkout", "-q", "-f", "main"], cwd=path)
     git(["reset", "-q", "--hard", "origin/main"], cwd=path)
     git(["clean", "-q", "-ffdx"], cwd=path)    # ignored files too: no reused or planted node_modules
@@ -336,7 +374,7 @@ def check(version):
 
 def remote_tags(cwd=None):
     """The v* tags on GitHub right now (not the local copy, which may be stale)."""
-    out = git(["ls-remote", "--tags", "--refs", "origin", "refs/tags/v*"], cwd=cwd or CLONE, timeout=120)
+    out = git_remote(["ls-remote", "--tags", "--refs", "origin", "refs/tags/v*"], cwd or CLONE, CODE, timeout=120)
     return [ln.split("refs/tags/", 1)[1] for ln in out.splitlines() if "refs/tags/" in ln]
 
 
@@ -395,7 +433,7 @@ def implement(sid, ap, who):
     msg = (f"{ap.get('title')}\n\nBuilt by the Limitless Scrum suggestion agent from a plan approved in "
            f"the app by {who}.\n\nCo-Authored-By: Claude <noreply@anthropic.com>")
     git(["commit", "-q", "--no-verify", "-F", "-"], cwd=CLONE, inp=msg)
-    git(["fetch", "-q", "--tags", "--force", "origin"], cwd=CLONE)
+    git_remote(["fetch", "-q", "--tags", "--force", "origin"], CLONE, CODE)
     if git(["rev-list", "--count", "HEAD..origin/main"], cwd=CLONE).strip() != "0":
         p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
                             "rebase", "-q", "origin/main"], cwd=CLONE, capture_output=True, text=True)
@@ -427,14 +465,14 @@ def release(version):
     if tag in taken or vtuple(version) <= highest_tag(taken):
         raise RuntimeError(f"{tag} is no longer free (GitHub's highest tag is "
                            f"v{'.'.join(map(str, highest_tag(taken)))}). Press Try again to build it as the next one.")
-    git(["push", "-q", "origin", "HEAD:main"], cwd=CLONE, timeout=300)
+    git_remote(["push", "-q", "origin", "HEAD:main"], CLONE, CODE, timeout=300)
     commit = git(["rev-parse", "--short", "HEAD"], cwd=CLONE).strip()
     git(["tag", "-a", tag, "-m", f"Limitless Scrum {tag}"], cwd=CLONE)
-    git(["push", "-q", "origin", f"refs/tags/{tag}"], cwd=CLONE, timeout=300)
+    git_remote(["push", "-q", "origin", f"refs/tags/{tag}"], CLONE, CODE, timeout=300)
     notes = "\n".join(f"- {i}" for i in top.get("items") or [])
     try:
-        run(["gh", "release", "create", tag, "--repo", CODE, "--verify-tag", "--title", tag, "--notes-file", "-"],
-            inp=notes)
+        gh(["release", "create", tag, "--repo", CODE, "--verify-tag", "--title", tag, "--notes-file", "-"],
+           CODE, inp=notes)
     except RuntimeError as e:
         log(f"tagged and pushed {tag}, but the GitHub release wasn't made: {e}")
     return commit
@@ -451,14 +489,14 @@ def bump_site(st, tag, title):
     new, n = re.subn(r"(Limitless-Scrum\.git#)v\d+\.\d+\.\d+", rf"\g<1>{tag}", text)
     if n != 1:
         raise RuntimeError(f"compose.yaml in {SITE} has {n} Limitless-Scrum tags; expected exactly one.")
-    open_prs = json.loads(run(["gh", "pr", "list", "--repo", SITE, "--head", BUMP_BRANCH, "--state", "open",
-                               "--json", "number,url"]))
+    open_prs = json.loads(gh(["pr", "list", "--repo", SITE, "--head", BUMP_BRANCH, "--state", "open",
+                              "--json", "number,url"], SITE))
     bump = st.get("bump") if open_prs else None
     included = (bump or {}).get("included", []) + [{"tag": tag, "title": title}]
     git(["checkout", "-q", "-B", BUMP_BRANCH], cwd=SITE_CLONE)
     open(compose, "w").write(new)
     git(["commit", "-q", "-am", f"Limitless Scrum {tag}: {title}"], cwd=SITE_CLONE)
-    git(["push", "-q", "--force", "origin", f"HEAD:refs/heads/{BUMP_BRANCH}"], cwd=SITE_CLONE)
+    git_remote(["push", "-q", "--force", "origin", f"HEAD:refs/heads/{BUMP_BRANCH}"], SITE_CLONE, SITE)
     pr_title = f"Limitless Scrum {tag}" + (f": {title}" if len(included) == 1 else f" ({len(included)} changes)")
     lines = "\n".join(f"- `{i['tag']}`: {i['title']}" for i in included)
     body = (f"Moves Limitless Scrum (`/scrum`) to **{tag}** in `compose.yaml`. Nothing else changes.\n\n"
@@ -470,10 +508,10 @@ def bump_site(st, tag, title):
             "🤖 Generated with [Claude Code](https://claude.com/claude-code)")
     if open_prs:
         url = open_prs[0]["url"]
-        run(["gh", "pr", "edit", url, "--title", pr_title, "--body-file", "-"], inp=body)
+        gh(["pr", "edit", url, "--title", pr_title, "--body-file", "-"], SITE, inp=body)
     else:
-        url = run(["gh", "pr", "create", "--repo", SITE, "--head", BUMP_BRANCH, "--base", "main",
-                   "--title", pr_title, "--body-file", "-"], inp=body).strip()
+        url = gh(["pr", "create", "--repo", SITE, "--head", BUMP_BRANCH, "--base", "main",
+                  "--title", pr_title, "--body-file", "-"], SITE, inp=body).strip()
     st["bump"] = {"included": included, "url": url}
     save_state(st)
     return url
@@ -484,7 +522,7 @@ def merge_when_green(url):
     deadline = time.time() + CHECKS_WAIT
     time.sleep(20)  # GitHub takes a moment to start the checks
     while True:
-        pr = json.loads(run(["gh", "pr", "view", url, "--json", "state,statusCheckRollup"]))
+        pr = json.loads(gh(["pr", "view", url, "--json", "state,statusCheckRollup"], SITE))
         if pr["state"] == "MERGED":
             return
         checks = pr.get("statusCheckRollup") or []
@@ -496,7 +534,7 @@ def merge_when_green(url):
                               (c.get("conclusion") or c.get("state") or "").upper() in ("SUCCESS", "NEUTRAL", "SKIPPED")
                               for c in checks)
         if done:
-            run(["gh", "pr", "merge", url, "--squash", "--delete-branch"])
+            gh(["pr", "merge", url, "--squash", "--delete-branch"], SITE)
             return
         if time.time() > deadline:
             raise RuntimeError(f"The website pull request's checks didn't finish in time: {url}")
@@ -560,8 +598,8 @@ def go_live(plans, plan):
             tag = next_site_tag()
             notes = (f"Limitless Scrum {pinned.group(1)}, put live from the Suggestions page by "
                      f"{plan.get('go_live_by') or 'a plan approver'}.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)")
-            run(["gh", "release", "create", tag, "--repo", SITE, "--target", "main",
-                 "--title", f"{tag}: Limitless Scrum {pinned.group(1)}", "--notes", notes])
+            gh(["release", "create", tag, "--repo", SITE, "--target", "main",
+                "--title", f"{tag}: Limitless Scrum {pinned.group(1)}", "--notes", notes], SITE)
             log(f"go live {sid}: released {tag}; waiting for the live site")
             deadline = time.time() + LIVE_WAIT
             while vtuple(live_version()) < vtuple(version):

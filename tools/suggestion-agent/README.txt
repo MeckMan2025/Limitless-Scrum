@@ -81,15 +81,34 @@ INSTALL / UPDATE (from the repo root, on the Mac that stays on)
      Making a new key turns the old one off; `agent-key off` removes it.
   2. bash tools/suggestion-agent/install.sh --run-now
 Needs: claude (claude.ai login), gh, git, node/npm, python3.
-The gh token must be a fine-grained personal access token scoped to only the
-MeckMan2025/Limitless-Scrum repository, with Contents: read and write and Pull requests: read and
-write (Metadata: read is added automatically), and nothing else: no other repositories, no admin,
-no workflows. Log gh in with it: `gh auth login --with-token` (paste it; it is not shown). Don't use
-a classic token or a full `gh auth login` session.
-Note: the preview and Go live steps also open, merge and release in
-Pleasant-Valley-Robotics/team-website-9082. A Limitless-Scrum-only token can't do those, so they
-need a second fine-grained token for that repository alone (Contents and Pull requests write),
-or they fail with "Needs attention" until the release manager does them.
+
+GITHUB TOKENS (recommended; without them the agent uses the normal gh / git login, as before)
+Fine-grained tokens belong to one resource owner, so the two repositories need two tokens. Each
+is read from the Keychain for its own calls only and handed to gh / git in the environment of
+that call (GH_TOKEN, and a git credential helper that reads it from there); it is never printed,
+put on a command line, or given to Claude or to the build and test child.
+  Token 1, Limitless-Scrum: push main, the v* tag, the GitHub release.
+    GitHub > Settings > Developer settings > Personal access tokens > Fine-grained tokens >
+    Generate new token. Resource owner: MeckMan2025. Repository access: Only select
+    repositories > Limitless-Scrum. Repository permissions: Contents: Read and write,
+    Pull requests: Read and write (Metadata: Read-only is added by itself). Nothing else.
+    Store it (it asks; nothing is shown):
+      security add-generic-password -U -s limitless-scrum-suggestion-agent -a github-token-limitless-scrum -w
+  Token 2, team-website-9082: the preview pull request (open, wait for checks, merge) and the
+  Go live release.
+    Same page. Resource owner: Pleasant-Valley-Robotics. Only select repositories >
+    team-website-9082. Contents: Read and write, Pull requests: Read and write, and Commit
+    statuses: Read-only (the agent waits for the pull request's checks). Workflows is not needed:
+    the agent only changes compose.yaml and makes a release; add Workflows: Read and write only if
+    a release fails asking for it. If the organization requires approval of fine-grained tokens
+    (Organization settings > Personal access tokens), the token stays pending until an org owner
+    approves it there.
+    Store it:
+      security add-generic-password -U -s limitless-scrum-suggestion-agent -a github-token-team-website -w
+  Expiry: when a token expires its calls fail with "Needs attention"; make a new one and store
+  it the same way (-U replaces the old one). Remove one with
+      security delete-generic-password -s limitless-scrum-suggestion-agent -a <account above>
+  The tokens live only in this Mac's login Keychain, never in a file or in the checkout.
 
 USE
   Log:       ~/Library/Logs/Limitless-suggestion-agent.log
