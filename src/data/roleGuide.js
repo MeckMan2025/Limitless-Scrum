@@ -10,7 +10,7 @@ export const ROLE_GUIDE = [
     roles: [
       {
         name: 'Team Lead',
-        summary: 'The student team captain: leads the whole team, across Business, Mechanical and Software.',
+        summary: 'The student team captain: leads the whole team, across Business, Technical and Software.',
         objectives: [
           'Set the team\'s student priorities with the leads, mentors and coaches.',
           'Keep the departments working toward the same robot and the same season goals.',
@@ -145,7 +145,7 @@ export const ROLE_GUIDE = [
     ],
   },
   {
-    category: 'Mechanical & Software',
+    category: 'Technical & Software',
     roles: [
       {
         name: 'Technical Lead',
@@ -248,7 +248,7 @@ export const ROLE_GUIDE = [
         ],
         sources: [
           'CAD drawings and the parts list',
-          'The Mechanical Lead and assembly',
+          'The Technical Lead and assembly',
           'The Safety Captain and shop rules',
         ],
       },

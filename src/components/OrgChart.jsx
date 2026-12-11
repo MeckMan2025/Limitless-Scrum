@@ -42,7 +42,7 @@ function deriveTier(p) {
   return 'teammate'
 }
 
-// ── Color themes: orange = Business, blue = Mechanical, green = Software,
+// ── Color themes: orange = Business, blue = Technical, green = Software,
 // teal = Presentation, purple = Drive Team, red = Safety ──
 const THEME = {
   teal: {
@@ -188,7 +188,7 @@ function RoleBox({ role, people, theme, onClick }) {
 // ── Business department (single orange box, flat roles) ──
 const DEPT_ICON = { business: Briefcase, hardware: Wrench, software: Cpu, presentation: PresentationIcon }
 
-// ── One department box. Business, Mechanical and Software are peers: each owns
+// ── One department box. Business, Technical and Software are peers: each owns
 // its own lead, and none of them sits under another. A team that is part of
 // a department (Presentation, in Business) is drawn inside its box: its lead
 // on the department's co-lead line, its roles below. ──
