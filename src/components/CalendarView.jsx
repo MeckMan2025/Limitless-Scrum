@@ -17,6 +17,7 @@ import NotificationBell from './NotificationBell'
 import { useToast } from './ToastProvider'
 import RequestsBadge from './RequestsBadge'
 import { taskLabel } from '../lib/taskProject'
+import { channelName } from '../lib/realtimeChannel'
 
 // ---------------------------------------------------------------------------
 // Categories, departments, priorities
@@ -209,7 +210,7 @@ function CalendarView({ tabs = [], tasksByTab = {}, onOpenTask } = {}) {
     // Patch state in place instead of refetching — avoids races that wipe
     // optimistic inserts before the new row is visible to a SELECT.
     const channel = supabase
-      .channel('calendar-events-changes')
+      .channel(channelName('calendar-events-changes'))
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'calendar_events' }, onlyMyTeam((payload) => {
         setEvents(prev => prev.some(e => e.id === payload.new.id) ? prev : [...prev, payload.new])
       }))
@@ -247,7 +248,7 @@ function CalendarView({ tabs = [], tasksByTab = {}, onOpenTask } = {}) {
     }
     load()
     const channel = supabase
-      .channel('calendar-reactions-changes')
+      .channel(channelName('calendar-reactions-changes'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'calendar_birthday_reactions' }, load)
       .subscribe()
     return () => { alive = false; supabase.removeChannel(channel) }

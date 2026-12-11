@@ -8,6 +8,7 @@ import { usePermissions } from '../hooks/usePermissions'
 import NotificationBell from './NotificationBell'
 import { triggerPush } from '../utils/pushHelper'
 import { HOME_TEAM_NUMBER } from '../data/team'
+import { channelName } from '../lib/realtimeChannel'
 
 class ChatErrorBoundary extends Component {
   state = { hasError: false }
@@ -155,7 +156,7 @@ function QuickChat({ channel = 'all' }) {
   // Real-time subscription — filter client-side by channel
   useEffect(() => {
     const sub = supabase
-      .channel('messages-changes-' + channel)
+      .channel(channelName('messages-changes-' + channel))
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, onlyMyTeam((payload) => {
         if ((payload.new.channel || 'all') !== channel) return
         const age = Date.now() - new Date(payload.new.created_at).getTime()

@@ -4,6 +4,7 @@ import { lazyRestHeaders } from '../lib/restHeaders'
 import { X, Clock } from 'lucide-react'
 import { supabase } from '../supabase'
 import { StatChips } from './MeetingRecorder'
+import { channelName } from '../lib/realtimeChannel'
 
 // When a PM stops a meeting, everyone sees the recap ONCE — live if they have
 // the app open, otherwise the next time they open it (within 12h). Live-only
@@ -40,7 +41,7 @@ export default function MeetingRecapPopup() {
     })()
     // …and pop immediately for one that ends while it's open.
     const ch = supabase
-      .channel('meeting-recap')
+      .channel(channelName('meeting-recap'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule' }, (p) => {
         if (p.new?.id === 'meeting_log' && p.new?.data) consider(p.new.data)
       })

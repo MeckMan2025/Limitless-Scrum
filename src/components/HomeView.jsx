@@ -18,6 +18,7 @@ import { todayKey } from '../lib/teamTime'
 import PollsCard from './PollsCard'
 import AnnouncementsCard from './AnnouncementsCard'
 import HomeNotifications from './HomeNotifications'
+import { channelName } from '../lib/realtimeChannel'
 
 const STATUS_STYLES = {
   pending: 'bg-yellow-100 text-yellow-700',
@@ -263,7 +264,7 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
     // Re-read on any task change so finishing one makes it drop off this page
     // immediately, instead of lingering until the next reload.
     const ch = supabase
-      .channel('home-my-tasks')
+      .channel(channelName('home-my-tasks'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, loadMyTasks)
       .subscribe()
     return () => supabase.removeChannel(ch)

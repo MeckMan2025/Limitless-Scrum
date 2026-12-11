@@ -3,6 +3,7 @@ import { Bell, Check, CheckCheck } from 'lucide-react'
 import { supabase } from '../supabase'
 import { restHeaders, ensureUserToken } from '../lib/restHeaders'
 import { useUser } from '../contexts/UserContext'
+import { channelName } from '../lib/realtimeChannel'
 
 // What you have not read yet, on the home page itself.
 //
@@ -34,7 +35,7 @@ export default function HomeNotifications() {
     if (!me) return
     load()
     // Any change to my notifications, from this page, the bell or another device.
-    const ch = supabase.channel('home-notifications')
+    const ch = supabase.channel(channelName('home-notifications'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${me}` }, load)
       .subscribe()
     return () => { supabase.removeChannel(ch) }

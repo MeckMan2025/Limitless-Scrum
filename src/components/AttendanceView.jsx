@@ -10,6 +10,7 @@ import NotificationBell from './NotificationBell'
 import { ArrowLeft, ChevronRight, CalendarDays, CalendarX } from 'lucide-react'
 import { presencePct, timingLabel } from '../lib/attendanceTiming'
 import { excludedAttName, excludedNamesFrom } from '../lib/attendanceRoster'
+import { channelName } from '../lib/realtimeChannel'
 
 const REST_URL = import.meta.env.VITE_SUPABASE_URL
 const REST_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -91,7 +92,7 @@ export default function AttendanceView({ onOpenSessions }) {
   // Real-time
   useEffect(() => {
     const channel = supabase
-      .channel('attendance-view-rt')
+      .channel(channelName('attendance-view-rt'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance_sessions' }, onlyMyTeam((payload) => {
         if (payload.eventType === 'INSERT') {
           setSessions(prev => prev.some(s => s.id === payload.new.id) ? prev : [payload.new, ...prev])

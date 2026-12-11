@@ -10,6 +10,7 @@ import { triggerPush } from '../utils/pushHelper'
 import { ideaReviewerIds } from '../lib/cofounders'
 import NotificationBell from './NotificationBell'
 import { usePlans, PlanBadge, PlansPanel } from './SuggestionPlans'
+import { channelName } from '../lib/realtimeChannel'
 
 const STATUS_STYLES = {
   pending: 'bg-yellow-100 text-yellow-700',
@@ -82,7 +83,7 @@ function SuggestionsView() {
   useEffect(() => {
     const mine = isReviewer ? (h => h) : onlyMyTeam
     const channel = supabase
-      .channel('suggestions-changes')
+      .channel(channelName('suggestions-changes'))
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'suggestions' }, mine((payload) => {
         setSuggestions(prev => {
           if (prev.some(s => s.id === payload.new.id)) return prev

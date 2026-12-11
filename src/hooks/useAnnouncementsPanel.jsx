@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { storedTeamScope } from '../lib/teamScope'
 import { lazyRestHeaders } from '../lib/restHeaders'
 import { supabase } from '../supabase'
+import { channelName } from '../lib/realtimeChannel'
 
 // The announcements list shown inside the notification bell's panel — same
 // pattern as useRequestsPanel: returns a count for the badge and the rendered
@@ -26,7 +27,7 @@ export function useAnnouncementsPanel() {
     }
     load()
     const ch = supabase
-      .channel('announcements-bell')
+      .channel(channelName('announcements-bell'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'announcements' }, load)
       .subscribe()
     return () => { active = false; supabase.removeChannel(ch) }

@@ -3,6 +3,7 @@ import { restHeaders, startSessionKeeper, AUTH_STORAGE_KEY } from '../lib/restHe
 import { inviteRoles } from '../lib/inviteRoles'
 import { supabase, arrivedFromRecoveryLink } from '../supabase'
 import { HOME_TEAM_NUMBER } from '../data/team'
+import { channelName } from '../lib/realtimeChannel'
 
 const DEMO = import.meta.env.VITE_DEMO === 'true'
 
@@ -619,7 +620,7 @@ export function UserProvider({ children }) {
     const setupRoleNotifSub = (userId) => {
       if (roleNotifChannel) supabase.removeChannel(roleNotifChannel)
       roleNotifChannel = supabase
-        .channel(`role-change-${userId}`)
+        .channel(channelName(`role-change-${userId}`))
         .on('postgres_changes', {
           event: 'INSERT',
           schema: 'public',
@@ -644,7 +645,7 @@ export function UserProvider({ children }) {
       if (profileChannel) supabase.removeChannel(profileChannel)
       if (roleNotifChannel) supabase.removeChannel(roleNotifChannel)
       profileChannel = supabase
-        .channel(`profile-changes-${userId}`)
+        .channel(channelName(`profile-changes-${userId}`))
         .on('postgres_changes', {
           event: 'UPDATE',
           schema: 'public',

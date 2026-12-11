@@ -7,6 +7,7 @@ import NotificationBell from './NotificationBell'
 import { usePresenceContext } from '../contexts/PresenceContext'
 import OnlineDot from './OnlineDot'
 import { DEPARTMENTS, DRIVE_TEAM_ROLES, SAFETY_ROLES, TEAM_LEAD_ROLE, CATALOG_ROLES, LEADERSHIP_TAGS, ROLE_DESC, roleLabel } from '../data/orgRoles'
+import { channelName } from '../lib/realtimeChannel'
 
 const STATUS_MAP = {
   'available': { label: 'Available', icon: CheckCircle, color: 'text-green-500', bg: 'bg-green-50' },
@@ -346,7 +347,7 @@ function OrgChart({ onViewProfile }) {
 
   useEffect(() => {
     const channel = supabase
-      .channel('org-chart-profiles')
+      .channel(channelName('org-chart-profiles'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, onlyMyTeam((payload) => {
         if (payload.eventType === 'INSERT') {
           if (deriveTier(payload.new) !== 'guest') {

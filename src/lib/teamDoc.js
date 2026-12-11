@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../supabase'
 import { restHeaders } from './restHeaders'
 import { mergePatch } from './mergePatch'
+import { channelName } from './realtimeChannel'
 
 // A small settings document that belongs to the whole team: one row in
 // scouting_schedule (the same place the team-wide app settings live), read by
@@ -72,7 +73,7 @@ export function teamDoc(docId, cacheKey) {
       }
       if (!channel) {
         channel = supabase
-          .channel(`team-doc-${docId}`)
+          .channel(channelName(`team-doc-${docId}`))
           .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule', filter: `id=eq.${docId}` }, (p) => {
             if (p.new?.data) apply(p.new.data)
           })

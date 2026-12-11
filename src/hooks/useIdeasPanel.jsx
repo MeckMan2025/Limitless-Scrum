@@ -5,6 +5,7 @@ import { lazyHeadersWith } from '../lib/restHeaders'
 import { ThumbsUp } from 'lucide-react'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
+import { channelName } from '../lib/realtimeChannel'
 
 // The "?" panel in the bell: ideas pitched from under-construction pages (and
 // the suggestions box generally). EVERYONE can see them and thumbs-up the ones
@@ -42,7 +43,7 @@ export function useIdeasPanel(canReview) {
     }
     load()
     const ch = supabase
-      .channel('ideas-bell')
+      .channel(channelName('ideas-bell'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'suggestions' }, load)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule' }, (p) => {
         if (p.new?.id === 'idea_votes' && p.new?.data) setVotes(p.new.data)

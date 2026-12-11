@@ -7,6 +7,7 @@ import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { useToast } from './ToastProvider'
 import NotificationBell from './NotificationBell'
+import { channelName } from '../lib/realtimeChannel'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -48,7 +49,7 @@ function AnnouncementsView() {
   // Real-time subscriptions
   useEffect(() => {
     const channel = supabase
-      .channel('announcements-realtime')
+      .channel(channelName('announcements-realtime'))
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'announcements' }, onlyMyTeam((payload) => {
         setAnnouncements(prev => {
           if (prev.some(a => a.id === payload.new.id)) return prev

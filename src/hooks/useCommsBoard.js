@@ -3,6 +3,7 @@ import { storedTeamScope } from '../lib/teamScope'
 import { saveTeamDocChange } from '../lib/teamDocSave'
 import { restHeaders } from '../lib/restHeaders'
 import { supabase } from '../supabase'
+import { channelName } from '../lib/realtimeChannel'
 
 // Communications board — one JSON doc (scouting_schedule row id='comms_board'),
 // same no-table pattern as the finance ledger. Anon REST + realtime.
@@ -39,7 +40,7 @@ export function useCommsBoard() {
       } catch { apply(EMPTY) }
     })()
     const ch = supabase
-      .channel('comms-board')
+      .channel(channelName('comms-board'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule' }, (p) => {
         if (p.new?.id === DOC_ID && p.new?.data) { stored.current = p.new.data; apply({ ...EMPTY, ...p.new.data }) }
       })

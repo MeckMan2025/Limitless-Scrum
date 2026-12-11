@@ -6,6 +6,7 @@ import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import NotificationBell from './NotificationBell'
+import { channelName } from '../lib/realtimeChannel'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -59,7 +60,7 @@ function AllianceHubs() {
   // Real-time hub changes
   useEffect(() => {
     const sub = supabase
-      .channel('alliance-hubs-changes')
+      .channel(channelName('alliance-hubs-changes'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'alliance_hubs' }, () => {
         fetchHubs()
       })
@@ -166,7 +167,7 @@ function AllianceHubs() {
   useEffect(() => {
     if (!channel) return
     const sub = supabase
-      .channel('alliance-chat-' + channel)
+      .channel(channelName('alliance-chat-' + channel))
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, onlyMyTeam((payload) => {
         if (payload.new.channel !== channel) return
         setMessages(prev => {

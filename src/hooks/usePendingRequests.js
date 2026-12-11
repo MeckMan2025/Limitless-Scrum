@@ -5,6 +5,7 @@ import { todayKey } from '../lib/teamTime'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { triggerPush } from '../utils/pushHelper'
+import { channelName } from '../lib/realtimeChannel'
 
 export function usePendingRequests({ type, boardId } = {}) {
   const { username, user } = useUser()
@@ -32,9 +33,9 @@ export function usePendingRequests({ type, boardId } = {}) {
   }, [type, boardId])
 
   useEffect(() => {
-    const channelName = `requests-badge-${type || 'all'}-${boardId || 'all'}`
+    const topic = `requests-badge-${type || 'all'}-${boardId || 'all'}`
     const channel = supabase
-      .channel(channelName)
+      .channel(channelName(topic))
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'requests' }, onlyMyTeam((payload) => {
         const r = payload.new
         if (r.status !== 'pending') return
