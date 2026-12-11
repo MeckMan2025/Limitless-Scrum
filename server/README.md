@@ -44,7 +44,9 @@ Use `dev-scrum-1` for the preview, which has its own database and accounts.
 
 ## Suggestions and the suggestion agent
 
-A Co-Founder approves or denies suggestions in the app and can reply to them.
+A Co-Founder (shown as Admin in the app since 1.6.0; the role is still called
+`Co-Founder` in the database and on the command line, `server/cli.js`)
+approves or denies suggestions in the app and can reply to them.
 Approved ones are picked up by the suggestion agent (`tools/suggestion-agent/`,
 on a mentor's Mac), which writes a proposal in a private GitHub repository and,
 once the maintainer approves it there, builds it, tags it and opens the
