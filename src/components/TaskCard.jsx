@@ -1,11 +1,12 @@
 import { Calendar, User, Pencil, Trash2, Zap, LogOut, Hand, CheckCircle, LifeBuoy, Star } from 'lucide-react'
 import { isTeamAssignee, teamLabel, SIDES } from '../lib/taskTeams'
 import { taskLabel } from '../lib/taskProject'
+import { signoffState, signoffSummary } from '../lib/taskSignoff'
 
 const UP_FOR_GRABS = '__up_for_grabs__'
 const EVERYONE = '__everyone__'
 
-function TaskCard({ task, isDragging, onEdit, onDelete, canEdit, onOpen, onClaim, onLeaveTask, onMarkDone, currentUser, isGuest, leaveIsImmediate = false }) {
+function TaskCard({ task, isDragging, onEdit, onDelete, canEdit, onOpen, onClaim, onLeaveTask, onMarkDone, currentUser, isGuest, myTags = [], leaveIsImmediate = false }) {
   const isOverdue = task.dueDate && new Date(task.dueDate) < new Date() && task.status !== 'done'
   const isUpForGrabs = task.assignee === UP_FOR_GRABS
   const isEveryone = task.assignee === EVERYONE
@@ -41,6 +42,7 @@ function TaskCard({ task, isDragging, onEdit, onDelete, canEdit, onOpen, onClaim
               onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => { e.stopPropagation(); onEdit() }}
+              aria-label="Edit task" title="Edit task"
               className="p-1 text-gray-500 hover:text-brand-blue-ink rounded"
             >
               <Pencil size={14} />
@@ -49,6 +51,7 @@ function TaskCard({ task, isDragging, onEdit, onDelete, canEdit, onOpen, onClaim
               onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => { e.stopPropagation(); onDelete() }}
+              aria-label="Move to Trash" title="Move to Trash"
               className="p-1 text-gray-500 hover:text-red-600 rounded"
             >
               <Trash2 size={14} />
@@ -118,8 +121,15 @@ function TaskCard({ task, isDragging, onEdit, onDelete, canEdit, onOpen, onClaim
         </div>
       </div>
 
-      {/* Mark Done button — only in Done column */}
-      {task.status === 'done' && !isGuest && onMarkDone && (
+      {/* At 100%: the department leads sign it off (lib/taskSignoff.js).
+          Mark Done only for someone who can sign a department still
+          waiting; everyone sees who has signed and who hasn't. */}
+      {task.status === 'done' && (
+        <p className="mt-2 text-[11px] text-gray-700 leading-snug" data-signoff>
+          <span className="font-semibold">Waiting for sign-off:</span> {signoffSummary(task)}
+        </p>
+      )}
+      {task.status === 'done' && !isGuest && onMarkDone && signoffState(task, myTags).mine.length > 0 && (
         <button
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}

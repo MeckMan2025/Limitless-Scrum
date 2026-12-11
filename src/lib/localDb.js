@@ -32,6 +32,10 @@ function respond(body, status = 200, headers = {}) {
 async function handleRest(method, url, req) {
   const table = decodeURIComponent(url.pathname.replace(/^.*\/rest\/v1\//, '').split('/')[0])
   const params = url.searchParams
+  // As on the server (server/taskTrash.js): trashed tasks are only seen, or
+  // edited, by a query that names deleted_at (the Trash). No-account mode has
+  // one person, so trashing and restoring need no other rule here.
+  if (table === 'tasks' && method !== 'POST' && method !== 'DELETE' && !params.has('deleted_at')) params.append('deleted_at', 'is.null')
   const prefer = req.headers.get('prefer') || ''
   const accept = req.headers.get('accept') || ''
   const single = accept.includes('vnd.pgrst.object')

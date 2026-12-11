@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { taskLabel, activeProjects } from './lib/taskProject'
 import { completionFields, daysLate, latenessLabel, prettyDone } from './lib/taskDone'
+import { signoffSummary } from './lib/taskSignoff'
 import { onlyMyTeam, scopeQuery, stampStored, storedTeamScope, teamScope } from './lib/teamScope'
 import { lazyHeadersWith, lazyRestHeaders, restHeaders } from './lib/restHeaders'
 import { notifyLeadOfCoLeadAction } from './lib/coLeadNotice'
@@ -70,6 +71,7 @@ import ExpenseRequests from './components/ExpenseRequests'
 import { useFeatures, getFeatures, tabToOpen } from './lib/features'
 import { likeLiteral } from './lib/pgrstValue'
 import NotificationBell from './components/NotificationBell'
+import TaskTrash from './components/TaskTrash'
 import { useToast } from './components/ToastProvider'
 import { useNativePush } from './hooks/useNativePush'
 import { supabase, authLinkError } from './supabase'
@@ -96,6 +98,16 @@ async function restUpdate(table, filter, data) {
   })
   if (!res.ok) throw new Error(await res.text())
 }
+// The same, but says how many rows it changed: an edit that matches nothing
+// hit a task someone moved to the Trash meanwhile.
+async function restUpdateCount(table, filter, data) {
+  const res = await fetch(`${REST_URL}/rest/v1/${table}?${filter}&select=id`, {
+    method: 'PATCH', headers: lazyHeadersWith({ 'Content-Type': 'application/json', 'Prefer': 'return=representation' }), body: JSON.stringify(data),
+  })
+  if (!res.ok) throw new Error(await res.text())
+  const rows = await res.json().catch(() => [])
+  return Array.isArray(rows) ? rows.length : 0
+}
 // Postgres rejects the whole write when a column is missing, so a task saved
 // with several people on it just silently reverts. Say which file to run
 // instead of the generic failure — otherwise it looks like the feature is broken.
@@ -104,13 +116,6 @@ const saveError = (err, fallback) =>
   MISSING_COLUMN.test(err?.message || '')
     ? 'Run supabase/tasks_sides.sql in Supabase first — the database is missing the columns for multiple people and sides.'
     : fallback
-
-async function restDelete(table, filter) {
-  const res = await fetch(`${REST_URL}/rest/v1/${table}?${filter}`, {
-    method: 'DELETE', headers: REST_HEADERS,
-  })
-  if (!res.ok) throw new Error(await res.text())
-}
 
 // Tab access requirements: which minimum tier is needed
 const TAB_ACCESS = {
@@ -246,6 +251,8 @@ const mapTask = (t) => ({
   priority: t.priority || 'medium',
   createdAt: t.created_at,
   completedAt: t.completed_at,
+  // { business: { by, at }, ... }: who has signed it off at 100% (lib/taskSignoff.js).
+  doneSignoffs: t.done_signoffs || {},
 })
 
 // A task can sit on several boards at once, so a local change has to reach
@@ -484,6 +491,7 @@ function App() {
   }, [effectiveIsTeam])
   const [tasksByTab, setTasksByTab] = useState(() => cachedData.current?.tasksByTab || {})
   const [isModalOpen, setIsModalOpen] = useState(false)
+  const [trashOpen, setTrashOpen] = useState(false)
   const [showCompleted, setShowCompleted] = useState(false)
   const [isRequestModalOpen, setIsRequestModalOpen] = useState(false)
   const [editingTask, setEditingTask] = useState(null)
@@ -1024,18 +1032,20 @@ function App() {
     // so deleting one really means clearing it. Say that, rather than letting
     // someone discover it.
     const warning = board?.permanent
-      ? `"${board.name}" is one of the three default boards. Deleting it removes its ${count} `
-        + `task${count === 1 ? '' : 's'}, and the board itself will come back empty. Continue?`
-      : `Delete "${board?.name || 'this board'}"${count ? ` and its ${count} task${count === 1 ? '' : 's'}` : ''}? This cannot be undone.`
+      ? `"${board.name}" is one of the three default boards. Deleting it moves its ${count} `
+        + `task${count === 1 ? '' : 's'} to Trash, and the board itself will come back empty. Continue?`
+      : `Delete "${board?.name || 'this board'}"${count ? ` and move its ${count} task${count === 1 ? '' : 's'} to Trash` : ''}? `
+        + `${count ? 'You can restore the tasks for 30 days.' : ''}`
     if (!window.confirm(warning)) return
 
     const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
     const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
 
-    // Delete tasks for this board via REST
+    // Its tasks go to the Trash, restorable for 30 days (server/taskTrash.js).
     const tasksRes = await fetch(`${supabaseUrl}/rest/v1/tasks?board_id=eq.${tabId}`, {
-      method: 'DELETE',
-      headers: restHeaders(),
+      method: 'PATCH',
+      headers: restHeaders({ 'Content-Type': 'application/json', Prefer: 'return=minimal' }),
+      body: JSON.stringify({ deleted_at: new Date().toISOString() }),
     })
     if (!tasksRes.ok) {
       addToast('Failed to delete board tasks.', 'error')
@@ -1085,64 +1095,34 @@ function App() {
     }
   }
 
+  // Mark Done at 100% is a sign-off (lib/taskSignoff.js, server/taskSignoff.js):
+  // the server records it for every department this person leads, and only
+  // completes the task once every department involved has signed. It also
+  // tells the department leads and, on completion, the people on the task.
   const handleMarkDone = async (taskId) => {
-    // Find the task title before updating state
     const allTasks = tasksByTab[activeTab] || []
     const doneTask = allTasks.find(t => t.id === taskId)
-    const taskTitle = doneTask ? taskLabel(doneTask) : 'a task'
-
-    setTasksByTab(prev => {
-      const updated = patchEveryBoard(prev, taskId, { status: 'completed', completedAt: new Date().toISOString() })
-      syncCache(updated)
-      return updated
-    })
+    const taskTitle = doneTask ? taskLabel(doneTask) : 'the task'
     try {
-      await restUpdate('tasks', `id=eq.${taskId}`, completionFields('completed'))
-      addToast('Task marked as done!', 'success')
-
-      // Send scoped notifications for task completion
-      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
-      const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
-      const headers = restHeaders()
-      const jsonHeaders = { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' }
-
-      try {
-        const completerName = username || localStorage.getItem('scrum-username') || 'Someone'
-        const res = await fetch(`${supabaseUrl}/rest/v1/profiles?${storedTeamScope()}&select=id,display_name,function_tags`, { headers })
-        if (!res.ok) throw new Error('Failed to fetch profiles')
-        const allProfiles = await res.json()
-
-        let targetProfiles = []
-        if (effectiveIsTeam && teamNumber) {
-          targetProfiles = []
-        } else {
-          // Regular member: notify all other regular members (non-team accounts)
-          targetProfiles = allProfiles.filter(p => {
-            if (p.display_name === completerName) return false // don't notify self
-            const tags = p.function_tags || []
-            return !tags.includes('Team')
-          })
-        }
-
-        if (targetProfiles.length > 0) {
-          const notifs = targetProfiles.map(p => ({
-            id: String(Date.now()) + Math.random().toString(36).slice(2) + p.id.slice(0, 4),
-            user_id: p.id,
-            type: 'task_completed',
-            title: 'Task Completed',
-            body: `${completerName} completed "${taskTitle}"`,
-          }))
-          await fetch(`${supabaseUrl}/rest/v1/notifications`, {
-            method: 'POST', headers: jsonHeaders, body: JSON.stringify(notifs),
-          })
-          notifs.forEach(n => triggerPush(n))
-        }
-      } catch (notifErr) {
-        console.error('Failed to send completion notifications:', notifErr)
-      }
+      const res = await fetch(`${REST_URL}/rest/v1/tasks?id=eq.${encodeURIComponent(taskId)}`, {
+        method: 'PATCH',
+        headers: restHeaders({ 'Content-Type': 'application/json', Prefer: 'return=representation' }),
+        body: JSON.stringify(completionFields('completed')),
+      })
+      const body = await res.json().catch(() => null)
+      if (!res.ok || !Array.isArray(body) || !body[0]) throw new Error(body?.message || 'Failed to mark task done.')
+      const task = mapTask(body[0])
+      setTasksByTab(prev => {
+        const updated = placeTask(prev, task)
+        syncCache(updated)
+        return updated
+      })
+      setViewTask(prev => (prev && prev.id === taskId ? task : prev))
+      if (task.status === 'completed') addToast(`"${taskTitle}" is complete!`, 'success')
+      else addToast(`Signed off. Still waiting: ${signoffSummary(task)}`, 'success')
     } catch (err) {
       console.error('Failed to mark task done:', err.message)
-      addToast('Failed to mark task done.', 'error')
+      addToast(err.message || 'Failed to mark task done.', 'error')
     }
   }
 
@@ -1404,7 +1384,7 @@ function App() {
     setEditingTask(null)
 
     try {
-      await restUpdate('tasks', `id=eq.${updatedTask.id}`, {
+      const changed = await restUpdateCount('tasks', `id=eq.${updatedTask.id}`, {
         title: updatedTask.title,
         project: updatedTask.project || '',
         description: updatedTask.description || '',
@@ -1423,6 +1403,11 @@ function App() {
           ? { board_id: updatedTask.boardIds[0] }
           : {}),
       })
+      if (changed === 0) {
+        const gone = new Error('This task was moved to the Trash while you were editing it, so the change wasn\'t saved. Restore it from Trash first.')
+        gone.trashed = true
+        throw gone
+      }
       // Only people who weren't already on it get told, so an edit that
       // changes the due date doesn't re-notify the whole list.
       const before = new Set(oldTask?.assignees?.length
@@ -1438,7 +1423,7 @@ function App() {
       if (newLead) notifyLead(newLead, taskLabel(updatedTask))
     } catch (err) {
       console.error('Failed to update task:', err.message)
-      const msg = saveError(err, 'Failed to update task.')
+      const msg = err.trashed ? err.message : saveError(err, 'Failed to update task.')
       setTasksByTab(() => {
         syncCache(prevByTab)
         return prevByTab
@@ -1448,7 +1433,7 @@ function App() {
   }
 
   const handleDeleteTask = async (taskId) => {
-    if (!window.confirm('Are you sure you want to delete this task?')) return
+    if (!window.confirm('Move this task to Trash? You can restore it for 30 days.')) return
 
     // Save for rollback
     const prevTasks = tasksByTab[activeTab] || []
@@ -1464,7 +1449,10 @@ function App() {
     })
 
     try {
-      await restDelete('tasks', `id=eq.${taskId}`)
+      // Into the Trash, not gone: the server stamps who and when, and hides it
+      // from every board until someone restores it (server/taskTrash.js).
+      await restUpdate('tasks', `id=eq.${taskId}`, { deleted_at: new Date().toISOString() })
+      addToast('Moved to Trash. Restore it from Trash on the board for 30 days.', 'success')
     } catch (err) {
       console.error('Failed to delete task:', err.message)
       setTasksByTab(prev => {
@@ -1933,8 +1921,17 @@ function App() {
                 {/* Renaming and removing live with the board you're looking at,
                     rather than as a bin on every row of the sidebar where it's
                     easy to hit by accident. Leads and mentors only. */}
-                {isBoardTab && canEditContent && !tabs.find(t => t.id === activeTab)?.readOnly && (
-                  <div className="flex items-center gap-3 mt-0.5 text-gray-200">
+                {isBoardTab && canEditContent && (
+                  // Narrow enough to wrap under the title on a phone, never wider.
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5 max-w-[10rem] md:max-w-none text-gray-200">
+                    {/* Deleted tasks, restorable for 30 days. On every board and Main. */}
+                    <button
+                      onClick={() => setTrashOpen(true)}
+                      className="flex items-center gap-1 text-[11px] font-semibold text-gray-400 hover:text-gray-200"
+                    >
+                      <Trash2 size={11} /> Trash
+                    </button>
+                    {!tabs.find(t => t.id === activeTab)?.readOnly && (<>
                     <button
                       onClick={() => {
                         const name = window.prompt('Rename this board', currentTabName)
@@ -1950,6 +1947,7 @@ function App() {
                     >
                       Remove board
                     </button>
+                    </>)}
                   </div>
                 )}
               </div>
@@ -2028,6 +2026,7 @@ function App() {
                                   onMarkDone={handleMarkDone}
                                   currentUser={username}
                                   isGuest={isGuest}
+                                  myTags={functionTags || []}
                                 />
                               </div>
                             )}
@@ -2114,6 +2113,19 @@ function App() {
       </div>
       )}
       </ScreenBoundary>
+
+      {trashOpen && (
+        <TaskTrash
+          scope={sessionTeam ? `owner_team=eq.${encodeURIComponent(sessionTeam)}` : 'owner_team=is.null'}
+          boards={tabs.filter(t => !t.type && !t.readOnly)}
+          fallbackBoardId={tabs.find(t => !t.type && !t.readOnly)?.id}
+          myId={user?.id}
+          isLead={hasLeadTag || isLead}
+          onClose={() => setTrashOpen(false)}
+          onRestored={(row) => setTasksByTab(prev => placeTask(prev, mapTask(row)))}
+          onToast={addToast}
+        />
+      )}
 
       {/* Add/Edit Task Modal */}
       {(isModalOpen || editingTask) && (
