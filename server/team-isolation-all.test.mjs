@@ -293,3 +293,49 @@ test("a hub message is its author's to change; the author or their team's leads 
   assert.equal((await as('ben')('PATCH', '/messages?id=eq.hx-ben', { body: { user_id: P.vim.id } })).status, 403)
   assert.equal((await as('vim')('DELETE', '/messages?id=eq.hx-vim')).body.length, 1)
 })
+
+test("a message's sender is the poster's own name, kept on every change; the team's chat is its author's (PM)", async () => {
+  const say = (who, id, body = {}) => as(who)('POST', '/messages', { body: { id, channel: 'all', content: `from ${who}`, ...body }, headers: { Prefer: 'return=representation' } })
+  const get = async (id) => (await as('lead')('GET', `/messages?id=eq.${id}`)).body[0]
+  // Posted under your own name, whatever the body says: team chat and hub chat alike.
+  assert.equal((await say('ben', 'tc-ben', { sender: 'Lena Lead' })).body[0].sender, 'Ben Member')
+  assert.equal((await say('cara', 'tc-cara')).body[0].sender, 'Cara Member')
+  assert.equal((await as('vic')('POST', '/messages', { body: { id: 'hs-vic', channel: 'alliance-hub-1', content: 'hi', sender: 'Lena Lead' }, headers: { Prefer: 'return=representation' } })).body[0].sender, 'Vic Visitor')
+  // Not renamed later, by its author or anyone, nor by an upsert onto it.
+  assert.equal((await as('ben')('PATCH', '/messages?id=eq.tc-ben', { body: { sender: 'Lena Lead' } })).status, 403)
+  assert.equal((await as('vic')('PATCH', '/messages?id=eq.hs-vic', { body: { sender: 'Lena Lead', content: 'x' } })).status, 403)
+  assert.equal((await as('lead')('POST', '/messages', { body: { id: 'tc-ben', channel: 'all', content: 'mine now' }, headers: { Prefer: 'resolution=merge-duplicates' } })).status, 403)
+  assert.equal((await get('tc-ben')).sender, 'Ben Member')
+  assert.equal((await as('ben')('PATCH', '/messages?id=eq.tc-ben', { body: { sender: 'Ben Member', content: 'edited' } })).status, 200, 'its own name is no change')
+  // The team's chat: only the author edits.
+  assert.equal((await as('cara')('PATCH', '/messages?id=eq.tc-ben', { body: { content: 'cara was here' } })).status, 403, 'a teammate')
+  assert.equal((await as('lead')('PATCH', '/messages?id=eq.tc-ben', { body: { content: 'lead edit' } })).status, 403, 'a lead')
+  assert.equal((await get('tc-ben')).content, 'edited')
+  // ...but a teammate may mark it seen, as themselves only (QuickChat's read receipts).
+  assert.equal((await as('cara')('PATCH', '/messages?id=eq.tc-ben', { body: { seen_by: ['Cara Member'] } })).status, 200)
+  assert.equal((await as('lead')('PATCH', '/messages?id=eq.tc-ben', { body: { seen_by: ['Cara Member', 'Lena Lead'] } })).status, 200)
+  assert.equal((await as('cara')('PATCH', '/messages?id=eq.tc-ben', { body: { seen_by: ['Cara Member', 'Lena Lead', 'Zed Stranger'] } })).status, 403, 'not for someone else')
+  assert.equal((await as('cara')('PATCH', '/messages?id=eq.tc-ben', { body: { seen_by: ['Cara Member'] } })).status, 403, 'nor taking anyone off')
+  assert.equal((await as('cara')('PATCH', '/messages?id=eq.tc-ben', { body: { seen_by: ['Cara Member', 'Lena Lead', 'Cara Member'], content: 'sneaky' } })).status, 403, 'nor anything else with it')
+  assert.deepEqual((await get('tc-ben')).seen_by, ['Cara Member', 'Lena Lead'])
+  // Deleting: the author, or the team's lead; not another teammate.
+  assert.deepEqual((await as('cara')('DELETE', '/messages?id=eq.tc-ben')).body, [], 'a teammate')
+  assert.equal((await as('lead')('DELETE', '/messages?id=eq.tc-cara')).body.length, 1, 'a lead')
+  assert.equal((await as('ben')('DELETE', '/messages?id=eq.tc-ben')).body.length, 1, 'the author')
+  // A member clearing old messages (QuickChat) clears only their own.
+  await say('ben', 'tc-old-ben'); await say('cara', 'tc-old-cara')
+  assert.deepEqual((await as('cara')('DELETE', '/messages?id=in.(tc-old-ben,tc-old-cara)')).body.map((m) => m.id), ['tc-old-cara'])
+  assert.ok(await get('tc-old-ben'))
+})
+
+test("an older team-chat message with no user_id is its author's by the name it was posted under", async () => {
+  const { default: pg } = await import('pg')
+  const db = new pg.Client({ host: h.env.PGHOST, port: Number(h.env.PGPORT), user: h.env.PGUSER, database: h.env.PGDATABASE })
+  await db.connect()
+  await db.query('insert into scrum.rows (tbl, id, data) values ($1, $2, $3)', ['messages', 'tc-legacy', { id: 'tc-legacy', channel: 'all', sender: 'Ben Member', content: 'old' }])
+  await db.end()
+  assert.equal((await as('cara')('PATCH', '/messages?id=eq.tc-legacy', { body: { content: 'x' } })).status, 403)
+  assert.equal((await as('ben')('PATCH', '/messages?id=eq.tc-legacy', { body: { content: 'old, edited' } })).status, 200)
+  assert.deepEqual((await as('cara')('DELETE', '/messages?id=eq.tc-legacy')).body, [])
+  assert.equal((await as('ben')('DELETE', '/messages?id=eq.tc-legacy')).body.length, 1)
+})

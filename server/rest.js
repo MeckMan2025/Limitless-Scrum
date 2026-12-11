@@ -30,7 +30,7 @@ import { ANNOUNCEMENT_TABLE, handleAnnouncements } from './announcementRules.js'
 import { guardTasks } from './taskTrash.js'
 import { signoffCaller, stampTask, notifySignoff } from './taskSignoff.js'
 import { NOTIFICATIONS, guardNotifications } from './notificationsRule.js'
-import { teamScoped, callerScope, mayReach, shapeRow, matchRows, teamWriteRefusal, prepareInsert, movesTeam } from './teamScope.js'
+import { teamScoped, callerScope, mayReach, shapeRow, matchRows, teamWriteRefusal, prepareInsert, movesTeam, messageChangeRefusal } from './teamScope.js'
 import { guardSuggestionReview } from './suggestionReview.js'
 import { guardSuggestions } from './suggestionRules.js'
 import { PLAN_TABLE, guardPlans } from './planRules.js'
@@ -159,6 +159,8 @@ export async function handleRest(method, path, query, body, req, claims) {
         }
         const idx = upsert ? upsertTarget(table, rows, row, conflictCols) : -1
         if (scoped && idx >= 0 && (!mayReach(table, rows[idx], scope, 'write') || movesTeam(table, rows[idx], row))) throw otherTeam('That belongs to another team')
+        const notYours = scoped && idx >= 0 && messageChangeRefusal(table, rows[idx], row, scope)
+        if (notYours) throw otherTeam(notYours)
         if (idx >= 0) {
           if (ignore) { out.push(rows[idx]); continue }
           // The row keeps its own id whatever the conflict was matched on.
@@ -214,6 +216,8 @@ export async function handleRest(method, path, query, body, req, claims) {
       const picked = matchRows(table, visible, query, scope)
       const matched = priv ? dm.widenLeave(visible, picked, patch) : picked
       if (scoped && matched.some((r) => movesTeam(table, r, patch))) throw otherTeam("A row can't be moved to another team")
+      const notYours = scoped && matched.map((r) => messageChangeRefusal(table, r, patch, scope)).find(Boolean)
+      if (notYours) throw otherTeam(notYours)
       const out = []
       for (const r of matched) {
         if (priv) {

@@ -7,7 +7,6 @@ import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import NotificationBell from './NotificationBell'
 import { triggerPush } from '../utils/pushHelper'
-import { HOME_TEAM_NUMBER } from '../data/team'
 
 class ChatErrorBoundary extends Component {
   state = { hasError: false }
@@ -199,7 +198,8 @@ function QuickChat({ channel = 'all' }) {
 
     const message = {
       id: (user?.id || 'anon') + ':' + Date.now() + Math.random().toString(36).slice(2),
-      sender: isTeam ? `${teamNumber} ${username}` : `${HOME_TEAM_NUMBER} Limitless Scrum`,
+      // The server stamps it from the profile (teamScope.js senderFor); the same here.
+      sender: isTeam ? `${teamNumber} ${username}` : username,
       content: newMessage.trim(),
       created_at: new Date().toISOString(),
       channel,
@@ -229,7 +229,7 @@ function QuickChat({ channel = 'all' }) {
         const now = Date.now()
         if (now - lastPushTimestamp.current > 30000) {
           lastPushTimestamp.current = now
-          const senderName = isTeam ? `${teamNumber} ${username}` : `${HOME_TEAM_NUMBER} Limitless Scrum`
+          const senderName = message.sender
           const channelLabel = CHANNEL_LABELS[channel] || 'All'
           const truncatedMsg = message.content.length > 80 ? message.content.slice(0, 80) + '...' : message.content
           // Only our own team hears our chat (other teams can't read it).
