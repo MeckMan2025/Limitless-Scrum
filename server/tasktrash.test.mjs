@@ -14,7 +14,7 @@ const SERVER_DIR = dirname(fileURLToPath(import.meta.url))
 const { RealtimeClient } = await import(join(SERVER_DIR, '..', 'node_modules/@supabase/realtime-js/dist/main/index.js'))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-let h, lead, pm, member, team, visitor
+let h, lead, pm, member, team, visitor, teamLead
 const task = (title, extra = {}) => ({
   title, description: 'd', board_id: 'business', sides: ['business', 'software'], assignee: 'Mo Member', assignees: ['Mo Member', 'Pat Lead'],
   lead: 'Pat Lead', status: '50', due_date: '2026-12-20', ...extra,
@@ -42,6 +42,7 @@ before(async () => {
   member = await make('member@example.org', 'Mo Member', 'Programming')
   team = await make('team9082@teams.radical', 'Team Login', 'Team')
   visitor = await make('team1234@teams.radical', 'Visiting Team', 'Team')
+  teamLead = await make('tlead@example.org', 'Tia Teamlead', 'Team Lead')
 })
 after(() => h?.stop())
 
@@ -193,4 +194,17 @@ test('only your own team\'s tasks are trashed, restored or deleted (review N1)',
   assert.equal(((await restore(visitor, t.id)).body || []).length, 0)
   assert.ok((await one(t.id)).deleted_at, 'still in the Trash')
   await restore(lead, t.id)
+})
+
+test('a Team Lead is a lead here too: trash, restore and delete for good (review SF2)', async () => {
+  const mine = await add('Team Lead trashes')
+  const theirs = await add('Co-Founder trashed')
+  assert.equal((await h.rest(teamLead.token, 'PATCH', `/tasks?id=eq.${mine.id}`, { body: { deleted_at: 'now' } })).status, 200)
+  assert.equal((await h.rest(lead.token, 'PATCH', `/tasks?id=eq.${theirs.id}`, { body: { deleted_at: 'now' } })).status, 200)
+  const back = await restore(teamLead, theirs.id)
+  assert.equal(back.status, 200, "restores someone else's")
+  assert.equal(back.body.length, 1)
+  const del = await h.rest(teamLead.token, 'DELETE', `/tasks?id=eq.${mine.id}&deleted_at=not.is.null`)
+  assert.ok([200, 204].includes(del.status), `deletes for good: ${del.status}`)
+  assert.equal((await h.rest(lead.token, 'GET', `/tasks?id=eq.${mine.id}&deleted_at=not.is.null`)).body.length, 0)
 })

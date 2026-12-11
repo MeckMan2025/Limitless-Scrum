@@ -38,6 +38,11 @@ before(async () => {
   await make('pm', 'Pam Manager', ['Project Manager'])
   await make('mem', 'Ann Member', ['Programming'])
   await make('lou', 'Lou Lead', ['CAD'])
+  // Another team's Business Lead: their team is set the way User Management does it.
+  await make('vic', 'Vic Visitor', ['Business Lead'])
+  const moved = await h.rest(P.cof.token, 'PATCH', `/profiles?id=eq.${P.vic.id}`, { body: { team_number: '1234' } })
+  assert.equal(moved.status, 200)
+  assert.equal(moved.body[0].team_number, '1234')
 })
 after(() => h?.stop())
 
@@ -135,4 +140,42 @@ test('notifications: the department leads when it reaches 100%, the people on it
   await markDone('bl', t.id); await markDone('tl', t.id)
   assert.deepEqual(await mine('mem'), ['task_completed'], 'the assignee')
   assert.deepEqual(await mine('lou'), ['task_completed'], 'the task lead')
+})
+
+test("only the task's own team signs it off (review SF1)", async () => {
+  const home = await add({ sides: ['business'] })
+  const r = await markDone('vic', home.id)
+  assert.equal(r.status, 403, "another team's Business Lead can't sign a home task")
+  assert.match(r.body.message, /team/)
+  assert.equal((await row(home.id)).status, 'done')
+  assert.deepEqual((await row(home.id)).done_signoffs, {})
+  const theirs = await add({ sides: ['business'], owner_team: '1234' })
+  assert.equal((await markDone('bl', theirs.id)).status, 403, "a home Business Lead can't sign the visiting team's task")
+  assert.equal((await markDone('vic', theirs.id)).status, 200, 'their own Business Lead can')
+  const done = await row(theirs.id)
+  assert.equal(done.status, 'completed')
+  assert.equal(done.done_signoffs.business.by, 'Vic Visitor')
+  assert.equal((await markDone('bl', home.id)).status, 200, 'and the home lead signs the home task')
+})
+
+test('completed_at is the server\'s, never the client\'s', async () => {
+  const forged = '2020-01-01T00:00:00.000Z'
+  const open = await add({ status: 'todo', completed_at: forged })
+  assert.equal(open.completed_at ?? null, null, 'a new open task has none')
+  await patch('mem', open.id, { completed_at: forged })
+  assert.equal((await row(open.id)).completed_at ?? null, null, 'an edit cannot set it')
+  const before = Date.now()
+  await patch('mem', open.id, { status: 'done', completed_at: forged })
+  const at100 = (await row(open.id)).completed_at
+  assert.ok(Date.parse(at100) >= before - 1000, 'reaching 100% stamps now')
+  await patch('mem', open.id, { title: 'Renamed', completed_at: forged })
+  assert.equal((await row(open.id)).completed_at, at100, 'kept while it stays at 100%')
+  const t = await add({ sides: ['business'] })
+  assert.equal((await markDone('bl', t.id)).status, 200)
+  const doneAt = (await row(t.id)).completed_at
+  assert.notEqual(doneAt, forged, 'Mark Done sends a time; the server picks its own')
+  await patch('mem', t.id, { completed_at: forged })
+  assert.equal((await row(t.id)).completed_at, doneAt, 'a completed task keeps its time')
+  await patch('mem', t.id, { status: '75', completed_at: forged })
+  assert.equal((await row(t.id)).completed_at ?? null, null, 'reopened: none')
 })

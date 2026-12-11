@@ -6,6 +6,8 @@
 // - it's only taken from a PATCH of one task by id (?id=eq.X); any other shape
 //   that would complete a task is refused;
 // - the task must be at 100% (status 'done');
+// - only the task's own team signs: a lead of another team (owner_team; null
+//   is the home team) is refused;
 // - the caller signs every department still waiting that they may sign for,
 //   stamped { by: their profile name, at: now } into done_signoffs; if they may
 //   sign none, it's refused;
@@ -13,8 +15,9 @@
 //   completed_at now; until then it stays at 100%, waiting.
 //
 // And for every write to tasks:
-// - done_signoffs can't be written by hand, and completed_at only rides along
-//   with the 100% column as before;
+// - done_signoffs and completed_at can't be written by hand: completed_at is
+//   stamped here, when a task reaches 100% (as completionFields does) or is
+//   completed, kept while it stays, and cleared when it's open again;
 // - leaving 100% (back to 75%, To Do, ...) clears the sign-offs, and so does
 //   an edit that changes which departments the task involves;
 // - a new task can't start out completed (it lands at 100%, waiting);
@@ -46,7 +49,15 @@ export async function signoffCaller(claims, method, query) {
   // deleted_at=is.null is the Trash's own filter (taskTrash.js), added to every edit.
   const keys = [...query.keys()].filter((k) => !['select', 'columns'].includes(k) && !(k === 'deleted_at' && query.get(k) === 'is.null'))
   const byOneId = method === 'PATCH' && keys.length === 1 && keys[0] === 'id' && /^eq\./.test(query.get('id') || '')
-  return { name: p?.display_name || claims.email || 'Someone', tags: Array.isArray(p?.function_tags) ? p.function_tags : [], signable: byOneId, events: [] }
+  // Their team, as the Trash reads it (taskTrash.js caller): the profile's, or a team login's address.
+  const loginTeam = /^team(\d+)@teams\.radical$/i.exec(claims.email || '')?.[1]
+  return {
+    name: p?.display_name || claims.email || 'Someone',
+    tags: Array.isArray(p?.function_tags) ? p.function_tags : [],
+    team: teamKey(p?.team_number ?? loginTeam),
+    signable: byOneId,
+    events: [],
+  }
 }
 
 // One task row as it will be written (`row` already has the request's fields
@@ -55,16 +66,16 @@ export function stampTask(row, old, who, now) {
   const out = { ...row }
   out.done_signoffs = old?.done_signoffs && typeof old.done_signoffs === 'object' ? { ...old.done_signoffs } : {}
   const wasStatus = old?.status
+  // Never the client's: each branch below says what it is.
+  out.completed_at = old?.completed_at ?? null
 
   // Already completed and staying that way: an ordinary edit.
-  if (old && wasStatus === COMPLETED && out.status === COMPLETED) {
-    out.completed_at = old.completed_at ?? out.completed_at ?? null
-    return out
-  }
+  if (old && wasStatus === COMPLETED && out.status === COMPLETED) return out
 
   // Asking to complete it: a sign-off.
   if (out.status === COMPLETED) {
-    if (!old) { out.status = DONE; out.done_signoffs = {}; return out } // a new task waits at 100%
+    if (!old) { out.status = DONE; out.done_signoffs = {}; out.completed_at = now; return out } // a new task waits at 100%
+    if (teamKey(old.owner_team) !== who.team) throw refusal(403, "Only this team's leads can sign it off")
     if (!who.signable) throw refusal(400, 'Mark one task done at a time, with Mark Done')
     if (wasStatus !== DONE) throw refusal(409, 'Move the task to 100% before marking it done')
     if (!sameDepartments(out, old)) throw refusal(409, 'Save the change to its sides first, then mark it done')
@@ -82,7 +93,6 @@ export function stampTask(row, old, who, now) {
       who.events.push({ type: 'completed', task: out })
     } else {
       out.status = DONE
-      out.completed_at = old.completed_at ?? null
       who.events.push({ type: 'signed', task: out, depts: mine })
     }
     return out
@@ -91,11 +101,12 @@ export function stampTask(row, old, who, now) {
   // Anything else. Reopening, or leaving 100%, starts the sign-off again.
   if (out.status !== DONE) {
     out.done_signoffs = {}
-    if (wasStatus === COMPLETED || out.status !== wasStatus) out.completed_at = null
+    out.completed_at = null
     return out
   }
   // Reaching 100%, or changing which departments are involved while there:
   // every department signs from scratch.
+  if (!old || wasStatus !== DONE) out.completed_at = now
   if (!old || wasStatus !== DONE || !sameDepartments(out, old)) {
     out.done_signoffs = {}
     who.events.push({ type: 'needs', task: out })

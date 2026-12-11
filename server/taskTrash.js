@@ -23,14 +23,13 @@ import { pool, readTable, lockTable, putRow, deleteRow, transaction } from './db
 import { filterRows } from '../src/lib/restQuery.js'
 import { parsePrefer, conflictColumns, upsertTarget } from './restWrite.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
+// The app's own lead list (Team Lead included), shared with sign-off.
+import { LEAD_TAGS } from '../src/lib/taskSignoff.js'
 import { publish } from './realtime.js'
 
 export const TRASH_DAYS = 30
 const DAY = 24 * 60 * 60 * 1000
 
-// Must match LEAD_TAGS in src/hooks/usePermissions.js.
-const LEAD_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
-  'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
 const STAMPS = ['deleted_at', 'deleted_by', 'deleted_by_id']
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
