@@ -317,3 +317,28 @@ test("an upsert can't reach a document by another column (on_conflict=created_at
     body: { id: 'feature_switches', data: { x: 1 } }, headers: { Prefer: 'resolution=merge-duplicates' },
   })).status, 400)
 })
+
+test("the menu order: a lead sets it for everyone; only places for menu items", async () => {
+  const set = (who, change) => save(who, change, 'nav_order')
+  assert.equal((await set(lead, { positions: { calendar: 0, home: 1, boards: 2 } })).status, 201)
+  assert.deepEqual((await read('nav_order')).positions, { calendar: 0, home: 1, boards: 2 }, 'everyone reads it')
+  // A change merges: someone else's places stay.
+  assert.equal((await set(pm, { positions: { messages: 3 } })).status, 201)
+  assert.deepEqual((await read('nav_order')).positions, { calendar: 0, home: 1, boards: 2, messages: 3 })
+  // Not a member's, a guest's or a visiting team's to set.
+  for (const [who, name] of [[member, 'member'], [guest, 'guest'], [visitor, 'visitor'], [finance, 'a role holder']]) {
+    assert.equal((await set(who, { positions: { boards: 0 } })).status, 403, name)
+  }
+  // Nothing else rides along into what every screen reads.
+  for (const bad of [
+    { positions: { home: 'first' } }, { positions: { home: -1 } }, { positions: { home: 1.5 } },
+    { positions: { '<img>': 0 } }, { positions: ['home'] }, { script: 'x' },
+  ]) {
+    const r = await set(lead, bad)
+    assert.equal(r.status, 400, JSON.stringify(bad))
+  }
+  assert.deepEqual((await read('nav_order')).positions, { calendar: 0, home: 1, boards: 2, messages: 3 }, 'unchanged')
+  // Back to the usual order: every place removed.
+  assert.equal((await set(lead, { positions: { calendar: null, home: null, boards: null, messages: null } })).status, 201)
+  assert.deepEqual((await read('nav_order')).positions ?? {}, {})
+})

@@ -24,7 +24,7 @@ import { mergePatch } from './mergePatch'
 //   doc.useStatus()      { loaded, error, retry }: loaded once the server has
 //                        answered on this device; error if it couldn't
 //
-// Used by the feature switches (features.js) and the home screen
+// Used by the feature switches (features.js), the menu order (navOrder.js) and the home screen
 // (homeScreen.js).
 
 const url = import.meta.env.VITE_SUPABASE_URL

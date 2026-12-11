@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { restHeaders } from '../lib/restHeaders'
-import { Settings, Bell, Lock, LayoutGrid, SunMoon, Sun, Moon, Monitor, Pencil } from 'lucide-react'
+import { Settings, Bell, Lock, LayoutGrid, SunMoon, Sun, Moon, Monitor, Pencil, ListOrdered, ArrowUp, ArrowDown } from 'lucide-react'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { usePushNotifications } from '../hooks/usePushNotifications'
@@ -10,6 +10,7 @@ import { usePermissions } from '../hooks/usePermissions'
 import { THEME_CHOICES, useTheme, setThemeChoice } from '../lib/theme'
 import { requestHomeEdit } from '../lib/homeScreen'
 import RoleDescriptionsEditor from './RoleDescriptionsEditor'
+import { NAV_ITEMS, useNavPositions, isCustomOrder, arrange, saveNavOrder, resetNavOrder } from '../lib/navOrder'
 
 export default function SettingsView({ onTabChange }) {
   const { user } = useUser()
@@ -21,6 +22,24 @@ export default function SettingsView({ onTabChange }) {
   // then they show this device's guess, which may be all off.
   const { loaded: featuresLoaded, error: featuresError, retry: retryFeatures } = useFeaturesStatus()
   const [switchError, setSwitchError] = useState('')
+  // The left menu's order, the team's (navOrder.js). RoleSpec is only on a
+  // local build, so it isn't offered on the deployed site.
+  const navPositions = useNavPositions()
+  const navIds = arrange(NAV_ITEMS.filter((i) => i.id !== 'role-spec' || import.meta.env.DEV).map((i) => i.id), navPositions)
+  const navLabel = Object.fromEntries(NAV_ITEMS.map((i) => [i.id, i.label]))
+  const [navError, setNavError] = useState('')
+  const moveNav = (from, to) => {
+    if (to < 0 || to >= navIds.length) return
+    const next = [...navIds]
+    const [id] = next.splice(from, 1)
+    next.splice(to, 0, id)
+    setNavError('')
+    saveNavOrder(next).catch((e) => setNavError(e?.message || 'Could not save the menu order. Try again.'))
+  }
+  const resetNav = () => {
+    setNavError('')
+    resetNavOrder().catch((e) => setNavError(e?.message || 'Could not reset the menu order. Try again.'))
+  }
   const flip = (key) => {
     setSwitchError('')
     setFeature(key, !features[key])?.catch?.((e) => setSwitchError(e?.message || 'Could not save that switch. Try again.'))
@@ -122,6 +141,39 @@ export default function SettingsView({ onTabChange }) {
           >
             Edit home screen
           </button>
+        </section>
+      )}
+
+      {/* ─── Menu order ─── The left menu, for everyone on the team (S5). */}
+      {canSwitch && (
+        <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
+          <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
+            <ListOrdered size={16} className="text-brand-blue-ink" />
+            Menu order
+          </h3>
+          <p className="text-xs text-gray-600 mb-3">The order of the menu down the left side. This changes it for everyone on the team. Items someone can't use stay hidden for them.</p>
+          <ol className="space-y-1" aria-label="Menu order">
+            {navIds.map((id, i) => (
+              <li key={id} className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-gray-50">
+                <span className="w-5 text-xs text-gray-500 tabular-nums">{i + 1}</span>
+                <span className="flex-1 text-sm text-gray-700">{navLabel[id]}</span>
+                <button onClick={() => moveNav(i, i - 1)} disabled={i === 0} aria-label={`Move ${navLabel[id]} up`}
+                  className="p-1 rounded text-gray-600 hover:bg-gray-200 disabled:opacity-30 disabled:hover:bg-transparent">
+                  <ArrowUp size={14} />
+                </button>
+                <button onClick={() => moveNav(i, i + 1)} disabled={i === navIds.length - 1} aria-label={`Move ${navLabel[id]} down`}
+                  className="p-1 rounded text-gray-600 hover:bg-gray-200 disabled:opacity-30 disabled:hover:bg-transparent">
+                  <ArrowDown size={14} />
+                </button>
+              </li>
+            ))}
+          </ol>
+          {navError && <p className="text-xs text-red-600 mt-2" role="alert">{navError}</p>}
+          {isCustomOrder(navPositions) && (
+            <button onClick={resetNav} className="mt-3 text-xs font-semibold text-brand-blue-ink hover:underline">
+              Back to the usual order
+            </button>
+          )}
         </section>
       )}
 

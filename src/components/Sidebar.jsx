@@ -7,6 +7,7 @@ import { useToast } from './ToastProvider'
 import { useFeatures } from '../lib/features'
 import { ChangelogModal } from './ChangelogPopup'
 import { LATEST_VERSION } from '../data/changelog'
+import { NAV_ITEMS, useNavPositions, isCustomOrder, arrange } from '../lib/navOrder'
 import { useMessages } from '../contexts/MessagesContext'
 import { notifyRequestReviewers } from '../utils/requestRouting'
 
@@ -80,6 +81,7 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
   const { addToast } = useToast()
   // Optional features switched off in Settings have no icon here.
   const feat = useFeatures()
+  const navPositions = useNavPositions()
   const { unreadTotal } = useMessages()
   const extraNav = ['home', 'attendance', 'frcScouting', 'calendar', 'logs', 'specialControls'].some(k => feat[k])
   const [newTabName, setNewTabName] = useState('')
@@ -210,39 +212,40 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
             </div>
           )}
 
-          {feat.home && <Item wide={wide} icon={Home} label="Home" iconClass="text-brand-yellow-dark" active={activeTab === 'home'} onClick={() => go('home')} />}
-
-          {navMode !== 'role' && (<>
-            {/* Attendance: members, or a team running the full app. */}
-            {member && feat.attendance && (
-              <Item wide={wide} icon={CalendarCheck} label="Attendance" active={activeTab === 'attendance'} onClick={() => go('attendance')} />
-            )}
-            {/* RoleSpec is local-only for now — import.meta.env.DEV is false
-                in a production build, so it isn't on the deployed site. */}
-            {member && feat.attendance && import.meta.env.DEV && (
-              <Item wide={wide} icon={LineChart} label="RoleSpec" active={activeTab === 'role-spec'} onClick={() => go('role-spec')} />
-            )}
-
-            {/* Messages: direct messages, with how many are unread. */}
-            {/* Not for guests or team logins: they can't send or receive (server/dm.js). */}
-            {feat.messages && !isGuest && !isTeamAccount && (
-              <Item wide={wide} icon={MessageCircle} label="Messages" active={activeTab === 'messages'} onClick={() => go('messages')} badge={unreadTotal} />
-            )}
-
-            {/* Scouting: the FRC Scouting app. Ours only — a visiting team's
-                scouts have their own, and the access rule refuses it anyway. */}
-            {feat.frcScouting && member && (
-              <Item wide={wide} icon={ClipboardList} label="Scouting" active={activeTab === 'frc-scouting'} onClick={() => go('frc-scouting')} />
-            )}
-
-            {/* Open to visiting teams too. */}
-            {feat.calendar && (
-              <Item wide={wide} icon={Calendar} label="Calendar" iconClass="text-brand-yellow-dark" active={activeTab === 'calendar'} onClick={() => go('calendar')} />
-            )}
-
-            {/* Logs holds two pages, so it opens rather than being one. Ours
-                only: a visiting team has no outreach or expenses here. */}
-            {feat.logs && member && (
+          {/* The items, in the order the team's admins chose in Settings
+              (navOrder.js); none chosen: the usual order, with its rules. */}
+          {(() => {
+            const inRole = navMode === 'role'
+            const entries = {
+              home: feat.home && (
+                <Item wide={wide} icon={Home} label="Home" iconClass="text-brand-yellow-dark" active={activeTab === 'home'} onClick={() => go('home')} />
+              ),
+              // Attendance: members, or a team running the full app.
+              attendance: !inRole && member && feat.attendance && (
+                <Item wide={wide} icon={CalendarCheck} label="Attendance" active={activeTab === 'attendance'} onClick={() => go('attendance')} />
+              ),
+              // RoleSpec is local-only for now: import.meta.env.DEV is false
+              // in a production build, so it isn't on the deployed site.
+              'role-spec': !inRole && member && feat.attendance && import.meta.env.DEV && (
+                <Item wide={wide} icon={LineChart} label="RoleSpec" active={activeTab === 'role-spec'} onClick={() => go('role-spec')} />
+              ),
+              // Messages: direct messages, with how many are unread. Not for
+              // guests or team logins: they can't send or receive (server/dm.js).
+              messages: !inRole && feat.messages && !isGuest && !isTeamAccount && (
+                <Item wide={wide} icon={MessageCircle} label="Messages" active={activeTab === 'messages'} onClick={() => go('messages')} badge={unreadTotal} />
+              ),
+              // Scouting: the FRC Scouting app. Ours only: a visiting team's
+              // scouts have their own, and the access rule refuses it anyway.
+              scouting: !inRole && feat.frcScouting && member && (
+                <Item wide={wide} icon={ClipboardList} label="Scouting" active={activeTab === 'frc-scouting'} onClick={() => go('frc-scouting')} />
+              ),
+              // Open to visiting teams too.
+              calendar: !inRole && feat.calendar && (
+                <Item wide={wide} icon={Calendar} label="Calendar" iconClass="text-brand-yellow-dark" active={activeTab === 'calendar'} onClick={() => go('calendar')} />
+              ),
+              // Logs holds two pages, so it opens rather than being one. Ours
+              // only: a visiting team has no outreach or expenses here.
+              logs: !inRole && feat.logs && member && (
               <>
                 <Item
                   wide={wide}
@@ -259,11 +262,10 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
                   </div>
                 )}
               </>
-            )}
-
-            {(feat.home || extraNav || feat.messages) && <Rule />}
-
-            {/* Boards: the list opens under the icon when the rail is wide. */}
+              ),
+              // Boards: the list opens under the icon when the rail is wide.
+              boards: !inRole && (
+                <>
             <Item
                   wide={wide}
               icon={FolderKanban}
@@ -320,16 +322,26 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
                 )}
               </div>
             )}
-          </>)}
-
-          {/* Requests is not a nav item — it's the row under the notification
-              bell, so there's one way in for everyone. */}
-          {(!isTeamAccount || teamFullAccess) && navMode !== 'role' && canViewSpecialControls && feat.specialControls && (
-            <>
-              <Rule />
-              <Item wide={wide} icon={Gamepad2} label="Special Controls" iconClass="text-brand-yellow-dark" active={activeTab === 'special-controls'} onClick={() => go('special-controls')} />
-            </>
-          )}
+                </>
+              ),
+              // Requests is not a nav item: it's the row under the notification
+              // bell, so there's one way in for everyone.
+              'special-controls': (!isTeamAccount || teamFullAccess) && !inRole && canViewSpecialControls && feat.specialControls && (
+                <Item wide={wide} icon={Gamepad2} label="Special Controls" iconClass="text-brand-yellow-dark" active={activeTab === 'special-controls'} onClick={() => go('special-controls')} />
+              ),
+            }
+            // The usual look's dividers: above Boards, and above Special Controls.
+            const ruleBefore = { boards: feat.home || extraNav || feat.messages, 'special-controls': true }
+            const custom = isCustomOrder(navPositions)
+            return arrange(NAV_ITEMS.map((i) => i.id), navPositions)
+              .filter((id) => entries[id])
+              .map((id) => (
+                <div key={id} className="space-y-0.5">
+                  {!custom && ruleBefore[id] && <Rule />}
+                  {entries[id]}
+                </div>
+              ))
+          })()}
         </nav>
 
         {/* Online Now: names need the room, so only when wide. */}
