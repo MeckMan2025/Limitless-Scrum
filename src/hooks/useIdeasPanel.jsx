@@ -29,7 +29,7 @@ export function useIdeasPanel(canReview) {
     const load = async () => {
       try {
         const [sRes, vRes] = await Promise.all([
-          fetch(`${supabaseUrl}/rest/v1/suggestions?${SCOPE}&status=eq.pending&order=created_at.desc&limit=20&select=id,author,text,created_at`, { headers }),
+          fetch(`${supabaseUrl}/rest/v1/suggestions?${SCOPE}&or=(status.is.null,status.eq.pending)&order=created_at.desc&limit=20&select=id,author,text,created_at`, { headers }),
           fetch(`${supabaseUrl}/rest/v1/scouting_schedule?${SCOPE}&id=eq.idea_votes&select=data`, { headers }),
         ])
         if (!active) return

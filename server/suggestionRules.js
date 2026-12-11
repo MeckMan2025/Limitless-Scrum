@@ -12,8 +12,9 @@
 //   by an approver at any time. An edit is stamped edited_at/edited_by here.
 // - author_id is who sent it, from the sign-in. A suggestion from before had
 //   none: its author is then the profile with its name on its team.
-// - A new suggestion starts with no priority and no edit stamps, whatever the
-//   request says. An upsert onto an existing suggestion is checked as an edit.
+// - A new suggestion starts pending (unless it says otherwise, which
+//   suggestionReview.js decides on), with no priority and no edit stamps,
+//   whatever the request says. An upsert onto an existing suggestion is checked as an edit.
 // - Status, reply and deleting are suggestionReview.js's (it runs first); this
 //   is priority and text only. Both check only the rows the caller reaches
 //   (teamScope.js mayReach), so a refusal says nothing about other teams'.
@@ -29,14 +30,16 @@ const STAMPS = ['edited_at', 'edited_by', 'author_id']
 const json = (status, body) => ({ status, body, headers: {} })
 const refuse = (status, message) => json(status, { code: status === 403 ? '42501' : 'PGRST100', message, details: null, hint: null })
 
-async function caller(claims) {
+// Team and roles are teamScope.js's (callerScope), as every guard reads them;
+// only the name, for edited_by and older rows' authors, is looked up here.
+async function caller(claims, scope) {
   const p = (await readTable(pool, 'profiles', new URLSearchParams({ id: `eq.${claims.sub}` })))
     .find((r) => String(r.id) === String(claims.sub)) || null
-  const tags = Array.isArray(p?.function_tags) ? p.function_tags : []
+  const tags = scope?.tags || []
   return {
     id: String(claims.sub),
     name: p?.display_name || claims.email || 'Someone',
-    team: teamKey(p?.team_number),
+    team: scope?.team ?? null,
     approver: tags.includes('Co-Founder') && !isTeamLogin(tags, claims.email),
   }
 }
@@ -83,9 +86,9 @@ export async function guardSuggestions(method, query, body, req, claims) {
   if (method !== 'POST' && method !== 'PATCH' && method !== 'PUT') return null
   const rows = Array.isArray(body) ? body : body && typeof body === 'object' ? [body] : []
   for (const r of rows) for (const k of STAMPS) delete r[k]
-  const me = await caller(claims)
-  const now = new Date().toISOString()
   const scope = await callerScope(claims)
+  const me = await caller(claims, scope)
+  const now = new Date().toISOString()
   const all = (await readTable(pool, 'suggestions')).filter((r) => mayReach('suggestions', r, scope))
 
   if (method === 'POST') {
@@ -101,6 +104,8 @@ export async function guardSuggestions(method, query, body, req, claims) {
         if ('priority' in r && r.priority != null && !me.approver) return refuse(403, 'Only an approver can set a priority')
         if ('priority' in r) { const p = cleanPriority(r.priority); if (typeof p === 'string') return refuse(400, p); r.priority = p }
         r.author_id = me.id
+        // Every new one waits for review: the Ideas panel lists status=pending.
+        if (r.status == null || r.status === '') r.status = 'pending'
       }
     }
     return null
