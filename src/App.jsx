@@ -304,7 +304,7 @@ function getCachedData() {
 // label (data/orgRoles.js), so 'Wiring' announces itself as Electrical.
 const ROLE_EMOJI = {
   'Communications': '📣', 'Finance': '💰', 'Outreach': '🌍', 'Media': '📸',
-  'CAD': '📐', 'Assembly/Building': '🔧', 'Wiring': '🔌', 'Pit Crew': '🧰',
+  'CAD': '📐', 'Assembly/Building': '🔧', 'Wiring': '🔌', 'Manufacturing': '🏭', 'Pit Crew': '🧰',
   'Programming': '⌨️', 'Scouting': '🔍',
   'Driver': '🎮', 'Operator': '🕹️', 'Drive Coach': '📋', 'Human Player': '🙌', 'Technician': '🛠️',
   'Safety Captain': '🦺',

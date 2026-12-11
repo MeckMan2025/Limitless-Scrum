@@ -238,6 +238,21 @@ export const ROLE_GUIDE = [
         ],
       },
       {
+        name: 'Manufacturing',
+        summary: "Makes the robot's parts from the CAD drawings.",
+        objectives: [
+          'Cut, drill, machine and 3D print parts to the drawings.',
+          'Check parts against the drawings before they go to assembly.',
+          'Keep stock, tools and machines ready, and follow the shop safety rules.',
+          'Tell CAD when a part is hard to make, so the design can change.',
+        ],
+        sources: [
+          'CAD drawings and the parts list',
+          'The Mechanical Lead and assembly',
+          'The Safety Captain and shop rules',
+        ],
+      },
+      {
         name: 'Pit Crew',
         summary: 'Keeps the robot ready to play between matches at competitions.',
         objectives: [

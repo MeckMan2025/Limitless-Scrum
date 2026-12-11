@@ -41,6 +41,7 @@ const TAG_SIDE = {
   'Scouting': 'blue',
   'Programming Lead': 'blue',
   'Pit Crew': 'blue',
+  'Manufacturing': 'blue',
   'Media': 'orange',
   'Driver': 'blue',
   'Operator': 'blue',
