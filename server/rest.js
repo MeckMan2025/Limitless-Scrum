@@ -109,6 +109,7 @@ export async function handleRest(method, path, query, body, req, claims) {
   if (method === 'POST') {
     if (priv) { try { dm.checkWrite('POST', prefer) } catch (e) { return refused(e).pgrst } }
     const incoming = Array.isArray(body) ? body : (body && typeof body === 'object' ? [body] : [])
+    if (priv) { try { await dm.checkSend(incoming, claims) } catch (e) { return refused(e).pgrst } }
     const { ignore, upsert } = pref
     const conflictCols = conflictColumns(query)
     const now = new Date().toISOString()
@@ -155,6 +156,7 @@ export async function handleRest(method, path, query, body, req, claims) {
       return out
     }).catch(refused)
     if (written instanceof Error) return written.pgrst
+    if (priv) dm.noteSent(claims, written.length)
     publish(changes)
     if (!wantRows && !single) return json(201, undefined)
     return finish(written, 201)
