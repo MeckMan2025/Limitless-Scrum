@@ -4,6 +4,9 @@
 // - A task's departments are its sides (business, hardware, software). A task
 //   with no sides belongs to its board's department (business, technical,
 //   programming boards). Otherwise it has none.
+// - Presentation has no board (so it is never a side). A task given to the
+//   Presentation team (assignee or assignees __team_presentation__) involves
+//   it as well, whatever else it involves.
 // - Only that department's Lead or Co-Lead (orgRoles DEPARTMENTS leadTag /
 //   coLeadTag) signs for it. Senior leads (Co-Founder, Mentor, Coach, Team
 //   Lead) do not stand in. One person holding both departments' tags signs both.
@@ -11,33 +14,39 @@
 //
 // Shared by the app (what to show) and the server (what to allow:
 // server/taskSignoff.js), so the two can't disagree. No imports but the role
-// catalog, so Node can load it as it is.
+// catalog and the lead list, so Node can load it as it is.
 
 import { DEPARTMENTS } from '../data/orgRoles.js'
+import { LEAD_TAGS } from './leadTags.js'
 
 // The board each department works out of (taskTeams.js BOARD_OF).
 const BOARD_OF = { business: 'business', hardware: 'technical', software: 'programming' }
 const DEPT_OF_BOARD = Object.fromEntries(Object.entries(BOARD_OF).map(([k, b]) => [b, k]))
 // What tasks call each side (taskTeams.js TASK_LABEL).
-const LABEL = { business: 'Business', hardware: 'Technical', software: 'Software' }
+const LABEL = { business: 'Business', hardware: 'Technical', software: 'Software', presentation: 'Presentation' }
+// Departments with no board: they sign when the task is given to their team
+// (taskTeams.js TEAM_ASSIGNEES value __team_<key>__).
+const BOARDLESS = ['presentation']
 
 // The key for "no department: any lead".
 export const ANY_LEAD = 'lead'
 
-// Must match LEAD_TAGS in src/hooks/usePermissions.js.
-export const LEAD_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead',
-  'Programming Lead', 'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
+// The lead list is shared (leadTags.js); still exported here for older importers.
+export { LEAD_TAGS }
 
-const SIGNERS = Object.fromEntries(DEPARTMENTS.filter(d => BOARD_OF[d.key]).map(d => [d.key, [d.leadTag, d.coLeadTag].filter(Boolean)]))
+const SIGNERS = Object.fromEntries(DEPARTMENTS.filter(d => BOARD_OF[d.key] || BOARDLESS.includes(d.key)).map(d => [d.key, [d.leadTag, d.coLeadTag].filter(Boolean)]))
 
 // The department keys a task (a database row, or the app's mapped task) needs
 // signed. [ANY_LEAD] when it has none.
 export function departmentsOf(task) {
+  const assigned = [task?.assignee, ...(Array.isArray(task?.assignees) ? task.assignees : [])]
+  const teams = BOARDLESS.filter(k => SIGNERS[k] && assigned.includes(`__team_${k}__`))
   const sides = (task?.sides || []).filter(s => SIGNERS[s])
-  if (sides.length) return [...new Set(sides)]
+  if (sides.length) return [...new Set([...sides, ...teams])]
   const board = task?.board_id ?? task?.boardId
   const d = DEPT_OF_BOARD[board]
-  return d ? [d] : [ANY_LEAD]
+  if (d) return [...new Set([d, ...teams])]
+  return teams.length ? teams : [ANY_LEAD]
 }
 
 export const departmentLabel = (key) => (key === ANY_LEAD ? 'A lead' : LABEL[key] || key)

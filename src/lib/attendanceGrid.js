@@ -42,7 +42,7 @@ export function patchForCode(code, record) {
 export const SUBTEAMS = [
   { key: 'all', label: 'Everyone', tags: null },
   { key: 'leadership', label: 'Leadership', tags: ['Co-Founder', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
-    'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead'] },
+    'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead', 'Presentation Lead', 'Co-Presentation Lead'] },
   ...DEPARTMENTS.map(d => ({ key: d.key, label: d.label, tags: [d.leadTag, d.coLeadTag, ...d.roles.map(r => r.tag)] })),
   { key: 'drive', label: 'Drive Team', tags: DRIVE_TEAM_ROLES.map(r => r.tag) },
 ]

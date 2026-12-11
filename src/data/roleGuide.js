@@ -257,6 +257,32 @@ export const ROLE_GUIDE = [
     ],
   },
   {
+    category: 'Presentation',
+    roles: [
+      {
+        name: 'Presentation Lead',
+        summary: "Leads the presentation team: the team's judged presentations, award interviews and pitch.",
+        objectives: [
+          'Plan what the team presents for each award and event, and who presents it.',
+          'Run practice sessions and give feedback before judging.',
+          'Gather the facts, photos and numbers presentations need from every department.',
+          'Make sure presenters are ready and on time for judging slots.',
+        ],
+        sources: ['FIRST award descriptions and judging guidance', 'The Business Lead and the Impact submission', 'Coaches and mentors', 'Every department, for what the team built and did'],
+      },
+      {
+        name: 'Presentation Member',
+        summary: "Writes and gives the team's presentations: to judges, at events and to sponsors.",
+        objectives: [
+          'Learn the team story, the robot and the season well enough to answer questions.',
+          'Help write and rehearse presentations and interview answers.',
+          'Present at judging, events and sponsor meetings.',
+        ],
+        sources: ['The Presentation Lead', 'Department leads, about the robot and outreach', 'Past presentations and judges\' feedback'],
+      },
+    ],
+  },
+  {
     category: 'Shared Roles',
     roles: [
       {
