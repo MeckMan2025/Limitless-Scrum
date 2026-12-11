@@ -17,7 +17,9 @@ import { newUnknownRoles, unknownMessage } from '../src/lib/roleCatalog.js'
 export const ADMIN_TAGS = [
   'Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead',
   'Programming Lead', 'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead',
-  'Presentation Lead', 'Co-Presentation Lead',
+  // The Presentation Lead has a Business co-lead's powers (Presentation is
+  // under Business); a Co-Presentation Lead is a member with that title.
+  'Presentation Lead',
 ]
 // Must match SENIOR_TAGS in src/hooks/usePermissions.js.
 export const SENIOR_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead']

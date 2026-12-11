@@ -33,7 +33,7 @@ const hasTag = (p, tag) => (p.function_tags || []).some(t => t === tag)
 // Pink "top" border = leadership, derived from the actual role tags so every
 // leader is highlighted consistently (the authority_tier field is unreliable).
 const LEADERSHIP_TAGS_FOR_BORDER = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
-  'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead', 'Presentation Lead', 'Co-Presentation Lead']
+  'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead', 'Presentation Lead']
 function deriveTier(p) {
   const tags = p.function_tags || []
   if (tags.some(t => LEADERSHIP_TAGS_FOR_BORDER.includes(t))) return 'top'
@@ -433,7 +433,7 @@ function OrgChart({ onViewProfile }) {
               {/* The student team captain, over all of it */}
               <TeamLeadBox people={teamLeads} onClick={handleCardClick} />
 
-              {/* Equal departments: Business (orange) · Mechanical (blue) · Software (green) · Presentation (teal) */}
+              {/* Departments: Business (orange) · Technical (blue) · Software (green) · Presentation (teal, part of Business) */}
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
                 {departments.map(dept => (
                   <Department
