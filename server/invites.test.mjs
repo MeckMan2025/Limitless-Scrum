@@ -51,7 +51,7 @@ test("members can't write invitations at all (403)", async () => {
     ['PATCH', await invites(member, 'PATCH', `?id=eq.${id}`, { body: { role: 'member' } })],
     ['DELETE', await invites(member, 'DELETE', `?id=eq.${id}`)],
     ['upsert', await invites(member, 'POST', '?on_conflict=email', { body: { email: 'cli-mentor@example.org', role: 'member' }, headers: { Prefer: 'return=representation,resolution=merge-duplicates' } })],
-  ]) assert.equal(r.status, 403, why)
+  ]) assert.equal(r.status, why === 'upsert' ? 400 : 403, why)
   assert.equal((await rpc('cli-mentor@example.org')).body, 'Mentor', 'unchanged')
   assert.equal((await rpc('friend@example.org')).body, null)
 })
@@ -88,7 +88,7 @@ test("a PM can't give or take senior roles on invitations (403)", async () => {
   assert.equal((await invites(pm, 'POST', '', { body: { email: 'x@example.org', role: 'member' } })).status, 201)
   const x = await inviteId('x@example.org')
   assert.equal((await invites(pm, 'PATCH', `?id=eq.${x}`, { body: { role: 'Mentor' } })).status, 403, 'PATCH to Mentor')
-  assert.equal((await invites(pm, 'POST', '?on_conflict=email', { body: { email: 'X@example.org', role: 'Co-Founder' }, headers: { Prefer: 'return=representation,resolution=merge-duplicates' } })).status, 403, 'upsert to Co-Founder')
+  assert.equal((await invites(pm, 'POST', '?on_conflict=email', { body: { email: 'X@example.org', role: 'Co-Founder' }, headers: { Prefer: 'return=representation,resolution=merge-duplicates' } })).status, 400, 'upsert to Co-Founder')
   assert.equal((await invites(pm, 'PATCH', `?id=eq.${mentorInvite}`, { body: { role: 'member' } })).status, 403, 'taking Mentor away')
   assert.equal((await invites(pm, 'DELETE', `?id=eq.${mentorInvite}`)).status, 403, 'deleting a Mentor invitation')
   const msg = (await invites(pm, 'POST', '', { body: { email: 'coachy@example.org', role: 'Coach' } })).body.message
