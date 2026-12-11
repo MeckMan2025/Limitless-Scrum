@@ -113,6 +113,7 @@ before(async () => {
   assert.equal((await as('lead')('PATCH', `/profiles?id=eq.${U.nobody.id}`, { authority_tier: null })).status, 200, 'nobody: no access level')
   await account('far', 'Far Member', 'teammate', '1234')
   await account('coach', 'Far Coach', 'teammate', '1234')
+  await account('boss', 'Bo Boss', 'Co-Founder')
   // A visiting team's full-access controller is an admin of their own team.
   assert.equal((await as('lead')('POST', '/team_accounts', { user_id: U.coach.id, team_number: '1234', full_access: true })).status, 201)
 })
@@ -230,6 +231,103 @@ test('no votes on a closed or expired poll; leads close, reopen and delete', asy
   const del = await as('lead')('DELETE', `/polls?id=eq.${poll.id}`)
   assert.equal(del.body.length, 1)
   assert.equal((await as('lead')('GET', `/poll_votes?poll_id=eq.${poll.id}`)).body.length, 0, 'its votes went with it')
+})
+
+test('the pizza poll is tracked: names are shown, as before', async () => {
+  const pizza = (await as('ana')('GET', '/polls?select=*')).body.find((p) => p.question === 'Should Franz buy Caleb a Pizza?')
+  assert.ok(!pizza.anonymous)
+})
+
+test('anonymous polls never give back a voter: not to admins, not by filter, not over realtime', async () => {
+  const made = await newPoll('lead', { question: 'Secret?', options: ['Up', 'Down'], anonymous: true })
+  assert.equal(made.status, 201)
+  const anon = made.body[0]
+  assert.equal(anon.anonymous, true)
+  const tracked = (await newPoll('lead', { question: 'Open?', options: ['a', 'b'] })).body[0]
+  assert.equal(tracked.anonymous, false, 'tracked unless asked')
+
+  const listen = (who) => {
+    const c = new RealtimeClient(`ws://127.0.0.1:${appPort}/scrum/api/realtime/v1`, { params: { apikey: 'anon' } })
+    c.setAuth(U[who].token)
+    const seen = []
+    c.channel(`anon-${who}`).on('postgres_changes', { event: '*', schema: 'public', table: 'poll_votes' }, (p) => seen.push(p)).subscribe()
+    return { c, seen }
+  }
+  const ears = listen('boss')
+  await sleep(800)
+  const a = await as('ana')('POST', '/poll_votes', { poll_id: anon.id, option: 'Up' })
+  assert.equal(a.status, 201)
+  assert.equal(a.body[0].voter_name, undefined, 'not even your own name comes back')
+  assert.equal(a.body[0].user_id, U.ana.id, 'your own vote is marked yours')
+  assert.ok(!a.body[0].id.includes(U.ana.id), "the vote's id names nobody")
+  assert.equal((await as('ben')('POST', '/poll_votes', { poll_id: anon.id, option: 'Down' })).status, 201)
+  assert.equal((await as('ana')('POST', '/poll_votes', { poll_id: anon.id, option: 'Down' })).status, 201, 'Ana changes hers')
+  await sleep(600)
+  ears.c.disconnect()
+  assert.ok(ears.seen.length >= 3, 'realtime still says something changed')
+  const said = JSON.stringify(ears.seen)
+  for (const leak of [U.ana.id, U.ben.id, 'Ana Member', 'Ben Member']) assert.ok(!said.includes(leak), `realtime leaks ${leak}`)
+
+  for (const who of ['lead', 'boss', 'ana', 'ben']) {
+    const rows = (await as(who)('GET', `/poll_votes?poll_id=eq.${anon.id}`)).body
+    assert.equal(rows.length, 2, `${who}: one vote each`)
+    assert.deepEqual(rows.map((v) => v.option).sort(), ['Down', 'Down'], `${who}: the counts`)
+    for (const v of rows) {
+      assert.equal(v.voter_name, undefined, `${who} sees no names`)
+      if (v.user_id !== undefined) assert.equal(v.user_id, U[who].id, `${who} sees only their own user_id`)
+    }
+    const text = JSON.stringify(rows)
+    for (const other of ['ana', 'ben'].filter((k) => k !== who)) assert.ok(!text.includes(U[other].id), `${who} gets no trace of ${other}`)
+  }
+  // Filters run on what you may see: they can't single anyone out.
+  for (const q of [`user_id=eq.${U.ana.id}`, 'voter_name=eq.Ana%20Member', `or=(user_id.eq.${U.ben.id})`, 'voter_name=like.*Ben*']) {
+    assert.equal((await as('boss')('GET', `/poll_votes?poll_id=eq.${anon.id}&${q}`)).body.length, 0, q)
+  }
+  // Taking yours back still works, by the id you were given.
+  const mine = (await as('ana')('GET', `/poll_votes?poll_id=eq.${anon.id}`)).body.find((v) => v.user_id === U.ana.id)
+  assert.equal((await as('ana')('DELETE', `/poll_votes?id=eq.${mine.id}`)).body.length, 1)
+  assert.equal((await as('ben')('DELETE', `/poll_votes?id=eq.${mine.id}`)).status, 200, 'nobody else can (nothing matched)')
+  assert.equal((await as('lead')('GET', `/poll_votes?poll_id=eq.${anon.id}`)).body.length, 1)
+  // Fixed once posted, both ways.
+  assert.equal((await as('lead')('PATCH', `/polls?id=eq.${anon.id}`, { anonymous: false })).status, 400)
+  assert.equal((await as('lead')('PATCH', `/polls?id=eq.${tracked.id}`, { anonymous: true })).status, 400)
+  assert.equal((await as('lead')('GET', `/polls?id=eq.${anon.id}`)).body[0].anonymous, true)
+  await as('lead')('DELETE', `/polls?id=in.(${anon.id},${tracked.id})`)
+})
+
+test('the poster or an admin edits a poll; votes on a changed or removed option are cleared, none moves', async () => {
+  const p = (await newPoll('lead', { question: 'Colour?', options: ['Red', 'Blue', 'Green'] })).body[0]
+  assert.equal(p.created_by_id, U.lead.id)
+  for (const [who, option] of [['ana', 'Red'], ['ben', 'Blue'], ['boss', 'Green']]) {
+    assert.equal((await as(who)('POST', '/poll_votes', { poll_id: p.id, option })).status, 201)
+  }
+  assert.equal((await as('ana')('PATCH', `/polls?id=eq.${p.id}`, { question: 'Mine now' })).status, 403, 'a member cannot edit')
+  assert.equal((await as('ana')('DELETE', `/polls?id=eq.${p.id}`)).status, 403, 'or delete')
+  assert.equal((await as('far')('PATCH', `/polls?id=eq.${p.id}`, { question: 'x' })).body?.length ?? 0, 0, 'another team reaches nothing')
+
+  // Reordered, Green removed: Red and Blue keep their votes, Green's goes.
+  const e1 = await as('boss')('PATCH', `/polls?id=eq.${p.id}`, { question: 'Favourite colour?', options: ['Blue', 'Red', 'Purple'] })
+  assert.equal(e1.status, 200, 'another admin edits')
+  assert.ok(e1.body[0].edited_at, 'marked edited')
+  const votes = async () => Object.fromEntries((await as('lead')('GET', `/poll_votes?poll_id=eq.${p.id}`)).body.map((v) => [v.voter_name, v.option]))
+  assert.deepEqual(await votes(), { 'Ana Member': 'Red', 'Ben Member': 'Blue' })
+  // A renamed option is a changed one: its votes are cleared, not carried to the new text.
+  const e2 = await as('lead')('PATCH', `/polls?id=eq.${p.id}`, { options: ['Blue', 'Crimson', 'Purple'] })
+  assert.equal(e2.status, 200)
+  assert.deepEqual(await votes(), { 'Ben Member': 'Blue' })
+  // Closing isn't an edit.
+  const closed = await as('lead')('PATCH', `/polls?id=eq.${p.id}`, { closed: true })
+  assert.equal(closed.body[0].edited_at, e2.body[0].edited_at)
+
+  // The poster, no longer an admin, still edits their own poll, and only that.
+  const bossPoll = (await newPoll('boss', { question: "Boss's", options: ['x', 'y'] })).body[0]
+  assert.equal((await as('boss')('PATCH', `/profiles?id=eq.${U.lead.id}`, { function_tags: [] })).status, 200)
+  assert.equal((await as('lead')('PATCH', `/polls?id=eq.${p.id}`, { question: 'Still mine' })).status, 200, 'the poster')
+  assert.equal((await as('lead')('PATCH', `/polls?id=eq.${bossPoll.id}`, { question: 'Not mine' })).status, 403, "not someone else's")
+  assert.equal((await as('lead')('POST', '/polls', { question: 'New?', options: ['a', 'b'] })).status, 403, 'and makes no new ones')
+  assert.equal((await as('lead')('DELETE', `/polls?id=eq.${p.id}`)).body.length, 1, 'the poster deletes their own')
+  assert.equal((await as('boss')('PATCH', `/profiles?id=eq.${U.lead.id}`, { function_tags: ['Project Manager'] })).status, 200)
+  await as('boss')('DELETE', `/polls?id=eq.${bossPoll.id}`)
 })
 
 test('the seed runs once ever: deleting the pizza poll and restarting does not bring it back', async () => {
