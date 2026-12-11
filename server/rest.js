@@ -173,7 +173,8 @@ export async function handleRest(method, path, query, body, req, claims) {
             throw e
           }
         }
-        await putRow(db, table, row)
+        // A group message can arrive hidden from those who left (dm.js): stored with it.
+        await putRow(db, table, priv ? dm.toStore(row) : row)
         changes.push({ table, type: 'INSERT', record: row })
         if (upsert || UNIQUE[table]) rows.push(row)
         out.push(row)
@@ -196,7 +197,9 @@ export async function handleRest(method, path, query, body, req, claims) {
     const tw = table === 'tasks' ? await signoffCaller(claims, method, query) : null
     const updated = await transaction(async (db) => {
       await lockTable(db, table)
-      const matched = filterRows(await tableRows(db), query)
+      const visible = await tableRows(db)
+      // Leaving a group leaves all of it, whichever of its messages were named.
+      const matched = priv ? dm.widenLeave(visible, filterRows(visible, query), patch) : filterRows(visible, query)
       if (scoped && matched.some((r) => movesTeam(table, r, patch))) throw otherTeam("A row can't be moved to another team")
       const out = []
       for (const r of matched) {

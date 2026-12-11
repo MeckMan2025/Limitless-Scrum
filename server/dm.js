@@ -22,6 +22,24 @@
 //   delete   only by the sender, and for both people.
 //   live     a change goes only to the sockets of its sender and recipient.
 //
+// Group conversations: a message to several people is ONE row in a group,
+// { conversation_id, members } (members: every account in it, the sender
+// included, sorted), with recipient_id empty. Both are fixed when the first
+// message creates the group, and every later message copies them.
+//
+//   read     every member, until they leave.
+//   insert   the first message names members (2 to MAX_SEND - 1 others, each
+//            once, on your team, able to receive); a later one names the
+//            conversation_id, and only a member who hasn't left may post.
+//   update   read_at from a member means "I've read it": the server stamps
+//            read_by[that member] = now. Nothing else changes, by anyone.
+//   hide     { hidden: true } on any message of a group is "leave": the whole
+//            conversation is hidden from you, and every message posted after
+//            arrives hidden from you too, so you stop getting it at once.
+//            The others carry on, untold. Once every member has left, the
+//            messages are deleted.
+//   live     a group's changes go only to its members who haven't left.
+//
 // A refused write is answered the way PostgREST would: 400 23514 for input
 // that breaks a rule of the table, 403 42501 for a write you are not allowed.
 //
@@ -31,6 +49,7 @@
 // handed to rest.js and realtime.js hold it under a symbol (HIDDEN), which no
 // filter can name and JSON does not print, and toStore() puts it back in.
 
+import { randomUUID } from 'node:crypto'
 import { pool, readTable } from './db.js'
 import { parsePrefer } from './restWrite.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
@@ -43,7 +62,7 @@ export const MAX_BODY = 2000
 export const MAX_SEND = 50
 export const RATE_LIMIT = 120
 export const RATE_WINDOW_MS = 60_000
-const FIELDS = ['id', 'sender_id', 'recipient_id', 'body', 'created_at', 'read_at']
+const FIELDS = ['id', 'sender_id', 'recipient_id', 'body', 'created_at', 'read_at', 'conversation_id', 'members', 'read_by']
 
 export const isPrivate = (table) => table === DM_TABLE
 
@@ -79,13 +98,19 @@ export const toStore = (row) => {
 // True once everyone the message belongs to has hidden it: delete it instead.
 export const hiddenForAll = (row) => {
   const hidden = hiddenFor(row)
+  if (isGroup(row)) return row.members.every((m) => hidden.includes(String(m)))
   return hidden.includes(String(row.sender_id)) && hidden.includes(String(row.recipient_id))
 }
+
+// A message in a group conversation (not one person to another).
+export const isGroup = (row) => !!row?.conversation_id && Array.isArray(row?.members)
 
 // May this signed-in person see this message (live or by reading)?
 export function canSee(claims, row) {
   const id = me(claims)
-  return !!id && !!row && (String(row.sender_id) === id || String(row.recipient_id) === id) && !hiddenFor(row).includes(id)
+  if (!id || !row || hiddenFor(row).includes(id)) return false
+  if (isGroup(row)) return row.members.map(String).includes(id)
+  return String(row.sender_id) === id || String(row.recipient_id) === id
 }
 
 // Every message the caller is part of. Narrowed in PostgreSQL, so nobody
@@ -94,7 +119,7 @@ export async function visibleRows(db, claims) {
   const id = me(claims)
   if (!id) return []
   const { rows } = await db.query(
-    `select data from rows where tbl = $1 and (data->>'sender_id' = $2 or data->>'recipient_id' = $2)`,
+    `select data from rows where tbl = $1 and (data->>'sender_id' = $2 or data->>'recipient_id' = $2 or data->'members' ? $2)`,
     [DM_TABLE, id],
   )
   return rows.map((r) => fromStore(r.data)).filter((r) => !hiddenFor(r).includes(id))
@@ -114,7 +139,10 @@ export async function checkSend(rows, claims, now = Date.now()) {
   const teamLogin = /^team\d+@teams\.radical$/i.test(String(claims?.email || ''))
   if (teamLogin || !canReceive(profile)) throw forbidden('Guests and team logins cannot send messages')
   if (rows.length > MAX_SEND) throw invalid(`One send can reach at most ${MAX_SEND} people`)
-  const to = rows.map((r) => String(r?.recipient_id ?? '').trim())
+  // Each person, or each group, once per send.
+  const to = rows.map((r) => (r?.conversation_id != null ? `c:${String(r.conversation_id).trim()}`
+    : Array.isArray(r?.members) ? `m:${r.members.map(String).sort().join(',')}`
+      : String(r?.recipient_id ?? '').trim()))
   if (new Set(to).size !== to.length) throw invalid('Each person can be sent a message only once per send')
   if (recent(id, now).length + rows.length > RATE_LIMIT) {
     throw refuse(429, '53400', `That's more than ${RATE_LIMIT} messages a minute. Wait a moment and send again.`)
@@ -152,6 +180,7 @@ export async function newMessage(db, input, claims, now) {
   const body = typeof input?.body === 'string' ? input.body.trim() : ''
   if (!body) throw invalid('A message needs some text')
   if (body.length > MAX_BODY) throw invalid(`A message can be at most ${MAX_BODY} characters`)
+  if (input?.conversation_id != null || input?.members != null) return groupMessage(db, input, sender, body, now)
   if (!recipient) throw invalid('A message needs a recipient')
   if (recipient === sender) throw invalid('You cannot send a message to yourself')
 
@@ -170,6 +199,52 @@ export async function newMessage(db, input, claims, now) {
   return { id, sender_id: sender, recipient_id: recipient, body, created_at: now, read_at: null }
 }
 
+// One message in a group: the first creates it, later ones join the thread.
+async function groupMessage(db, input, sender, body, now) {
+  const cid = input?.conversation_id != null ? String(input.conversation_id).trim() : ''
+  const id = input?.id != null && String(input.id).trim() ? String(input.id).trim() : null
+  const existing = cid
+    ? (await db.query(`select data from rows where tbl = $1 and data->>'conversation_id' = $2`, [DM_TABLE, cid])).rows.map((r) => fromStore(r.data))
+    : []
+  if (existing.length) {
+    // Members and the conversation are fixed: copied, whatever the request says.
+    const members = existing[0].members.map(String)
+    if (!members.includes(sender)) throw forbidden('You are not in this conversation')
+    const left = [...new Set(existing.flatMap(hiddenFor))]
+    if (left.includes(sender)) throw forbidden('You left this conversation')
+    const row = { id, sender_id: sender, recipient_id: null, conversation_id: cid, members, body, created_at: now, read_at: null, read_by: {} }
+    if (left.length) row[HIDDEN] = left // those who left don't get it
+    return row
+  }
+  if (!Array.isArray(input?.members)) throw invalid(cid ? 'That conversation does not exist' : 'A group needs its members')
+  const others = [...new Set(input.members.map((m) => String(m ?? '').trim()).filter(Boolean))].filter((m) => m !== sender)
+  if (others.length < 2) throw invalid('A group needs at least two other people. Message one person directly instead.')
+  if (others.length + 1 > MAX_SEND) throw invalid(`A group can have at most ${MAX_SEND} people`)
+  const profiles = await readTable(db, 'profiles')
+  const profileOf = (pid) => profiles.find((p) => String(p.id) === pid)
+  const teamOf = (pid) => teamKey(profileOf(pid)?.team_number)
+  const { rows: known } = await db.query('select id from auth_users where id = any($1::text[])', [others])
+  const real = new Set(known.map((r) => String(r.id)))
+  for (const o of others) {
+    if (!real.has(o) || teamOf(o) !== teamOf(sender)) throw invalid('One of those people does not exist')
+    if (!canReceive(profileOf(o))) throw invalid('One of those people cannot receive messages')
+  }
+  return {
+    id, sender_id: sender, recipient_id: null, conversation_id: cid || randomUUID(),
+    members: [sender, ...others].sort(), body, created_at: now, read_at: null, read_by: {},
+  }
+}
+
+// When someone leaves a group, they leave all of it: every message of each
+// group among `matched` that they can see, not just the ones the filter named.
+export function widenLeave(all, matched, patch) {
+  if (!patch || patch.hidden !== true) return matched
+  const groups = new Set(matched.filter(isGroup).map((r) => String(r.conversation_id)))
+  if (!groups.size) return matched
+  const ids = new Set(matched.map((r) => String(r.id)))
+  return [...matched, ...all.filter((r) => isGroup(r) && groups.has(String(r.conversation_id)) && !ids.has(String(r.id)))]
+}
+
 // The row after the caller's PATCH, or a refusal. Only the recipient, only
 // read_at; the server's clock decides when.
 export function updatedMessage(row, patch, claims, now) {
@@ -184,6 +259,14 @@ export function updatedMessage(row, patch, claims, now) {
     return hidden
   }
   if (keys.some((k) => k !== 'read_at')) throw forbidden('Only read_at can be changed on a direct message')
+  if (isGroup(row)) {
+    // A member's own read stamp, nobody else's; the sender's own message needs none.
+    const who = me(claims)
+    if (String(row.sender_id) === who || row.read_by?.[who]) return row
+    const read = pick({ ...row, read_by: { ...(row.read_by || {}), [who]: now } })
+    if (hiddenFor(row).length) read[HIDDEN] = hiddenFor(row)
+    return read
+  }
   if (String(row.recipient_id) !== me(claims)) throw forbidden('Only the recipient can mark a message read')
   if (row.read_at) return row
   const read = pick({ ...row, read_at: now })
