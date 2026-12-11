@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../supabase'
 import { restHeaders } from './restHeaders'
 import { mergePatch } from './mergePatch'
-import { storedDocId } from './teamScope'
+import { storedDocId, TEAM_CHANGED } from './teamScope'
 import { channelName } from './realtimeChannel'
 
 // A small settings document that belongs to the whole team: one row in
@@ -35,14 +35,18 @@ export function teamDoc(docId, cacheKey) {
   const listeners = new Set()
   let status = { loaded: false, error: null }
 
+  // Each team's copy is cached on its own: ours under cacheKey, as always; a
+  // visiting team's under cacheKey@<team>. So a browser that changes team
+  // never shows the last team's settings as this one's.
+  const key = () => { const id = storedDocId(docId); return id === docId ? cacheKey : `${cacheKey}${id.slice(docId.length)}` }
   const get = () => {
-    try { return JSON.parse(localStorage.getItem(cacheKey) || '{}') || {} } catch { return {} }
+    try { return JSON.parse(localStorage.getItem(key()) || '{}') || {} } catch { return {} }
   }
 
   const notify = () => listeners.forEach(l => l())
 
   const apply = (value) => {
-    try { localStorage.setItem(cacheKey, JSON.stringify(value || {})) } catch { /* ignore */ }
+    try { localStorage.setItem(key(), JSON.stringify(value || {})) } catch { /* ignore */ }
     notify()
   }
 
@@ -53,11 +57,15 @@ export function teamDoc(docId, cacheKey) {
   // database answers nobody.
   let syncing = null
   let channel = null
+  let channelId = null
   const startSync = () => {
     if (syncing) return syncing
-    syncing = (async () => {
+    const id = storedDocId(docId)
+    const run = syncing = (async () => {
       try {
-        const res = await fetch(`${url}/rest/v1/scouting_schedule?id=eq.${storedDocId(docId)}&select=data`, { headers: restHeaders() })
+        const res = await fetch(`${url}/rest/v1/scouting_schedule?id=eq.${id}&select=data`, { headers: restHeaders() })
+        // The team changed while this was on its way: its answer is another team's.
+        if (storedDocId(docId) !== id) { if (syncing === run) syncing = null; return startSync() }
         if (!res.ok) {
           syncing = null
           setStatus({ error: res.status === 401 ? null : `The server said ${res.status}` })
@@ -72,11 +80,13 @@ export function teamDoc(docId, cacheKey) {
         setStatus({ error: 'Could not reach the server' })
         return
       }
-      if (!channel) {
+      if (channelId !== id) {
+        if (channel) supabase.removeChannel(channel)
+        channelId = id
         channel = supabase
-          .channel(channelName(`team-doc-${storedDocId(docId)}`))
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule', filter: `id=eq.${storedDocId(docId)}` }, (p) => {
-            if (p.new?.data) apply(p.new.data)
+          .channel(channelName(`team-doc-${id}`))
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule', filter: `id=eq.${id}` }, (p) => {
+            if (p.new?.id === storedDocId(docId) && p.new?.data) apply(p.new.data)
           })
           .subscribe()
       }
@@ -86,6 +96,18 @@ export function teamDoc(docId, cacheKey) {
   supabase.auth.onAuthStateChange((event) => {
     if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') { syncing = null; startSync() }
   })
+  // Signed in as another team (often just after the first read, which then
+  // asked for ours and got nothing): read and follow that team's copy. Until
+  // it answers, nothing is judged on a guess (known(), below).
+  const teamChanged = () => {
+    syncing = null
+    setStatus({ loaded: false, error: null })
+    startSync()
+  }
+  try {
+    window.addEventListener(TEAM_CHANGED, teamChanged)
+    window.addEventListener('storage', (e) => { if (e.key === 'scrum-team-number') teamChanged() })
+  } catch { /* not in a browser */ }
 
   const retry = () => { syncing = null; setStatus({ error: null }); return startSync() }
 
@@ -121,7 +143,7 @@ export function teamDoc(docId, cacheKey) {
     useEffect(() => {
       const update = () => setValue(get())
       listeners.add(update)
-      const onStorage = (e) => { if (e.key === cacheKey || e.key === null) update() }
+      const onStorage = (e) => { if (e.key === key() || e.key === null) update() }
       window.addEventListener('storage', onStorage)
       // The answer may have come between the first render and now, with no
       // one listening yet: take it.
@@ -137,7 +159,7 @@ export function teamDoc(docId, cacheKey) {
   // loaded, known() is true too.
   const known = () => {
     if (status.loaded) return true
-    try { return localStorage.getItem(cacheKey) !== null } catch { return false }
+    try { return localStorage.getItem(key()) !== null } catch { return false }
   }
 
   const useStatus = () => {
