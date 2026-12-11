@@ -21,12 +21,11 @@ import { publish } from './realtime.js'
 import { filterRows } from '../src/lib/restQuery.js'
 import { mergePatch } from '../src/lib/mergePatch.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
+// The lead roles, the same list the app uses (usePermissions), Team Lead included.
+import { LEAD_TAGS } from '../src/lib/leadTags.js'
 
 const TABLE = 'scouting_schedule'
 
-// Must match LEAD_TAGS in src/hooks/usePermissions.js.
-const LEAD_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
-  'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
 // The roles with a dashboard: DASHBOARD_ROLES in src/data/roleTrackers.js.
 const DASHBOARD_ROLES = ['Communications', 'Finance', 'Outreach', 'CAD', 'Assembly/Building', 'Wiring', 'Programming', 'Scouting']
 

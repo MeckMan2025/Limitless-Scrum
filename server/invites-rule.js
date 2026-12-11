@@ -19,6 +19,7 @@ import { pool, readTable } from './db.js'
 import { filterRows } from '../src/lib/restQuery.js'
 import { parsePrefer, conflictColumns, upsertTarget, insertClash } from './restWrite.js'
 import { SENIOR_TAGS, teamKey, authorizeAdmin } from './functions.js'
+import { newUnknownRoles, unknownMessage } from '../src/lib/roleCatalog.js'
 
 const SENIOR = [...SENIOR_TAGS, 'lead']
 const deny = (message) => ({ status: 403, body: { code: '42501', message, details: null, hint: null }, headers: {} })
@@ -46,6 +47,12 @@ export async function guardInvites(method, query, body, req, claims) {
     if (!who.isSenior) {
       const moved = seniorMoved(row, next ?? {})
       if (moved.length) return deny(`Only a mentor, coach or admin can give or remove ${moved.join(', ')}`)
+    }
+    // Only roles from the team's list (roleCatalog.js); ones the invitation
+    // already holds stay. After who-may-do-it.
+    if (next && 'role' in next) {
+      const bad = newUnknownRoles(row?.role, next.role)
+      if (bad.length) return { status: 400, body: { code: '22023', message: unknownMessage(bad), details: null, hint: null }, headers: {} }
     }
     return null
   }

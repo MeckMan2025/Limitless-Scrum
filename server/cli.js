@@ -21,6 +21,7 @@ import { inviteRoles } from '../src/lib/inviteRoles.js'
 import { pool, migrate, readTable, lockTable, putRow, transaction } from './db.js'
 import { createUser, findUserByEmail, hashPassword, signupAllowed } from './auth.js'
 import { makeAgentKey, removeAgentKey } from './agent.js'
+import { KNOWN_TAGS as KNOWN_ROLES, newUnknownRoles, unknownMessage } from '../src/lib/roleCatalog.js'
 
 const [cmd, emailArg, ...rest] = process.argv.slice(2)
 const email = String(emailArg || '').trim().toLowerCase()
@@ -40,6 +41,9 @@ async function main() {
       process.exitCode = 1
       return
     }
+    // Only roles from the team's list, as `approve` and admin-create-user check.
+    const unknown = newUnknownRoles('', rest[1] || '')
+    if (unknown.length) { console.error(`${unknownMessage(unknown)}. Roles: ${[...KNOWN_ROLES].join(', ')}`); process.exitCode = 1; return }
     if (await findUserByEmail(email)) {
       console.error(`${email} already has an account. To get them back in: node server/cli.js reset ${email}`)
       process.exitCode = 1
@@ -67,6 +71,8 @@ async function main() {
     return
   }
   if (cmd === 'approve' && email.includes('@')) {
+    const unknown = newUnknownRoles('', roles)
+    if (unknown.length) { console.error(`${unknownMessage(unknown)}. Roles: ${[...KNOWN_ROLES].join(', ')}`); process.exitCode = 1; return }
     await transaction(async (db) => {
       await lockTable(db, 'approved_emails')
       const existing = (await readTable(db, 'approved_emails')).find((r) => String(r.email).toLowerCase() === email)

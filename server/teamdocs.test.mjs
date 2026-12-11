@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { start } from './test-harness.mjs'
 import { mergePatch, diffPatch } from '../src/lib/mergePatch.js'
 
-let h, lead, pm, member, visitor, finance, cad, guest, cf2
+let captain, h, lead, pm, member, visitor, finance, cad, guest, cf2
 const ON = ['home', 'calendar', 'attendance', 'onlineNow']
 const doc = async (id = 'feature_switches') => (await h.rest(lead.token, 'GET', `/scouting_schedule?id=eq.${id}&select=data`)).body[0]?.data
 // Exactly what teamDoc.set sends: only the change.
@@ -27,6 +27,7 @@ before(async () => {
   lead = await make('lead@example.org', 'Pat Lead', 'Co-Founder')
   pm = await make('pm@example.org', 'Paula PM', 'Project Manager')
   member = await make('member@example.org', 'Mo Member', 'Programming')
+  captain = await make('captain@example.org', 'Tia Captain', 'Team Lead')
   visitor = await make('visitor@example.org', 'Vee Visitor', 'Project Manager', { team_number: '1234' })
   finance = await make('finance@example.org', 'Fin Finance', 'Finance')
   cad = await make('cad@example.org', 'Cass CAD', 'CAD')
@@ -221,4 +222,13 @@ test('any other document: our non-guest members, as before; not guests or other 
   assert.equal((await put(guest)).status, 403)
   assert.equal((await put(visitor)).status, 403)
   assert.equal((await h.rest(member.token, 'DELETE', '/scouting_schedule?id=eq.misc_doc')).status, 200, 'members may still remove them')
+})
+
+// The lead roles come from one list (src/lib/leadTags.js), shared with the
+// app. teamDocs.js had its own copy without the Team Lead.
+test("a Team Lead changes the team's settings, like any lead", async () => {
+  const r = await save(captain, { calendar: false })
+  assert.ok(r.status === 200 || r.status === 201, `${r.status} ${JSON.stringify(r.body)}`)
+  assert.equal((await doc()).calendar, false)
+  assert.equal((await save(captain, { calendar: true })).status < 300, true)
 })
