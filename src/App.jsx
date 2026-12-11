@@ -4,11 +4,9 @@ import { completionFields, daysLate, latenessLabel, prettyDone } from './lib/tas
 import { signoffSummary } from './lib/taskSignoff'
 import { onlyMyTeam, scopeQuery, stampStored, storedTeamScope, teamScope } from './lib/teamScope'
 import { lazyHeadersWith, lazyRestHeaders, restHeaders } from './lib/restHeaders'
-import { notifyLeadOfCoLeadAction } from './lib/coLeadNotice'
 import { isTeamAssignee, teamLabel, boardsForSides, boardForSide, sideKeyForBoard, assigneeLabel, SIDES, sidesForTags, EVERYONE, UP_FOR_GRABS } from './lib/taskTeams'
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd'
 import { Plus, ChevronRight, CheckCircle, User, Calendar, Trash2, ArrowLeft } from 'lucide-react'
-import { triggerPush } from './utils/pushHelper'
 import { TEAM_TAB_IDS } from './data/teamTabs'
 import { todayKey } from './lib/teamTime'
 import { HOME_TEAM_NUMBER } from './data/team'
@@ -581,20 +579,7 @@ function App() {
     return () => { clearInterval(interval); document.removeEventListener('visibilitychange', ping) }
   }, [username, user?.id])
 
-  // Scheduled-notification processor: leads poll every 60s to fire due notifications
-  useEffect(() => {
-    if (!canEditContent) return
-    const processScheduled = () => {
-      fetch(`${REST_URL}/functions/v1/process-scheduled`, {
-        method: 'POST',
-        headers: restHeaders({ 'Content-Type': 'application/json' }),
-        body: '{}',
-      }).catch(() => {})
-    }
-    processScheduled()
-    const interval = setInterval(processScheduled, 60000)
-    return () => clearInterval(interval)
-  }, [canEditContent])
+  // Calendar reminders are fired by the server every minute (server/scheduled.js).
 
   // Keep localStorage cache in sync so refresh always has latest data
   const syncCache = useCallback((updatedTasks) => {
@@ -605,71 +590,6 @@ function App() {
       }
     } catch (e) { /* ignore quota errors */ }
   }, [tabs])
-
-  // Send a notification when someone is assigned a task
-  const notifyAssignee = useCallback(async (assigneeName, taskTitle) => {
-    if (!assigneeName || assigneeName === '__up_for_grabs__' || !taskTitle) return
-    // Don't notify yourself
-    if (assigneeName.toLowerCase() === username.toLowerCase()) return
-    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
-    const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
-    const headers = restHeaders()
-    try {
-      // Look up the assignee's user ID by display_name
-      const res = await fetch(
-        // This team's people only: another team's "Pat" isn't ours (teamScope.js).
-        `${supabaseUrl}/rest/v1/profiles?${storedTeamScope()}&display_name=ilike.${encodeURIComponent(likeLiteral(assigneeName))}&select=id`,
-        { headers }
-      )
-      if (!res.ok) return
-      const profiles = await res.json()
-      if (!profiles || profiles.length === 0) return
-      const targetUserId = profiles[0].id
-      const notif = {
-        id: String(Date.now()) + Math.random().toString(36).slice(2),
-        user_id: targetUserId,
-        type: 'task_assigned',
-        title: 'Task Assigned',
-        body: `${username} assigned you to "${taskTitle}"`,
-      }
-      await fetch(`${supabaseUrl}/rest/v1/notifications`, {
-        method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-        body: JSON.stringify(notif),
-      })
-      triggerPush(notif)
-    } catch (err) {
-      console.error('Failed to notify assignee:', err)
-    }
-  }, [username])
-
-  // Tell a task's new lead, the way assignees are told. In-app only: no push.
-  const notifyLead = useCallback(async (leadName, taskTitle) => {
-    if (!leadName || !taskTitle || leadName.toLowerCase() === username.toLowerCase()) return
-    try {
-      const headers = restHeaders()
-      const res = await fetch(
-        `${import.meta.env.VITE_SUPABASE_URL}/rest/v1/profiles?${storedTeamScope()}&display_name=ilike.${encodeURIComponent(likeLiteral(leadName))}&select=id`,
-        { headers }
-      )
-      if (!res.ok) return
-      const profiles = await res.json()
-      if (!profiles?.length) return
-      await fetch(`${import.meta.env.VITE_SUPABASE_URL}/rest/v1/notifications`, {
-        method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-        body: JSON.stringify({
-          id: String(Date.now()) + Math.random().toString(36).slice(2),
-          user_id: profiles[0].id,
-          type: 'task_assigned',
-          title: 'Task Lead',
-          body: `${username} made you the lead of "${taskTitle}"`,
-        }),
-      })
-    } catch (err) {
-      console.error('Failed to notify task lead:', err)
-    }
-  }, [username])
 
   // Load boards and tasks from Supabase once user is authenticated
   const loadData = useCallback(async () => {
@@ -1016,7 +936,7 @@ function App() {
     if (sessionTeam) boardData.owner_team = sessionTeam
     try {
       await restInsert('boards', boardData)
-      notifyLeadOfCoLeadAction({ actor: username, tags: functionTags, type: 'board', detail: name })
+      // A co-lead's new board reaches their lead from the server (server/notify.js).
     } catch (err) {
       console.error('Failed to save board:', err.message)
       setTabs(prev => prev.filter(t => t.id !== newId))
@@ -1205,12 +1125,8 @@ function App() {
       // screen. NULL means ours, matching how boards already read.
       if (sessionTeam) task.owner_team = sessionTeam
       await restInsert('tasks', task)
-      // Everyone put on it hears about it, not just the first name.
-      const told = task.assignees?.length ? task.assignees : [task.assignee]
-      // The lead hears that they lead it, instead of also being told they are on it.
-      told.filter(who => who && who !== task.lead).forEach(who => notifyAssignee(who, taskLabel(task)))
-      if (task.lead) notifyLead(task.lead, taskLabel(task))
-      notifyLeadOfCoLeadAction({ actor: username, tags: functionTags, type: 'task', detail: taskLabel(task) })
+      // Its assignees, its lead and (for a co-lead's task) their lead are told
+      // by the server, from the task as saved (server/notify.js).
     } catch (err) {
       console.error('Failed to save task:', err.message)
       const msg = saveError(err, 'Failed to save task.')
@@ -1418,19 +1334,8 @@ function App() {
         gone.trashed = true
         throw gone
       }
-      // Only people who weren't already on it get told, so an edit that
-      // changes the due date doesn't re-notify the whole list.
-      const before = new Set(oldTask?.assignees?.length
-        ? oldTask.assignees
-        : [oldTask?.assignee].filter(Boolean))
-      const after = updatedTask.assignees?.length
-        ? updatedTask.assignees
-        : [updatedTask.assignee].filter(Boolean)
-      const newLead = updatedTask.lead && updatedTask.lead !== (oldTask?.lead || '') ? updatedTask.lead : ''
-      after.filter(who => who && !before.has(who) && who !== newLead)
-        .forEach(who => notifyAssignee(who, taskLabel(updatedTask)))
-      // Only when the lead changes, so other edits don't re-notify them.
-      if (newLead) notifyLead(newLead, taskLabel(updatedTask))
+      // Whoever was just put on it, and a new lead, are told by the server from
+      // the change as saved (server/notify.js); other edits tell nobody.
     } catch (err) {
       console.error('Failed to update task:', err.message)
       const msg = err.trashed ? err.message : saveError(err, 'Failed to update task.')

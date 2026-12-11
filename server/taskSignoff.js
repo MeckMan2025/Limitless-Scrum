@@ -35,9 +35,8 @@
 // When a task reaches 100% the leads and co-leads who must sign are told; when
 // it's completed, its assignees and lead are (in-app notifications).
 
-import { randomUUID } from 'node:crypto'
-import { pool, readTable, lockTable, putRow, transaction } from './db.js'
-import { publish } from './realtime.js'
+import { writeNotifications } from './notify.js'
+import { pool, readTable } from './db.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 import { departmentsOf, departmentLabel, signerTags, canSign, sameDepartments, normalSide, isDepartmentSide } from '../src/lib/taskSignoff.js'
 import { LEAD_TAGS } from '../src/lib/leadTags.js'
@@ -62,6 +61,7 @@ export async function signoffCaller(claims, method, query) {
   // Their team, as the Trash reads it (taskTrash.js caller): the profile's, or a team login's address.
   const loginTeam = /^team(\d+)@teams\.radical$/i.exec(claims.email || '')?.[1]
   return {
+    id: String(claims.sub),
     name: p?.display_name || claims.email || 'Someone',
     tags: Array.isArray(p?.function_tags) ? p.function_tags : [],
     team: teamKey(p?.team_number ?? loginTeam),
@@ -156,39 +156,36 @@ export function stampTask(row, old, who, now) {
   return out
 }
 
-// After the write: tell the right people.
+// After the write: tell the right people, through the one writer of
+// notifications (notify.js: deduplicated, capped per sender, published).
 export async function notifySignoff(who) {
   if (!who?.events?.length) return
   const profiles = await readTable(pool, 'profiles')
-  const rows = []
-  const now = new Date().toISOString()
-  const add = (p, type, title, body, taskId) => {
-    if (!p || rows.some((r) => r.user_id === p.id && r.task_id === taskId && r.type === type)) return
-    rows.push({ id: randomUUID(), user_id: p.id, type, title, body, task_id: taskId, read: false, created_at: now })
-  }
   for (const ev of who.events) {
     const t = ev.task
     const team = profiles.filter((p) => teamKey(p.team_number) === teamKey(t.owner_team))
     const title = t.project ? `[${t.project}] ${t.title}` : t.title
+    const round = t.completed_at || ''
+    const notes = []
     if (ev.type === 'needs') {
       for (const d of departmentsOf(t)) {
         if (t.done_signoffs?.[d]) continue
-        const tags = signerTags(d)
         // "Any lead" would be everyone in charge; the department leads are the ones to ask.
         if (d === 'lead') continue
+        const tags = signerTags(d)
         for (const p of team.filter((x) => (x.function_tags || []).some((g) => tags.includes(g)))) {
-          add(p, 'task_signoff', 'Task needs your sign-off', `"${title}" is at 100%. Mark it done for ${departmentLabel(d)} to complete it.`, t.id)
+          notes.push({ to: p, self: true, type: 'task_signoff', title: 'Task needs your sign-off', body: `"${title}" is at 100%. Mark it done for ${departmentLabel(d)} to complete it.`, key: `task_signoff:${t.id}:${round}`, task_id: t.id })
         }
       }
     }
     if (ev.type === 'completed') {
       const people = new Set([...(Array.isArray(t.assignees) ? t.assignees : []), t.assignee, t.lead].filter(Boolean))
-      for (const p of team.filter((x) => people.has(x.display_name) && x.display_name !== who.name)) {
-        add(p, 'task_completed', 'Task completed', `"${title}" was signed off and is complete.`, t.id)
+      for (const p of team.filter((x) => people.has(x.display_name))) {
+        notes.push({ to: p, type: 'task_completed', title: 'Task completed', body: `"${title}" was signed off and is complete.`, key: `task_completed:${t.id}:${round}`, task_id: t.id })
       }
     }
+    if (notes.length) {
+      await writeNotifications(notes, { sender: who.id ?? null, team: teamKey(t.owner_team), kind: notes[0].type, ref: String(t.id), windowMs: 24 * 60 * 60 * 1000 })
+    }
   }
-  if (!rows.length) return
-  await transaction(async (db) => { await lockTable(db, 'notifications'); for (const r of rows) await putRow(db, 'notifications', r) })
-  publish(rows.map((record) => ({ table: 'notifications', type: 'INSERT', record })))
 }

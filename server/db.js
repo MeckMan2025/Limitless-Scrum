@@ -52,6 +52,10 @@ const MIGRATIONS = [
      primary key (bucket, path)
    )`,
   `create table server_meta (key text primary key, value text not null)`,
+  // Notifications are deduplicated by key (notify.js): find them by it.
+  `create index if not exists rows_notifications_dedupe on rows ((data->>'dedupe')) where tbl = 'notifications'`,
+  // …and counted by sender (notify.js PER_PAIR_MAX).
+  `create index if not exists rows_notifications_sender on rows ((data->>'sender_id'), (data->>'created_at')) where tbl = 'notifications'`
 ]
 
 export async function migrate() {

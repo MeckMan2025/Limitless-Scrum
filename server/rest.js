@@ -12,6 +12,7 @@
 // read and write those is decided in dm.js, and nowhere else. And
 // suggestion_plans, which is read-only here (planRules.js).
 
+import { notifyStoredChanges } from './notify.js'
 import { randomUUID } from 'node:crypto'
 import { looseEq, filterRows, orderRows, project } from '../src/lib/restQuery.js'
 import { pool, validTable, readTable, lockTable, putRow, deleteRow, transaction } from './db.js'
@@ -35,6 +36,7 @@ import { guardSuggestionReview } from './suggestionReview.js'
 import { guardSuggestions } from './suggestionRules.js'
 import { NOTICE_TABLES, guardNotices } from './noticeRules.js'
 import { PLAN_TABLE, guardPlans } from './planRules.js'
+import { SCHEDULED, guardScheduled } from './scheduledRule.js'
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 
@@ -50,6 +52,29 @@ async function callerName(claims) {
   const p = (await readTable(pool, 'profiles', new URLSearchParams({ id: `eq.${claims.sub}` })))
     .find((r) => String(r.id) === String(claims.sub))
   return p?.display_name || claims.email || 'A reviewer'
+}
+// Who made a row, stamped from the sign-in on a new one and kept as stored on
+// every change after: a suggestion's author, a request's requester, a
+// calendar event's maker. A suggestion's decision is stamped likewise.
+const OWNER_FIELDS = {
+  suggestions: (name, sub) => ({ author: name, author_id: sub, user_id: sub }),
+  requests: (name, sub) => ({ requested_by: name, requested_by_user_id: sub }),
+  calendar_events: (name, sub) => ({ added_by: name, added_by_user_id: sub }),
+}
+function stampOwner(table, row, old, name, claims, now) {
+  const fields = OWNER_FIELDS[table]
+  if (!fields) return row
+  const mine = fields(name, String(claims.sub))
+  if (!old) return { ...row, ...mine }
+  // As stored: a column the old row never had stays absent (older rows).
+  const out = { ...row }
+  const keep = (k) => { if (old[k] === undefined) delete out[k]; else out[k] = old[k] }
+  Object.keys(mine).forEach(keep)
+  if (table === 'suggestions') {
+    if (out.status !== old.status) Object.assign(out, { decided_by: name, decided_at: now })
+    else ['decided_by', 'decided_at'].forEach(keep)
+  }
+  return out
 }
 function stampReply(table, row, old, name, now) {
   if (table !== 'suggestions') return row
@@ -86,6 +111,7 @@ export async function handleRest(method, path, query, body, req, claims) {
   const refusedNotice = NOTICE_TABLES.includes(table) && await guardNotices(method, table, query, body, req, claims); if (refusedNotice) return refusedNotice
   // Plans: read here, written only through planRules.js (an approver's buttons, the agent's key).
   const refusedPlan = table === PLAN_TABLE && guardPlans(method); if (refusedPlan) return refusedPlan
+  const refusedScheduled = table === SCHEDULED && await guardScheduled(method, query, body, req, claims); if (refusedScheduled) return refusedScheduled
   const teamDocAnswer = table === 'scouting_schedule' && await guardTeamDocs(method, query, body, req, claims); if (teamDocAnswer) return teamDocAnswer
   if (POLL_TABLES.includes(table)) return handlePolls(method, table, query, body, req, claims)
   if (table === ANNOUNCEMENT_TABLE) return handleAnnouncements(method, table, query, body, req, claims)
@@ -145,7 +171,7 @@ export async function handleRest(method, path, query, body, req, claims) {
     const changes = []
     // An upsert onto an existing suggestion is an edit like PATCH, so its reply
     // is stamped the same way (a forged replied_by is ignored).
-    const name = table === 'suggestions' && upsert ? await callerName(claims) : null
+    const name = OWNER_FIELDS[table] ? await callerName(claims) : null
     // Tasks: sign-offs and completion are the server's (taskSignoff.js).
     const tw = table === 'tasks' ? await signoffCaller(claims, method, query) : null
     const written = await transaction(async (db) => {
@@ -164,7 +190,7 @@ export async function handleRest(method, path, query, body, req, claims) {
         if (idx >= 0) {
           if (ignore) { out.push(rows[idx]); continue }
           // The row keeps its own id whatever the conflict was matched on.
-          let merged = stampReply(table, { ...rows[idx], ...row, id: rows[idx].id, updated_at: now }, rows[idx], name, now)
+          let merged = stampOwner(table, stampReply(table, { ...rows[idx], ...row, id: rows[idx].id, updated_at: now }, rows[idx], name, now), rows[idx], name, claims, now)
           if (tw) merged = stampTask(merged, rows[idx], tw, now)
           await putRow(db, table, merged)
           changes.push({ table, type: 'UPDATE', record: merged, old_record: rows[idx] })
@@ -177,6 +203,7 @@ export async function handleRest(method, path, query, body, req, claims) {
         if (!('created_at' in row)) row.created_at = now
         if (table === 'suggestions') Object.assign(row, stampReply(table, row, null))
         if (tw) Object.assign(row, stampTask(row, null, tw, now))
+        Object.assign(row, stampOwner(table, row, null, name, claims, now))
         // A new row, upsert or not: it may not take another row's id (that
         // would replace it whole) or a UNIQUE value another row holds.
         {
@@ -199,6 +226,7 @@ export async function handleRest(method, path, query, body, req, claims) {
     if (priv) dm.noteSent(claims, written.length)
     publish(changes)
     if (tw) await notifySignoff(tw).catch((e) => console.error('sign-off notifications:', e.message))
+    await notifyStoredChanges(changes, claims).catch((e) => console.error('notify:', e))
     if (!wantRows && !single) return json(201, undefined)
     return finish(written, 201)
   }
@@ -207,7 +235,7 @@ export async function handleRest(method, path, query, body, req, claims) {
     const patch = body && typeof body === 'object' && !Array.isArray(body) ? body : {}
     const now = new Date().toISOString()
     const changes = []
-    const name = table === 'suggestions' ? await callerName(claims) : null
+    const name = OWNER_FIELDS[table] ? await callerName(claims) : null
     const tw = table === 'tasks' ? await signoffCaller(claims, method, query) : null
     const updated = await transaction(async (db) => {
       await lockTable(db, table)
@@ -233,7 +261,7 @@ export async function handleRest(method, path, query, body, req, claims) {
           out.push(u)
           continue
         }
-        let u = stampReply(table, { ...r, ...patch, id: r.id, updated_at: patch.updated_at ?? now }, r, name, now)
+        let u = stampOwner(table, stampReply(table, { ...r, ...patch, id: r.id, updated_at: patch.updated_at ?? now }, r, name, now), r, name, claims, now)
         if (tw) u = stampTask(u, r, tw, now)
         await putRow(db, table, u)
         changes.push({ table, type: 'UPDATE', record: u, old_record: r })
@@ -246,6 +274,7 @@ export async function handleRest(method, path, query, body, req, claims) {
     if (updated instanceof Error) return updated.pgrst
     publish(changes)
     if (tw) await notifySignoff(tw).catch((e) => console.error('sign-off notifications:', e.message))
+    await notifyStoredChanges(changes, claims).catch((e) => console.error('notify:', e))
     if (!wantRows && !single) return json(204, undefined)
     return finish(updated)
   }

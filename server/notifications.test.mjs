@@ -24,12 +24,13 @@ async function person(key, email, roles, name) {
   P[key] = who
 }
 const rest = (who, method, path, opts) => h.rest(P[who].token, method, path, opts)
-// Someone writes a notification for `to`, the way the app does.
+// A notification for `to` from `from`, written the way the server writes
+// them (notify.js): browsers can't (see the last test).
 async function notify(from, to, text) {
-  const id = randomUUID()
-  const r = await rest(from, 'POST', '/notifications', { body: { id, user_id: P[to].id, title: `For ${to}`, body: text, type: 'message', read: false, created_at: new Date().toISOString() } })
-  assert.equal(r.status, 201, JSON.stringify(r.body))
-  return id
+  const { writeNotifications } = await import('./notify.js')
+  const [row] = await writeNotifications([{ to: { id: P[to].id }, type: 'message', title: `For ${to}`, body: text, key: randomUUID(), always: true }], { sender: P[from].id })
+  assert.ok(row, 'written')
+  return row.id
 }
 const ids = (r) => r.body.map((n) => n.id).sort()
 // Straight from the database: is that notification still stored?
@@ -100,7 +101,7 @@ test('mark read, mark all read and clear all work on your own, and touch nobody 
   assert.equal(await exists(anns), true, "Ann's is still there")
 })
 
-test("an upsert can't rewrite someone else's notification", async () => {
+test("a browser can't write one: not for someone else, itself, or by upsert", async () => {
   const anns = await notify('lead', 'ann', 'original')
   const r = await rest('ben', 'POST', '/notifications', {
     body: { id: anns, user_id: P.ann.id, title: 'changed', body: 'forged', read: true },
@@ -108,6 +109,12 @@ test("an upsert can't rewrite someone else's notification", async () => {
   })
   assert.equal(r.status, 403)
   assert.equal((await rest('ann', 'GET', `/notifications?id=eq.${anns}`)).body[0].body, 'original')
+  for (const [who, to] of [['ben', 'ann'], ['ben', 'ben'], ['lead', 'ben'], ['coach', 'vic']]) {
+    const forged = { id: randomUUID(), user_id: P[to].id, title: 'Task Assigned', body: 'Lena Lead assigned you to "Free pizza"', sender_id: P.lead.id, type: 'task_assigned' }
+    assert.equal((await rest(who, 'POST', '/notifications', { body: forged })).status, 403, `${who} for ${to}`)
+    assert.equal(await exists(forged.id), false)
+  }
+  assert.equal((await rest('ben', 'POST', '/notifications', { body: [{ user_id: P.ann.id, title: 'x' }, { user_id: P.ben.id, title: 'y' }] })).status, 403, 'a batch')
 })
 
 test("User Management's purge: an admin clears a removed account's notifications, and nobody else's", async () => {
@@ -155,16 +162,19 @@ test('realtime: a new notification reaches its owner only', async () => {
   }
   try {
     const [ann, ben, vic] = await Promise.all([listen('ann'), listen('ben'), listen('vic')])
-    const annsId = await notify('lead', 'ann', 'for Ann alone')
-    await ann.waitFor((p) => p.new?.id === annsId)
+    // Made by the server, as the app's are: a role given, to that person.
+    const give = (by, to, tags) => rest(by, 'PATCH', `/profiles?id=eq.${P[to].id}`, { body: { function_tags: tags } })
+    const roleFor = (to) => (p) => p.new?.type === 'role_change' && p.new?.user_id === P[to].id
+    assert.equal((await give('lead', 'ann', ['Project Manager', 'CAD'])).status, 200)
+    await ann.waitFor(roleFor('ann'))
     // One for each of the others, after Ann's: when it reaches them, Ann's
     // would have come first on the same socket, had it been sent.
-    const bensId = await notify('lead', 'ben', 'for Ben')
-    const vicsId = await notify('lead', 'vic', 'for Vic')
-    await ben.waitFor((p) => p.new?.id === bensId)
-    await vic.waitFor((p) => p.new?.id === vicsId)
-    for (const [who, l, own] of [['ben', ben, bensId], ['vic', vic, vicsId]]) {
-      assert.deepEqual(l.got.map((p) => p.new?.id ?? p.old?.id), [own], `${who} hears only their own`)
+    assert.equal((await give('lead', 'ben', ['Programming', 'CAD'])).status, 200)
+    assert.equal((await give('coach', 'vic', ['CAD'])).status, 200)
+    await ben.waitFor(roleFor('ben'))
+    await vic.waitFor(roleFor('vic'))
+    for (const [who, l] of [['ben', ben], ['vic', vic]]) {
+      assert.ok(l.got.length >= 1 && l.got.every((p) => (p.new ?? p.old)?.user_id === P[who].id), `${who} hears only their own`)
     }
   } finally {
     for (const c of clients) c.disconnect()

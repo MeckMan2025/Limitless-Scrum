@@ -4,8 +4,8 @@ import { restHeaders } from '../lib/restHeaders'
 import { todayKey } from '../lib/teamTime'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
-import { triggerPush } from '../utils/pushHelper'
 import { channelName } from '../lib/realtimeChannel'
+import { notify } from '../lib/notify'
 
 export function usePendingRequests({ type, boardId } = {}) {
   const { username, user } = useUser()
@@ -146,51 +146,10 @@ export function usePendingRequests({ type, boardId } = {}) {
         }),
       })
 
-      // Notify requester
-      if (request.requested_by_user_id) {
-        const approvalNotif = {
-          id: String(Date.now()) + Math.random().toString(36).slice(2),
-          user_id: request.requested_by_user_id,
-          type: 'request_approved',
-          title: 'Request Approved',
-          body: `Your ${request.type === 'role_request' ? 'role' : request.type === 'leave_task' ? 'leave task' : request.type === 'task' ? 'task' : request.type === 'board' ? 'board' : 'event'} request "${request.data?.role || request.data?.title || request.data?.name}" was approved by ${username}.`,
-        }
-        try {
-          await fetch(`${supabaseUrl}/rest/v1/notifications`, {
-            method: 'POST', headers,
-            body: JSON.stringify(approvalNotif),
-          })
-          triggerPush(approvalNotif)
-        } catch (err) {
-          console.error('Failed to notify:', err)
-        }
-      }
-
-      // If approving a calendar_event with notify, send notifications to all users
-      if (request.type === 'calendar_event' && request.data?.notify) {
-        try {
-          const { data: profiles } = await supabase.from('profiles').select('id,function_tags')
-          if (profiles) {
-            const body = request.data.notify_message || `New event: ${request.data.name} on ${request.data.date_key}`
-            for (const p of profiles) {
-              if (p.id === request.requested_by_user_id) continue
-              if ((p.function_tags || []).includes('Team')) continue
-              const notifRecord = {
-                id: String(Date.now()) + Math.random().toString(36).slice(2) + p.id.slice(0, 4),
-                user_id: p.id,
-                type: 'calendar_event',
-                title: `Calendar: ${request.data.name}`,
-                body,
-                force: !!request.data.force_notify,
-              }
-              await supabase.from('notifications').insert(notifRecord)
-              triggerPush(notifRecord)
-            }
-          }
-        } catch (err) {
-          console.error('Failed to send calendar notifications on approval:', err)
-        }
-      }
+      // The server tells whoever asked, and announces an approved event that
+      // asked to be (server/notify.js): it reads the request as saved.
+      notify('request_decided', request.id)
+      if (request.type === 'calendar_event' && request.data?.notify) notify('request_calendar', request.id)
 
       setRequests(prev => prev.filter(r => r.id !== request.id))
     } catch (err) {
@@ -214,25 +173,8 @@ export function usePendingRequests({ type, boardId } = {}) {
         }),
       })
 
-      // Notify requester
-      if (request.requested_by_user_id) {
-        const denialNotif = {
-          id: String(Date.now()) + Math.random().toString(36).slice(2),
-          user_id: request.requested_by_user_id,
-          type: 'request_denied',
-          title: 'Request Denied',
-          body: `Your ${request.type === 'role_request' ? 'role' : request.type === 'leave_task' ? 'leave task' : request.type === 'task' ? 'task' : request.type === 'board' ? 'board' : 'event'} request "${request.data?.role || request.data?.title || request.data?.name}" was denied by ${username}.${reason ? ' Reason: ' + reason : ''}`,
-        }
-        try {
-          await fetch(`${supabaseUrl}/rest/v1/notifications`, {
-            method: 'POST', headers,
-            body: JSON.stringify(denialNotif),
-          })
-          triggerPush(denialNotif)
-        } catch (err) {
-          console.error('Failed to notify:', err)
-        }
-      }
+      // The server tells whoever asked, with the reason as saved.
+      notify('request_decided', request.id)
 
       setRequests(prev => prev.filter(r => r.id !== request.id))
     } catch (err) {
@@ -268,24 +210,8 @@ export function usePendingRequests({ type, boardId } = {}) {
         reminded_by_user_id: user.id,
       }))
 
-      // Get all top-tier approvers
-      const { data: approvers } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('authority_tier', 'top')
-
-      // Insert notification for each approver
-      if (approvers && approvers.length > 0) {
-        const notifications = approvers.map(a => ({
-          id: String(Date.now()) + Math.random().toString(36).slice(2) + a.id.slice(0, 4),
-          user_id: a.id,
-          type: 'request_reminder',
-          title: 'Request Reminder',
-          body: `${username} is reminding you about a pending ${request.type === 'leave_task' ? 'leave task' : request.type === 'task' ? 'task' : request.type === 'board' ? 'board' : 'event'} request: "${request.data?.title || request.data?.name}"`,
-        }))
-        await supabase.from('notifications').insert(notifications)
-        notifications.forEach(n => triggerPush(n))
-      }
+      // The server tells the top-tier approvers, at most once an hour.
+      notify('request_reminder', request.id)
 
       return { success: true }
     } catch (err) {

@@ -42,10 +42,12 @@ before(async () => {
 after(async () => { await h?.stop() })
 
 // Their own team's, and nobody else's.
+// scheduled_notifications too, but a row needs its team's event (scheduledRule.js):
+// notify.test.mjs, "reminder rows: each team's own".
 const OWN_TEAM = {
   boards: 'owner_team', considered_teams: 'owner_team', request_reminders: 'team_number',
   absence_notices: 'team_number', standing_notices: 'team_number', cleanup_assignments: 'team_number',
-  calendar_events: 'team_number', calendar_birthday_reactions: 'team_number', scheduled_notifications: 'team_number',
+  calendar_events: 'team_number', calendar_birthday_reactions: 'team_number',
   design_matrices: 'team_number', announcements: 'team_number', announcement_votes: 'team_number',
   fun_quotes: 'team_number', season_photos: 'team_number', expense_log: 'team_number',
   outreach_log: 'team_number', past_members: 'team_number', messages: 'team_number',

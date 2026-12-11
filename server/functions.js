@@ -13,6 +13,8 @@ import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 import { accountRoles } from '../src/lib/inviteRoles.js'
 import { newUnknownRoles, unknownMessage } from '../src/lib/roleCatalog.js'
 import { handlePlanAction, isApproverAccountOrEmail } from './planRules.js'
+import { handleNotify } from './notify.js'
+import { fireDue } from './scheduled.js'
 
 // Must match ACCOUNT_ADMIN_TAGS in src/hooks/usePermissions.js.
 export const ADMIN_TAGS = [
@@ -207,7 +209,15 @@ export async function handleFunction(method, name, body, claims) {
 
   // A plan approver's buttons on the Suggestions page (planRules.js).
   if (name === 'suggestion-plan') return handlePlanAction(claims, body)
+  // Notifications are made by the server from the event they are about (notify.js).
+  if (name === 'notify') return handleNotify(body, claims)
 
-  if (name === 'send-push' || name === 'process-scheduled') return { status: 200, body: { ok: true, sent: 0 } }
+  if (name === 'send-push') return { status: 200, body: { ok: true, sent: 0 } }
+  // The server fires these itself every minute (scheduled.js); a poke only
+  // fires what is already due, early.
+  if (name === 'process-scheduled') {
+    if (!(await authorizeAdmin(claims))) return { status: 200, body: { ok: true, sent: 0 } }
+    return { status: 200, body: { ok: true, sent: await fireDue() } }
+  }
   return fail(404, `No function named ${name}`)
 }

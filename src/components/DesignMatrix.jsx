@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { storedTeamScope, teamScope } from '../lib/teamScope'
 import { lazyHeadersWith, lazyRestHeaders, restHeaders } from '../lib/restHeaders'
 import { getSession, withSession, scoreKey, tally, hasFinished, finishedVoters, withSeen } from '../lib/matrixSession'
-import { triggerPush } from '../utils/pushHelper'
+import { notify } from '../lib/notify'
 import { ArrowLeft, Plus, Trash2, Trophy, Camera, X, Save, Edit3, Download } from 'lucide-react'
 import { downloadRowsCSV, csvName } from '../utils/csvUtils'
 import { useUser } from '../contexts/UserContext'
@@ -969,31 +969,9 @@ export default function DesignMatrix({ onBack }) {
   }
 
   // Tell the people who were picked. Without this the matrix just appears
-  // under "Waiting on you" and nobody knows to look.
-  const notifyParticipants = async (matrix, participants) => {
-    try {
-      const res = await fetch(`${REST_URL}/rest/v1/profiles?${storedTeamScope()}&select=id,display_name`, { headers: REST_HEADERS })
-      if (!res.ok) return
-      const byName = Object.fromEntries((await res.json()).map(p => [p.display_name, p.id]))
-      for (const name of participants) {
-        const uid = byName[name]
-        if (!uid || name === username) continue
-        const notif = {
-          id: genId() + uid.slice(0, 4),
-          user_id: uid,
-          type: 'decision_matrix',
-          title: '🗳️ Rate a decision',
-          body: `${username} needs your ratings on "${matrix.title}"`,
-        }
-        await fetch(`${REST_URL}/rest/v1/notifications`, {
-          method: 'POST',
-          headers: { ...REST_HEADERS, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-          body: JSON.stringify(notif),
-        })
-        triggerPush(notif)
-      }
-    } catch (err) { console.error('Failed to notify participants:', err) }
-  }
+  // under "Waiting on you" and nobody knows to look. The server reads the open
+  // session as saved and writes them (server/notify.js).
+  const notifyParticipants = (matrix) => notify('decision_matrix', matrix.id)
 
   const host = async (participants) => {
     if (!canEditContent) return
@@ -1010,7 +988,7 @@ export default function DesignMatrix({ onBack }) {
       status: 'open', participants: withHost.filter(Boolean), votes: {},
       hostedBy: username, hostedAt: new Date().toISOString(),
     })
-    notifyParticipants(next, withHost)
+    notifyParticipants(next)
     // Don't wait for realtime to come back around — tell the rating overlay
     // now, so the host is asked the moment they finish setting it up.
     window.dispatchEvent(new Event('matrix-session-changed'))

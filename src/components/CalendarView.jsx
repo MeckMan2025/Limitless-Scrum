@@ -1,7 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { onlyMyTeam, stampStored, stampTeam, teamScope } from '../lib/teamScope'
 import { restHeaders } from '../lib/restHeaders'
-import { notifyLeadOfCoLeadAction } from '../lib/coLeadNotice'
 import {
   ChevronLeft, ChevronRight, Plus, X, Trash2, Pencil,
   CalendarDays, CalendarRange, Calendar as CalendarIcon, List,
@@ -19,24 +18,12 @@ import RequestsBadge from './RequestsBadge'
 import { taskLabel } from '../lib/taskProject'
 import { shownOnCalendar } from '../lib/calendarShown'
 import { channelName } from '../lib/realtimeChannel'
+import { CATEGORIES, formatTime, reminderText } from '../lib/calendarReminder'
 
 // ---------------------------------------------------------------------------
 // Categories, departments, priorities
 // ---------------------------------------------------------------------------
-const CATEGORIES = {
-  meeting:     { label: 'Meeting',     emoji: '🔵', color: '#3b82f6', soft: '#dbeafe', text: '#1d4ed8', dept: ['team', 'business'] },
-  competition: { label: 'Competition', emoji: '🏆', color: '#ef4444', soft: '#fee2e2', text: '#b91c1c', dept: ['team'] },
-  outreach:    { label: 'Outreach',    emoji: '🌱', color: '#22c55e', soft: '#dcfce7', text: '#15803d', dept: ['business'] },
-  workshop:    { label: 'Workshop',    emoji: '🛠️', color: '#a855f7', soft: '#f3e8ff', text: '#7e22ce', dept: ['programming', 'technical'] },
-  fundraising: { label: 'Fundraising', emoji: '💰', color: '#f97316', soft: '#ffedd5', text: '#c2410c', dept: ['business'] },
-  finance:     { label: 'Finance Deadline', emoji: '💸', color: '#eab308', soft: '#fef9c3', text: '#a16207', dept: ['business'] },
-  // A deadline rather than something you turn up to. Teal so it doesn't read
-  // as a Finance Deadline, which is yellow and means money specifically.
-  due:         { label: 'Due Date',    emoji: '📋', color: '#06b6d4', soft: '#cffafe', text: '#0e7490', dept: ['team', 'business', 'programming', 'technical'] },
-  // For anything that isn't one of the above — kept neutral so it doesn't
-  // read as a category with its own meaning.
-  other:       { label: 'Other',       emoji: '📌', color: '#6b7280', soft: '#f3f4f6', text: '#4b5563', dept: ['team'] },
-}
+// CATEGORIES lives in lib/calendarReminder.js: the server's reminders use it too.
 
 // Quick-picks for the finance category — the deadlines Finance schedules most.
 const FINANCE_DEADLINES = [
@@ -90,14 +77,6 @@ const addDays = (d, n) => { const r = new Date(d); r.setDate(r.getDate() + n); r
 const startOfWeek = (d) => addDays(d, -d.getDay())
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
 const formatHuman = (d) => d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
-const formatTime = (t) => {
-  if (!t) return ''
-  const [h, m] = t.split(':').map(Number)
-  if (Number.isNaN(h)) return t
-  const period = h >= 12 ? 'PM' : 'AM'
-  const hh = ((h + 11) % 12) + 1
-  return `${hh}:${pad2(m || 0)} ${period}`
-}
 
 // Compute when a reminder for this event should fire. Returns a Date or null
 // (null = skip — no start_time + reminder.disabled, or computed time is in the past).
@@ -347,17 +326,15 @@ function CalendarView({ tabs = [], tasksByTab = {}, onOpenTask } = {}) {
   const scheduleReminder = async (event) => {
     const sendAt = computeReminderSendAt(event)
     if (!sendAt) return
-    const r = event.metadata?.reminder || {}
     const url = import.meta.env.VITE_SUPABASE_URL
     const key = import.meta.env.VITE_SUPABASE_ANON_KEY
-    const cat = CATEGORIES[event.category] || CATEGORIES[event.event_type] || CATEGORIES.meeting
     // Stamped with the team, so process-scheduled sends it to this team only.
     const row = stampTeam({
       id: 'sn_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
       event_id: event.id,
       send_at: sendAt.toISOString(),
-      title: `${cat.emoji} ${event.name}`,
-      body: r.message || (event.start_time ? `Starts at ${formatTime(event.start_time)}${event.location ? ' · ' + event.location : ''}` : `Today${event.location ? ' · ' + event.location : ''}`),
+      // What it will say; the server builds it again from the event when it fires.
+      ...reminderText(event),
       type: 'calendar_event',
       force: false,
       created_by: username,
@@ -452,8 +429,7 @@ function CalendarView({ tabs = [], tasksByTab = {}, onOpenTask } = {}) {
     setEvents(prev => [...prev, newEvent])
     addToast('Event created', 'success')
     // A member would have had to request this; a co-lead just does it, so the
-    // lead they share the job with is told.
-    notifyLeadOfCoLeadAction({ actor: username, tags: functionTags, type: 'calendar_event', detail: newEvent.name })
+    // lead they share the job with is told, by the server once it is saved.
 
     const url = import.meta.env.VITE_SUPABASE_URL
     const key = import.meta.env.VITE_SUPABASE_ANON_KEY
