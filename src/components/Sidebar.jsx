@@ -1,10 +1,12 @@
 import { useState, useEffect } from 'react'
 import { restHeaders } from '../lib/restHeaders'
-import { ScrollText, Plus, FolderKanban, ClipboardList, ChevronRight, ChevronsRight, ChevronsLeft, LineChart, CalendarCheck, Settings, User, LogOut, GitBranch, Calendar, Shield, Home, Gamepad2, MessageCircle, Lightbulb, UserCog, LayoutGrid, Construction } from 'lucide-react'
+import { ScrollText, Plus, FolderKanban, ClipboardList, ChevronRight, ChevronsRight, ChevronsLeft, LineChart, CalendarCheck, Settings, User, LogOut, GitBranch, Calendar, Shield, Home, Gamepad2, MessageCircle, Lightbulb, UserCog, LayoutGrid, Construction, Sparkles } from 'lucide-react'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { useToast } from './ToastProvider'
 import { useFeatures } from '../lib/features'
+import { ChangelogModal } from './ChangelogPopup'
+import { LATEST_VERSION } from '../data/changelog'
 import { useMessages } from '../contexts/MessagesContext'
 import { notifyRequestReviewers } from '../utils/requestRouting'
 
@@ -16,7 +18,7 @@ import { notifyRequestReviewers } from '../utils/requestRouting'
 // is no menu button: every page keeps a 56px column free for the rail (the
 // spacer below), so nothing on a page sits under it.
 //
-// Profile, Settings, the Org Chart, User Management, Suggestions and Log out
+// What's New, Profile, Settings, the Org Chart, User Management, Suggestions and Log out
 // used to be behind a three-dot menu. They are icons at the foot of the rail.
 
 const SYSTEM_TYPES = ['home', 'boards', 'ai-manual', 'frc-scouting', 'messages', 'tasks', 'org-chart', 'suggestions', 'calendar', 'attendance', 'logs', 'user-management', 'special-controls']
@@ -82,6 +84,7 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
   const extraNav = ['home', 'attendance', 'frcScouting', 'calendar', 'logs', 'specialControls'].some(k => feat[k])
   const [newTabName, setNewTabName] = useState('')
   const [isAdding, setIsAdding] = useState(false)
+  const [showChangelog, setShowChangelog] = useState(false)
   // Wide when the mouse is over it, or when the arrows opened it (touch).
   const [hovered, setHovered] = useState(false)
   const [pinned, setPinned] = useState(false)
@@ -361,11 +364,18 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
           {feat.specialControls && isCofounder && import.meta.env.DEV && (
             <Item wide={wide} icon={Construction} label="Unfinished Tabs" iconClass="text-gray-600" active={activeTab === 'unfinished-tabs'} onClick={() => go('unfinished-tabs')} />
           )}
+          {/* Every What's New entry; the popup shows each version only once. */}
+          <Item
+            wide={wide} icon={Sparkles} label="What's New" iconClass="text-brand-silver-dark"
+            trailing={<span className="text-[10px] text-gray-400 pr-2">v{LATEST_VERSION}</span>}
+            onClick={() => { setShowChangelog(true); setPinned(false); setHovered(false) }}
+          />
           <Item wide={wide} icon={User} label="Profile" active={activeTab === 'profile'} onClick={() => go('profile')} />
           <Item wide={wide} icon={Settings} label="Settings" iconClass="text-brand-silver-dark" active={activeTab === 'settings'} onClick={() => go('settings')} />
           <Item wide={wide} icon={LogOut} label="Log out" danger onClick={() => logout()} />
         </div>
       </aside>
+      {showChangelog && <ChangelogModal onClose={() => setShowChangelog(false)} />}
     </>
   )
 }
