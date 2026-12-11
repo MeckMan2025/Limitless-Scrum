@@ -85,8 +85,9 @@ test('the old client kinds are gone: nobody can claim a change they did not make
     assert.equal((await notify('ben', { kind, ref: t.id, role: 'CAD' })).status, 400, kind)
   }
   assert.deepEqual(await inbox('ana'), [])
-  // Completing a task tells nobody from here: sign-off does (1.7.0).
-  assert.equal((await editTask('alice', t.id, { status: 'completed', completed_at: new Date().toISOString() })).status, 200)
+  // Completing a task isn't the client's to announce: it must reach 100% and be
+  // signed off, and sign-off (taskSignoff.js) tells the people on it.
+  assert.equal((await editTask('alice', t.id, { status: 'completed', completed_at: new Date().toISOString() })).status, 409)
   for (const who of ['lead', 'ana', 'ben']) assert.deepEqual(await inbox(who), [], who)
 })
 

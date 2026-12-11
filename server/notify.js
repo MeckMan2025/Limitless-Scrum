@@ -411,7 +411,7 @@ export async function writeNotificationsIn(db, notes, { sender = null, team = nu
     sent.set(String(n.to.id), had + 1)
     const row = {
       id: randomUUID(), user_id: n.to.id, type: n.type, title: n.title, body: n.body,
-      ...(n.data ? { data: n.data } : {}), ...(n.force ? { force: true } : {}),
+      ...(n.data ? { data: n.data } : {}), ...(n.force ? { force: true } : {}), ...(n.task_id != null ? { task_id: n.task_id } : {}),
       read: false, created_at: now.toISOString(),
       sender_id: sender, team_number: team, kind, ref, dedupe: n.key,
     }
