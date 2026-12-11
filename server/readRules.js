@@ -5,6 +5,8 @@
 //
 //   approved_emails  account admins only; a visiting team's controller only
 //                    their own team's invitations (invites-rule.js).
+//   tasks, suggestions, requests  your own team's rows (teamScope.js);
+//                    suggestions: every team's, for a home Co-Founder.
 //   everything else  everyone signed in, as REST. profiles stays open: the
 //                    app needs it everywhere for names and presence.
 //
@@ -14,6 +16,8 @@
 // profile or team_accounts row changes, the old answer is dropped at once:
 // until the new one is in, they are sent nothing from these tables (an event
 // published in the same instant as a demotion can't slip through).
+
+import { teamScoped, mayReach, callerScope } from './teamScope.js'
 
 const TTL_MS = 30_000
 const cache = new Map() // sub -> { who, at, pending }
@@ -31,8 +35,8 @@ function refresh(claims) {
   if (entry.pending) return entry.pending
   const gen = entry.gen = (entry.gen || 0) + 1
   entry.pending = load()
-    .then((f) => f.authorizeAdmin(claims))
-    .then((who) => { if (gen === entry.gen) { entry.who = who; entry.known = true } }, () => { /* keep the last answer */ })
+    .then((f) => Promise.all([f.authorizeAdmin(claims), callerScope(claims)]))
+    .then(([who, scope]) => { if (gen === entry.gen) { entry.who = who; entry.scope = scope; entry.known = true } }, () => { /* keep the last answer */ })
     .finally(() => { if (gen === entry.gen) { entry.at = Date.now(); entry.pending = null } })
   cache.set(sub, entry)
   return entry.pending
@@ -59,10 +63,13 @@ export function readAllowed(table, row, claims) {
   if (table === 'notifications') return String(row?.user_id ?? '') === String(sub)
 
   const rule = tableRules[table]
-  if (!rule) return true
+  const scoped = teamScoped(table)
+  if (!rule && !scoped) return true
   const entry = cache.get(sub)
   if (!entry?.known) { refresh(claims); return false } // not known yet: say nothing
   if (Date.now() - entry.at > TTL_MS) refresh(claims) // use the last answer meanwhile
+  // Team-owned tables (teamScope.js): your own team's rows only.
+  if (scoped) return mayReach(table, row, entry.scope)
   return rule(entry.who, row, functions.teamKey)
 }
 
