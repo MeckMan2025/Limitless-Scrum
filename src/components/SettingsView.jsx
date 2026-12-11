@@ -17,7 +17,7 @@ export default function SettingsView({ onTabChange }) {
   const features = useFeatures()
   // The switches are the whole team's, so leads flip them: ours, not a
   // visiting team's login (the server refuses those too: server/teamDocs.js).
-  const { canEditTeamSettings: canSwitch, canAdminAccounts } = usePermissions()
+  const { canEditTeamSettings: canSwitch, canEditRoleDescriptions } = usePermissions()
   // Not until the switches have come from the server on this computer: until
   // then they show this device's guess, which may be all off.
   const { loaded: featuresLoaded, error: featuresError, retry: retryFeatures } = useFeaturesStatus()
@@ -338,7 +338,7 @@ export default function SettingsView({ onTabChange }) {
       )}
 
       {/* ─── Role descriptions: this team's leads and admins (server/teamDocs.js) ─── */}
-      {canAdminAccounts && <RoleDescriptionsEditor />}
+      {canEditRoleDescriptions && <RoleDescriptionsEditor />}
 
       {/* ─── Change Password ─── */}
       <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 mb-6">

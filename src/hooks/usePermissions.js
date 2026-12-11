@@ -111,6 +111,9 @@ export function usePermissions() {
     // The team's own settings (feature switches, the home screen): a lead on
     // our team, not a visiting team's login. Same rule as server/teamDocs.js.
     canEditTeamSettings: hasLeadTag && !isTeam && !onVisitingTeam,
+    // The team's wording for its roles: each team keeps its own copy, so a
+    // visiting team's leads edit theirs (server/teamDocs.js role_descriptions).
+    canEditRoleDescriptions: hasLeadTag && !isTeam,
 
     // View permissions (all tiers including guest)
     canViewBoards: true,

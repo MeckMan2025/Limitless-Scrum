@@ -7,7 +7,6 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { start } from './test-harness.mjs'
 import { mergePatch, diffPatch } from '../src/lib/mergePatch.js'
-import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 
 let captain, h, lead, pm, member, visitor, finance, cad, guest, cf2
 const ON = ['home', 'calendar', 'attendance', 'onlineNow']
@@ -236,8 +235,9 @@ test("a Team Lead changes the team's settings, like any lead", async () => {
 
 // ---- per-team documents: role descriptions --------------------------------------
 
-const HOME_ROLES = `role_descriptions:${HOME_TEAM_NUMBER}`
-const VISIT_ROLES = 'role_descriptions:1234'
+// Ours is the plain id; a visiting team's carries its number (teamScope.js docTeam).
+const HOME_ROLES = 'role_descriptions'
+const VISIT_ROLES = 'role_descriptions@1234'
 
 test('role descriptions: each team keeps its own copy, changed by its own leads only', async () => {
   // Our leads and account admins change ours.
@@ -252,7 +252,7 @@ test('role descriptions: each team keeps its own copy, changed by its own leads 
   assert.equal((await save(visitor, { CAD: { desc: 'Their CAD.' } }, VISIT_ROLES)).status, 201)
   assert.equal((await save(lead, { CAD: { desc: 'ours?' } }, VISIT_ROLES)).status, 403)
   assert.equal((await save(member, { CAD: { desc: 'x' } }, VISIT_ROLES)).status, 403)
-  assert.deepEqual(await doc(VISIT_ROLES), { CAD: { desc: 'Their CAD.' } })
+  assert.deepEqual((await h.rest(visitor.token, 'GET', `/scouting_schedule?id=eq.${encodeURIComponent(VISIT_ROLES)}&select=data`)).body[0]?.data, { CAD: { desc: 'Their CAD.' } })
   assert.equal((await doc(HOME_ROLES)).CAD.desc, 'Draws the robot.', 'ours untouched')
   // Never deleted.
   assert.equal((await h.rest(lead.token, 'DELETE', `/scouting_schedule?id=eq.${HOME_ROLES}`)).status, 403)
@@ -281,15 +281,35 @@ test('role descriptions: only text, of sensible size', async () => {
   assert.equal(mixed.status, 400)
 })
 
-test("role descriptions: a visiting team's controlling login runs its own team's copy", async () => {
-  const ctl = await h.signup('ctl@example.org', 'Programming')
-  await h.rest(ctl.token, 'POST', '/profiles', { body: { id: ctl.id, display_name: 'Cal Control' } })
-  await h.rest(lead.token, 'PATCH', `/profiles?id=eq.${ctl.id}`, { body: { team_number: '1234' } })
-  assert.equal((await save(ctl, { CAD: { desc: 'x' } }, VISIT_ROLES)).status, 403, 'not yet a controller')
-  assert.equal((await h.rest(lead.token, 'POST', '/team_accounts', { body: { user_id: ctl.id, team_number: '1234', full_access: true } })).status, 201)
-  assert.equal((await save(ctl, { Finance: { desc: 'Their money.' } }, VISIT_ROLES)).status, 201)
-  assert.equal((await save(ctl, { Finance: { desc: 'x' } }, HOME_ROLES)).status, 403, 'not ours')
-  assert.equal((await save(ctl, { Finance: { desc: 'x' } }, 'role_descriptions:5555')).status, 403, 'nor a third team')
+test("role descriptions: each team reads only its own copy; a visiting member doesn't write theirs", async () => {
+  // 21's repro: a visiting lead saves theirs and reads it back; our members read ours, not theirs.
+  await save(lead, { CAD: { desc: 'Ours.' } }, HOME_ROLES)
+  await save(visitor, { CAD: { desc: 'Theirs.' } }, VISIT_ROLES)
+  const read = async (who, id) => (await h.rest(who.token, 'GET', `/scouting_schedule?id=eq.${encodeURIComponent(id)}&select=data`)).body[0]?.data
+  assert.equal((await read(visitor, VISIT_ROLES))?.CAD.desc, 'Theirs.', 'the visiting lead reads back theirs')
+  assert.equal((await read(member, HOME_ROLES))?.CAD.desc, 'Ours.')
+  assert.equal(await read(member, VISIT_ROLES), undefined, "our members don't read theirs")
+  assert.equal(await read(visitor, HOME_ROLES), undefined, "they don't read ours")
+  const vm = await h.signup('vmember@example.org', 'Programming')
+  await h.rest(vm.token, 'POST', '/profiles', { body: { id: vm.id, display_name: 'Val Member' } })
+  await h.rest(lead.token, 'PATCH', `/profiles?id=eq.${vm.id}`, { body: { team_number: '1234' } })
+  assert.equal((await save(vm, { CAD: { desc: 'x' } }, VISIT_ROLES)).status, 403, 'a member of theirs')
+  assert.equal((await save(visitor, { CAD: { desc: 'x' } }, 'role_descriptions@5555')).status, 403, 'nor a third team')
+})
+
+test("an upsert by another column can't reach a team's role descriptions either", async () => {
+  await save(lead, { CAD: { desc: 'Draws the robot.' } }, HOME_ROLES)
+  const stored = (await h.rest(lead.token, 'GET', `/scouting_schedule?id=eq.${HOME_ROLES}`)).body[0]
+  for (const col of ['created_at', 'updated_at']) {
+    for (const who of [member, visitor]) {
+      const r = await h.rest(who.token, 'POST', `/scouting_schedule?on_conflict=${col}`, {
+        body: { [col]: stored[col], data: { CAD: { desc: 'hijacked' } } },
+        headers: { Prefer: 'resolution=merge-duplicates, return=representation' },
+      })
+      assert.ok(r.status === 400 || r.status === 403, `${col}: ${r.status}`)
+    }
+  }
+  assert.equal((await doc(HOME_ROLES)).CAD.desc, 'Draws the robot.')
 })
 
 test("an upsert can't reach a document by another column (on_conflict=created_at and the like)", async () => {
