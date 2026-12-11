@@ -185,7 +185,8 @@ export async function guardTeamDocs(method, query, body, req, claims) {
       const why = trackersRefusal(p, before, after)
       if (why) { const e = new Error(why); e.refuse = refuse(403, '42501', why); throw e }
     }
-    if (id === 'nav_order') {
+    // Every team's copy ('nav_order@1234' too, team-isolation-all).
+    if (String(id).split('@')[0] === 'nav_order') {
       const why = navOrderRefusal(after)
       if (why) { const e = new Error(why); e.refuse = refuse(400, '22023', why); throw e }
     }
