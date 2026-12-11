@@ -123,11 +123,17 @@ const RULES = {
   // The team's chat, and a hub's chat for every team in the hub. A message is
   // its author's (stamped, prepareInsert) to change; its author or their own
   // team's leads delete it. Never another team (review: Security-2). In the
-  // team's chat a teammate may still mark one seen (messageChangeRefusal).
+  // team's chat a teammate may still mark one seen (rowChangeRefusal).
   messages: [
     (r, s) => own('messages', r, s) || inHub(r, s),
     (r, s) => (isHubMessage(r) ? mine(r, s) : own('messages', r, s)),
     (r, s) => (isHubMessage(r) ? mine(r, s) || (own('messages', r, s) && s.lead) : own('messages', r, s) && (authorOf(r, s) || s.lead)),
+  ],
+  // The calendar: the team reads it; those who may add events (mayAddEvents),
+  // or the event's own adder, change or delete one (review: Security-2).
+  calendar_events: [
+    (r, s) => own('calendar_events', r, s),
+    (r, s) => own('calendar_events', r, s) && (mayAddEvents(s) || (r?.added_by_user_id != null && String(r.added_by_user_id) === s.id)),
   ],
   // How someone feels: them and their team's leads.
   daily_pulse: [(r, s) => own('daily_pulse', r, s) && (mine(r, s) || s.lead), (r, s) => own('daily_pulse', r, s) && mine(r, s)],
@@ -195,7 +201,10 @@ export function teamWriteRefusal(table, row, scope) {
 // message names the hub's teams (who reads it), and only a hub's teams post
 // in it. null to go ahead, or why not.
 export async function prepareInsert(table, row, scope, db = pool) {
-  if (table !== 'messages' || !row || typeof row !== 'object') return null
+  if (!row || typeof row !== 'object') return null
+  // Who added an event: the sign-in, never the body.
+  if (table === 'calendar_events') { row.added_by_user_id = scope.id; return null }
+  if (table !== 'messages') return null
   delete row.hub_teams
   // Whose it is, and the name it is posted under: the server says, never the body.
   row.user_id = scope.id
@@ -208,12 +217,16 @@ export async function prepareInsert(table, row, scope, db = pool) {
   return null
 }
 
-// A change to a stored message: null, or why not. Its sender never changes.
+// A change to a stored row: null, or why not. An event keeps its adder.
+// A message: Its sender never changes.
 // Its author changes it; in the team's chat anyone else may only add
 // themselves to seen_by (QuickChat's read receipts).
-const SEEN_KEYS = new Set(['seen_by', 'updated_at'])
-export function messageChangeRefusal(table, row, patch, scope) {
-  if (table !== 'messages' || !patch || typeof patch !== 'object') return null
+const SEEN_KEYS = new Set(['seen_by']) // updated_at is the server's (rest.js)
+export function rowChangeRefusal(table, row, patch, scope) {
+  if (!patch || typeof patch !== 'object') return null
+  // An event keeps who added it.
+  if (table === 'calendar_events') return 'added_by_user_id' in patch && String(patch.added_by_user_id ?? '') !== String(row?.added_by_user_id ?? '') ? 'An event keeps who added it' : null
+  if (table !== 'messages') return null
   if ('sender' in patch && String(patch.sender ?? '') !== String(row?.sender ?? '')) return 'A message keeps the name it was posted under'
   if (authorOf(row, scope)) return null
   if (Object.keys(patch).some((k) => !SEEN_KEYS.has(k) && JSON.stringify(patch[k]) !== JSON.stringify(row?.[k]))) return 'Only its author can change a message'

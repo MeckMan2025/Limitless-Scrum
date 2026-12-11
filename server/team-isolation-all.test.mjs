@@ -318,6 +318,10 @@ test("a message's sender is the poster's own name, kept on every change; the tea
   assert.equal((await as('cara')('PATCH', '/messages?id=eq.tc-ben', { body: { seen_by: ['Cara Member'] } })).status, 403, 'nor taking anyone off')
   assert.equal((await as('cara')('PATCH', '/messages?id=eq.tc-ben', { body: { seen_by: ['Cara Member', 'Lena Lead', 'Cara Member'], content: 'sneaky' } })).status, 403, 'nor anything else with it')
   assert.deepEqual((await get('tc-ben')).seen_by, ['Cara Member', 'Lena Lead'])
+  // Its updated_at is the server's, whatever a read receipt sends (Security-2).
+  assert.equal((await as('cara')('PATCH', '/messages?id=eq.tc-ben', { body: { seen_by: ['Cara Member', 'Lena Lead', 'Cara Member'], updated_at: '1999-01-01T00:00:00Z' } })).status, 403, 'not with a date')
+  await as('ben')('PATCH', '/messages?id=eq.tc-ben', { body: { content: 'edited', updated_at: '1999-01-01T00:00:00Z' } })
+  assert.ok((await get('tc-ben')).updated_at > '2020', 'nor the author')
   // Deleting: the author, or the team's lead; not another teammate.
   assert.deepEqual((await as('cara')('DELETE', '/messages?id=eq.tc-ben')).body, [], 'a teammate')
   assert.equal((await as('lead')('DELETE', '/messages?id=eq.tc-cara')).body.length, 1, 'a lead')
@@ -354,4 +358,20 @@ test("only those who may add events put one on the calendar (canAddEvents): lead
   assert.equal((await as('lead')('GET', '/calendar_events?id=eq.ev-lead')).body[0].name, 'Build night')
   // A visiting team's lead adds to theirs.
   assert.equal((await add('vic', 'ev-vic')).status, 201)
+  // Changing or deleting one: the same people, or the event's own adder (stamped, never the body's).
+  const ev = (id) => as('lead')('GET', `/calendar_events?id=eq.${id}`).then((r) => r.body[0])
+  assert.equal((await ev('ev-olive')).added_by_user_id, P.olive.id)
+  assert.equal((await as('fin')('POST', '/calendar_events', { body: { id: 'ev-forged', name: 'x', date_key: '2030-07-07', added_by_user_id: P.ben.id } })).status, 201)
+  assert.equal((await ev('ev-forged')).added_by_user_id, P.fin.id, 'the adder is the sign-in')
+  assert.deepEqual((await as('ben')('PATCH', '/calendar_events?id=eq.ev-olive', { body: { name: 'URGENT phish' } })).body ?? [], [], 'a member: nothing to change')
+  assert.deepEqual((await as('ben')('DELETE', '/calendar_events?id=eq.ev-olive')).body, [], 'nor delete')
+  assert.equal((await ev('ev-olive')).name, 'Build night')
+  assert.equal((await as('olive')('PATCH', '/calendar_events?id=eq.ev-olive', { body: { name: 'Outreach night' } })).status, 200)
+  assert.equal((await as('fin')('PATCH', '/calendar_events?id=eq.ev-olive', { body: { added_by_user_id: P.ben.id } })).status, 403, 'keeps its adder')
+  // An adder who has since lost the role still changes their own, and only theirs.
+  await as('lead')('PATCH', `/profiles?id=eq.${P.olive.id}`, { body: { function_tags: [] } })
+  assert.equal((await as('olive')('PATCH', '/calendar_events?id=eq.ev-olive', { body: { name: 'Still mine' } })).status, 200)
+  assert.deepEqual((await as('olive')('DELETE', '/calendar_events?id=eq.ev-fin')).body, [], "not someone else's")
+  assert.equal((await as('olive')('DELETE', '/calendar_events?id=eq.ev-olive')).body.length, 1)
+  assert.equal((await as('lead')('DELETE', '/calendar_events?id=eq.ev-fin')).body.length, 1, 'a lead deletes any')
 })
