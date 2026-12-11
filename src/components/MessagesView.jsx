@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, MessageCircle, PenSquare, Send, Search, RotateCw, Trash2, Check, Users } from 'lucide-react'
-import { useMessages, MAX_BODY } from '../contexts/MessagesContext'
+import { useMessages, MAX_BODY, MAX_GROUP, isGroupKey } from '../contexts/MessagesContext'
 import { useToast } from './ToastProvider'
 import { roleLabel } from '../data/orgRoles'
 import NotificationBell from './NotificationBell'
@@ -12,8 +12,9 @@ import { useUser } from '../contexts/UserContext'
 // The messages themselves, and keeping them live, are MessagesContext's.
 //
 // A new message can go to several people at once, picked by name or by
-// position (everyone holding a role): each of them gets it as their own
-// direct message. A conversation can be deleted, for you only.
+// position (everyone holding a role): two or more people make a group
+// conversation, one thread they all read and answer. A conversation can be
+// deleted for you only; for a group that means leaving it.
 
 function Avatar({ person, size = 'w-9 h-9' }) {
   const name = person?.display_name || '?'
@@ -23,6 +24,21 @@ function Avatar({ person, size = 'w-9 h-9' }) {
   return (
     <div className={`${size} rounded-full shrink-0 bg-gradient-to-br from-brand-blue to-brand-yellow flex items-center justify-center text-sm font-bold text-gray-700`}>
       {name.trim().charAt(0).toUpperCase()}
+    </div>
+  )
+}
+
+// A group's name: its other members, "Ana, Ben +3".
+function groupName(members, me, personById) {
+  const names = (members || []).filter(id => String(id) !== me).map(id => personById(id)?.display_name || 'Former teammate').sort()
+  return names.length <= 2 ? names.join(', ') : `${names.slice(0, 2).join(', ')} +${names.length - 2}`
+}
+const firstName = (p) => String(p?.display_name || 'Someone').split(' ')[0]
+
+function GroupAvatar({ size = 'w-9 h-9' }) {
+  return (
+    <div className={`${size} rounded-full shrink-0 bg-gradient-to-br from-brand-yellow to-brand-blue flex items-center justify-center text-gray-700`} aria-hidden="true">
+      <Users size={16} />
     </div>
   )
 }
@@ -55,9 +71,11 @@ function ConversationList({ conversations, personById, me, openId, onOpen }) {
             No messages yet. Start one with <b>New message</b>.
           </div>
         )}
-        {conversations.map(({ other, last, unread }) => {
-          const person = personById(other)
+        {conversations.map(({ other, members, last, unread }) => {
+          const group = isGroupKey(other)
+          const person = group ? null : personById(other)
           const mine = String(last.sender_id) === me
+          const from = mine ? 'You: ' : group ? `${firstName(personById(last.sender_id))}: ` : ''
           return (
             <button
               key={other}
@@ -66,17 +84,17 @@ function ConversationList({ conversations, personById, me, openId, onOpen }) {
                 openId === other ? 'bg-brand-yellow/20' : 'hover:bg-brand-blue/15'
               }`}
             >
-              <Avatar person={person} />
+              {group ? <GroupAvatar /> : <Avatar person={person} />}
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline gap-2 min-w-0">
                   <span className={`truncate min-w-0 flex-1 text-sm ${unread ? 'font-bold text-gray-800' : 'font-semibold text-gray-700'}`}>
-                    {person?.display_name || 'Former teammate'}
+                    {group ? groupName(members, me, personById) : person?.display_name || 'Former teammate'}
                   </span>
                   <span className="text-[11px] text-gray-600 shrink-0">{shortWhen(last.created_at)}</span>
                 </div>
                 <div className="flex items-center gap-2 min-w-0">
                   <span className={`truncate min-w-0 flex-1 text-xs ${unread ? 'text-gray-800' : 'text-gray-600'}`}>
-                    {mine ? 'You: ' : ''}{last.body}
+                    {from}{last.body}
                   </span>
                   {unread > 0 && (
                     <span className="shrink-0 min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-[11px] font-bold flex items-center justify-center">
@@ -100,7 +118,7 @@ const NOT_POSITIONS = ['Guest', 'Team']
 // everyone who holds that role right now, so the count beside it is how many
 // people it adds.
 function NewMessagePicker({ people, onSent, onOpen, onCancel }) {
-  const { sendMany } = useMessages()
+  const { sendGroup } = useMessages()
   const { addToast } = useToast()
   const [q, setQ] = useState('')
   const [pickedPeople, setPickedPeople] = useState(() => new Set())
@@ -127,19 +145,23 @@ function NewMessagePicker({ people, onSent, onOpen, onCancel }) {
   }, [people, everyone, pickedPeople, pickedRoles])
 
   const toggle = (set, setter, key) => {
-    const next = new Set(set)
-    if (next.has(key)) next.delete(key); else next.add(key)
-    setter(next)
+    setter(prev => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key); else next.add(key)
+      return next
+    })
   }
   const over = text.length > MAX_BODY
-  const ready = recipients.length > 0 && text.trim() && !over && !sending
+  // You and up to 49 others (server/dm.js).
+  const tooMany = recipients.length + 1 > MAX_GROUP
+  const ready = recipients.length > 0 && text.trim() && !over && !tooMany && !sending
   const submit = async () => {
     if (!ready) return
     setSending(true)
-    const n = await sendMany(recipients.map(p => p.id), text)
+    const key = await sendGroup(recipients.map(p => p.id), text)
     setSending(false)
-    if (n === 1) return onOpen(recipients[0].id)
-    addToast(`Sent to ${n} people. Each has it as their own message.`, 'success')
+    if (key) return onOpen(key)
+    addToast("Couldn't send that. Try again.", 'error')
     onSent()
   }
 
@@ -176,7 +198,7 @@ function NewMessagePicker({ people, onSent, onOpen, onCancel }) {
             className="flex-1 bg-transparent outline-none text-sm text-gray-700 placeholder:text-gray-400"
           />
         </div>
-        <p className="text-[11px] text-gray-600 mt-1.5">Tick everyone it should go to. Each person gets it as their own direct message.</p>
+        <p className="text-[11px] text-gray-600 mt-1.5">Tick everyone it should go to. Two or more people make a group conversation everyone in it sees.</p>
       </div>
       <div className="flex-1 overflow-y-auto">
         {!s && people.length > 1 && (
@@ -210,8 +232,9 @@ function NewMessagePicker({ people, onSent, onOpen, onCancel }) {
         <div className="flex items-center gap-2 min-w-0">
           <p className="flex-1 min-w-0 truncate text-xs font-semibold text-gray-700">
             {recipients.length === 0 ? 'Nobody picked yet'
+              : tooMany ? `${recipients.length} people: a group can have at most ${MAX_GROUP - 1} besides you`
               : recipients.length <= 3 ? `To ${recipients.map(p => p.display_name).join(', ')}`
-              : `To ${recipients.length} people`}
+              : `To a group of ${recipients.length} people`}
           </p>
           {recipients.length === 1 && (
             <button onClick={() => onOpen(recipients[0].id)} className="shrink-0 text-xs font-semibold text-brand-blue-ink hover:underline">Open conversation</button>
@@ -233,8 +256,8 @@ function NewMessagePicker({ people, onSent, onOpen, onCancel }) {
           <button
             onClick={submit}
             disabled={!ready}
-            title={recipients.length > 1 ? `Send to ${recipients.length} people` : 'Send'}
-            aria-label={recipients.length > 1 ? `Send to ${recipients.length} people` : 'Send'}
+            title={recipients.length > 1 ? `Start a group with ${recipients.length} people` : 'Send'}
+            aria-label={recipients.length > 1 ? `Start a group with ${recipients.length} people` : 'Send'}
             className="h-10 w-10 shrink-0 rounded-xl bg-brand-yellow hover:bg-brand-yellow-dark disabled:opacity-40 disabled:hover:bg-brand-yellow flex items-center justify-center text-brand-black shadow-sm transition-colors"
           >
             <Send size={16} />
@@ -254,15 +277,21 @@ function Thread({ other, onBack, onDeleted }) {
     setConfirmDelete(false)
     onDeleted()
     const ok = await deleteConversation(other)
-    addToast(ok ? 'Conversation deleted' : "Couldn't delete that conversation. Try again.", ok ? 'success' : 'error')
+    const group = isGroupKey(other)
+    addToast(ok ? (group ? 'You left the group' : 'Conversation deleted') : `Couldn't ${group ? 'leave the group' : 'delete that conversation'}. Try again.`, ok ? 'success' : 'error')
   }
-  const person = personById(other)
+  const group = isGroupKey(other)
+  const person = group ? null : personById(other)
   const [text, setText] = useState('')
   const endRef = useRef(null)
   const thread = useMemo(
-    () => messages.filter(m => (String(m.sender_id) === me && String(m.recipient_id) === other) || (String(m.sender_id) === other && String(m.recipient_id) === me)),
-    [messages, me, other],
+    () => (group
+      ? messages.filter(m => `g:${m.conversation_id}` === other)
+      : messages.filter(m => !m.conversation_id && ((String(m.sender_id) === me && String(m.recipient_id) === other) || (String(m.sender_id) === other && String(m.recipient_id) === me)))),
+    [messages, me, other, group],
   )
+  const members = group ? (thread[0]?.members || []) : null
+  const title = group ? groupName(members, me, personById) : person?.display_name || 'Former teammate'
 
   // While this thread is on screen: no toasts for it, and whatever arrives is read.
   useEffect(() => {
@@ -290,10 +319,13 @@ function Thread({ other, onBack, onDeleted }) {
     <div className="flex flex-col min-w-0 min-h-0 h-full">
       <div className="flex items-center gap-3 pl-3 pr-3 py-2.5 border-b border-gray-100 min-w-0">
         <button onClick={onBack} title="All messages" aria-label="All messages" className="md:hidden p-1.5 rounded-lg text-gray-500 hover:bg-gray-100"><ArrowLeft size={18} /></button>
-        <Avatar person={person} />
-        <h3 className="font-bold text-gray-700 truncate flex-1 min-w-0">{person?.display_name || 'Former teammate'}</h3>
+        {group ? <GroupAvatar /> : <Avatar person={person} />}
+        <div className="flex-1 min-w-0">
+          <h3 className="font-bold text-gray-700 truncate">{title}</h3>
+          {group && <p className="text-[11px] text-gray-600 truncate">Group · {members.length} people</p>}
+        </div>
         {thread.length > 0 && !confirmDelete && (
-          <button onClick={() => setConfirmDelete(true)} title="Delete conversation" aria-label="Delete conversation" className="shrink-0 p-2 rounded-lg text-gray-500 hover:text-red-600 hover:bg-red-50 transition-colors">
+          <button onClick={() => setConfirmDelete(true)} title={group ? 'Leave group' : 'Delete conversation'} aria-label={group ? 'Leave group' : 'Delete conversation'} className="shrink-0 p-2 rounded-lg text-gray-500 hover:text-red-600 hover:bg-red-50 transition-colors">
             <Trash2 size={16} />
           </button>
         )}
@@ -301,17 +333,19 @@ function Thread({ other, onBack, onDeleted }) {
       {/* Asked in the page, not a browser dialog. Deleting is for this person
           only: the other keeps their copy (server/dm.js). */}
       {confirmDelete && (
-        <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-red-200 bg-red-50" role="alertdialog" aria-label="Delete conversation">
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-red-200 bg-red-50" role="alertdialog" aria-label={group ? 'Leave group' : 'Delete conversation'}>
           <p className="flex-1 min-w-[12rem] text-xs text-red-800">
-            Delete this conversation? It is removed for you and can't be brought back. {person?.display_name || 'The other person'} keeps their copy.
+            {group
+              ? "Leave this group? Its messages are removed for you and you won't get new ones. The others keep it and aren't told."
+              : `Delete this conversation? It is removed for you and can't be brought back. ${person?.display_name || 'The other person'} keeps their copy.`}
           </p>
-          <button onClick={remove} className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-red-700 hover:bg-red-800">Delete</button>
+          <button onClick={remove} className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-red-700 hover:bg-red-800">{group ? 'Leave' : 'Delete'}</button>
           <button onClick={() => setConfirmDelete(false)} className="px-3 py-1.5 rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-100">Keep</button>
         </div>
       )}
 
       <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-3 py-3 space-y-1.5">
-        {thread.length === 0 && <p className="text-center text-sm text-gray-600 py-6">Say hello to {person?.display_name || 'them'}.</p>}
+        {thread.length === 0 && <p className="text-center text-sm text-gray-600 py-6">Say hello to {group ? 'the group' : person?.display_name || 'them'}.</p>}
         {thread.map(m => {
           const mine = String(m.sender_id) === me
           const day = dayLabel(m.created_at)
@@ -324,12 +358,14 @@ function Thread({ other, onBack, onDeleted }) {
                 <div className={`min-w-0 max-w-[80%] rounded-2xl px-3 py-2 shadow-sm ${
                   mine ? 'bg-brand-blue/40 text-gray-800 rounded-br-md' : 'bg-white/80 border border-gray-100 text-gray-700 rounded-bl-md'
                 } ${m.failed ? 'opacity-70 border border-red-500' : ''}`}>
+                  {group && !mine && <p className="text-[11px] font-semibold text-brand-blue-ink">{personById(m.sender_id)?.display_name || 'Former teammate'}</p>}
                   <p className="text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.body}</p>
                   <p className={`text-[10px] mt-0.5 ${mine ? 'text-right' : ''} text-gray-600`}>
                     {timeOf(m.created_at)}
                     {mine && m === lastMine && (
                       m.failed ? null
                         : m.pending ? ' · Sending…'
+                        : group ? (Object.keys(m.read_by || {}).length ? ` · Read by ${Object.keys(m.read_by).length}` : ' · Sent')
                         : m.read_at ? ` · Read ${shortWhen(m.read_at)}`
                         : ' · Sent'
                     )}
@@ -356,7 +392,7 @@ function Thread({ other, onBack, onDeleted }) {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() }
             }}
             rows={1}
-            placeholder={`Message ${person?.display_name || ''}`.trim()}
+            placeholder={group ? 'Message the group' : `Message ${person?.display_name || ''}`.trim()}
             className="flex-1 resize-none max-h-40 min-h-[40px] px-3 py-2 rounded-xl bg-white/80 border border-gray-100 text-sm text-gray-700 placeholder:text-gray-400 outline-none focus:border-brand-blue"
             style={{ fieldSizing: 'content' }}
           />

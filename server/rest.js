@@ -148,7 +148,8 @@ export async function handleRest(method, path, query, body, req, claims) {
             throw e
           }
         }
-        await putRow(db, table, row)
+        // A group message can arrive hidden from those who left (dm.js): stored with it.
+        await putRow(db, table, priv ? dm.toStore(row) : row)
         changes.push({ table, type: 'INSERT', record: row })
         if (upsert || UNIQUE[table]) rows.push(row)
         out.push(row)
@@ -169,7 +170,9 @@ export async function handleRest(method, path, query, body, req, claims) {
     const name = table === 'suggestions' ? await callerName(claims) : null
     const updated = await transaction(async (db) => {
       await lockTable(db, table)
-      const matched = filterRows(await tableRows(db), query)
+      const visible = await tableRows(db)
+      // Leaving a group leaves all of it, whichever of its messages were named.
+      const matched = priv ? dm.widenLeave(visible, filterRows(visible, query), patch) : filterRows(visible, query)
       const out = []
       for (const r of matched) {
         if (priv) {

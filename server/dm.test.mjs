@@ -417,3 +417,109 @@ test('live: the recipient gets a message within a second, a third person never d
     for (const c of clients) c.disconnect()
   }
 })
+
+// ---- group conversations -----------------------------------------------------------
+
+const group = (from, members, body, extra = {}) => as(from)('POST', '/direct_messages', { body: { members: members.map(id), body, ...extra } })
+const reply = (from, cid, body, extra = {}) => as(from)('POST', '/direct_messages', { body: { conversation_id: cid, body, ...extra } })
+const inGroup = async (who, cid) => (await as(who)('GET', `/direct_messages?conversation_id=eq.${cid}&order=created_at`)).body
+const storedCount = (cid) => execFileSync(pgTool('psql'), ['-h', '127.0.0.1', '-p', env.PGPORT, '-U', 'scrum', '-d', 'postgres', '-At', '-c',
+  `select count(*) from rows where tbl = 'direct_messages' and data->>'conversation_id' = '${cid}'`], { encoding: 'utf8' }).trim()
+
+test('a group: one message, everyone in it reads it, nobody else does', async () => {
+  const res = await group('alice', ['bob', 'carol'], 'team meeting at 6', { sender_id: id('lena') })
+  assert.equal(res.status, 201)
+  const [m] = res.body
+  assert.equal(res.body.length, 1, 'one row, not one per person')
+  assert.equal(m.sender_id, id('alice'), 'the sender is whoever is signed in')
+  assert.equal(m.recipient_id, null)
+  assert.ok(m.conversation_id)
+  assert.deepEqual(m.members, [id('alice'), id('bob'), id('carol')].sort(), 'the sender is a member')
+  for (const who of ['alice', 'bob', 'carol']) assert.equal((await inGroup(who, m.conversation_id)).length, 1, `${who} reads it`)
+  for (const who of ['lena', 'dan', 'vic']) {
+    assert.equal((await inGroup(who, m.conversation_id)).length, 0, `${who} doesn't`)
+    assert.equal((await as(who)('GET', `/direct_messages?members=cs.{${id('alice')}}`)).body.length, 0, `${who} can't filter their way in`)
+  }
+})
+
+test('a group: members and the conversation are fixed; outsiders cannot post into it', async () => {
+  const [m] = (await group('alice', ['bob', 'carol'], 'fixed?')).body
+  const cid = m.conversation_id
+  const r = await reply('bob', cid, 'yes', { members: [id('bob'), id('lena')] })
+  assert.equal(r.status, 201)
+  assert.deepEqual(r.body[0].members, m.members, 'a reply copies the members, whatever it says')
+  assert.equal((await inGroup('lena', cid)).length, 0, 'lena was not added')
+  const lena = await reply('lena', cid, 'let me in')
+  assert.equal(lena.status, 403, 'not a member')
+  for (const body of [{ members: [id('alice'), id('lena')] }, { conversation_id: 'other' }, { body: 'edited' }, { read_by: { [id('bob')]: 'x' } }]) {
+    assert.equal((await alice('PATCH', `/direct_messages?id=eq.${m.id}`, { body })).status, 403, JSON.stringify(body))
+  }
+  assert.deepEqual((await inGroup('alice', cid))[0].members, m.members)
+  assert.equal((await reply('lena', 'no-such-conversation', 'hi')).status, 400, 'an unknown conversation without members')
+})
+
+test('a group needs 2 to 49 others on your team who can receive messages', async () => {
+  assert.equal((await group('alice', ['bob'], 'just one')).status, 400, 'one other: a direct message instead')
+  assert.equal((await group('alice', ['bob', 'alice'], 'me twice')).status, 400, 'yourself does not count')
+  assert.equal((await group('alice', ['bob', 'gus'], 'with a guest')).status, 400, 'a guest')
+  assert.equal((await group('alice', ['bob', 'tom'], 'with a team login')).status, 400, 'a team login')
+  assert.equal((await group('alice', ['bob', 'vic'], 'with another team')).status, 400, 'another team')
+  const many = await alice('POST', '/direct_messages', { body: { members: Array.from({ length: 50 }, () => crypto.randomUUID()), body: 'too big' } })
+  assert.equal(many.status, 400, '50 others make 51 people')
+  assert.match(many.body?.message || '', /at most 50/)
+  assert.equal((await as('gus')('POST', '/direct_messages', { body: { members: [id('alice'), id('bob')], body: 'guest group' } })).status, 403, 'a guest cannot start one')
+})
+
+test('a group: each member marks it read for themselves only', async () => {
+  const [m] = (await group('alice', ['bob', 'carol'], 'read me')).body
+  const r = await carol('PATCH', `/direct_messages?conversation_id=eq.${m.conversation_id}`, { body: { read_at: '1999-01-01' } })
+  assert.equal(r.status, 200)
+  const [row] = await inGroup('alice', m.conversation_id)
+  assert.deepEqual(Object.keys(row.read_by), [id('carol')], 'only carol, stamped by the server')
+  assert.notEqual(row.read_by[id('carol')], '1999-01-01')
+  await alice('PATCH', `/direct_messages?id=eq.${m.id}`, { body: { read_at: 'now' } })
+  assert.deepEqual(Object.keys((await inGroup('alice', m.conversation_id))[0].read_by), [id('carol')], 'the sender needs no stamp')
+})
+
+test('a group: leaving hides all of it for you, stops what comes after, and the others carry on', async () => {
+  const { RealtimeClient } = await import(join(SERVER_DIR, '..', 'node_modules/@supabase/realtime-js/dist/main/index.js'))
+  const [first] = (await group('alice', ['bob', 'carol'], 'one')).body
+  const cid = first.conversation_id
+  await reply('bob', cid, 'two')
+  // Carol leaves, naming only the first message: she leaves the whole group.
+  const leave = await carol('PATCH', `/direct_messages?id=eq.${first.id}`, { body: { hidden: true } })
+  assert.equal(leave.status, 200)
+  assert.equal((await inGroup('carol', cid)).length, 0, 'all of it is gone for carol')
+  assert.equal((await inGroup('alice', cid)).length, 2, 'alice keeps it')
+  assert.ok(!JSON.stringify(await inGroup('alice', cid)).includes('hidden'), 'and is not told')
+  assert.equal((await reply('carol', cid, 'back?')).status, 403, 'a member who left cannot post')
+
+  const got = { bob: [], carol: [] }
+  const clients = []
+  for (const who of Object.keys(got)) {
+    const c = new RealtimeClient(wsUrl, { params: { apikey: 'anon' } })
+    await c.setAuth(people[who].token)
+    clients.push(c)
+    await new Promise((ok) => c.channel(`grp-${who}`).on('postgres_changes', { event: '*', schema: 'public', table: 'direct_messages' }, (p) => got[who].push(p))
+      .subscribe((status) => { if (status === 'SUBSCRIBED') ok() }))
+  }
+  try {
+    const [after] = (await reply('alice', cid, 'three')).body
+    await sleep(400)
+    assert.ok(got.bob.some((p) => p.eventType === 'INSERT' && p.new.id === after.id), 'bob gets it live')
+    assert.deepEqual(got.carol, [], 'carol gets nothing')
+    assert.equal((await inGroup('carol', cid)).length, 0, 'nor by reading')
+  } finally {
+    for (const c of clients) c.disconnect()
+  }
+  for (const who of ['alice', 'bob']) await as(who)('PATCH', `/direct_messages?conversation_id=eq.${cid}`, { body: { hidden: true } })
+  assert.equal(storedCount(cid), '0', 'everyone left: the messages are deleted')
+})
+
+test('one-to-one messages still work alongside groups', async () => {
+  const [m] = (await send('bob', 'carol', 'just us')).body
+  assert.equal(m.conversation_id ?? null, null)
+  assert.equal(m.members ?? null, null)
+  assert.equal((await carol('GET', `/direct_messages?id=eq.${m.id}`)).body.length, 1)
+  assert.equal((await alice('GET', `/direct_messages?id=eq.${m.id}`)).body.length, 0)
+})
