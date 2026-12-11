@@ -396,3 +396,39 @@ test('a late notice re-filed tells the leads once a day', async () => {
   assert.equal((await inbox('cy')).length, 1)
   assert.ok(sent >= 1 && (await inbox('lead')).length === 1)
 })
+
+test("reminder rows: each team's own", async () => {
+  await person('val', 'Val Visitor', 'Team Lead', { team_number: '1234' })
+  const mk = async (who) => {
+    const r = await h.rest(P[who].token, 'POST', '/calendar_events', { body: { id: randomUUID(), name: 'Build night', category: 'meeting', date_key: '2030-06-06', start_time: '18:00' }, headers: { Prefer: 'return=representation' } })
+    assert.ok([200, 201].includes(r.status), JSON.stringify(r.body))
+    return r.body[0]
+  }
+  const remind = (who, ev, extra = {}) => h.rest(P[who].token, 'POST', '/scheduled_notifications', { body: { id: randomUUID(), event_id: ev.id, send_at: '2030-06-06T17:00:00Z', ...extra }, headers: { Prefer: 'return=representation' } })
+  const ours = await mk('lead'), theirs = await mk('val')
+  assert.equal(theirs.team_number, '1234')
+  const o = await remind('lead', ours)
+  assert.equal(o.status, 201, JSON.stringify(o.body))
+  const ids = (r) => (Array.isArray(r.body) ? r.body.map((x) => x.id) : r.body)
+  // Their lead: ours is as good as not there.
+  assert.equal((await remind('val', ours)).status, 403, 'a reminder on our event')
+  assert.equal((await remind('val', theirs, { team_number: '9082' })).body[0]?.team_number, '1234', "stamped theirs, whatever they send")
+  assert.deepEqual(ids(await h.rest(P.val.token, 'GET', `/scheduled_notifications?id=eq.${o.body[0].id}`)), [])
+  assert.deepEqual(ids(await h.rest(P.val.token, 'PATCH', `/scheduled_notifications?id=eq.${o.body[0].id}`, { body: { status: 'cancelled' }, headers: { Prefer: 'return=representation' } })), [])
+  assert.deepEqual(ids(await h.rest(P.val.token, 'DELETE', `/scheduled_notifications?id=eq.${o.body[0].id}`, { headers: { Prefer: 'return=representation' } })), [])
+  assert.equal((await h.rest(P.lead.token, 'GET', `/scheduled_notifications?id=eq.${o.body[0].id}`)).body[0]?.status, 'pending', 'ours untouched')
+  // And ours can't reach theirs.
+  assert.equal((await remind('lead', theirs)).status, 403)
+  assert.deepEqual((await h.rest(P.lead.token, 'GET', '/scheduled_notifications?team_number=eq.1234')).body, [])
+})
+
+test("another team's edit of our task tells nobody: team scoping runs before the notices (Security-2)", async () => {
+  await clear()
+  const t = await newTask('alice', {})
+  await clear()
+  const r = await h.rest(P.vic.token, 'PATCH', `/tasks?id=eq.${t.id}`, { body: { assignees: ['Ana Ortiz'], lead: 'Ben Hale' }, headers: { Prefer: 'return=representation' } })
+  assert.deepEqual(r.body, [], 'nothing of ours matched')
+  const up = await h.rest(P.vic.token, 'POST', '/tasks', { body: { ...t, assignees: ['Ana Ortiz'] }, headers: { Prefer: 'resolution=merge-duplicates' } })
+  assert.equal(up.status, 403, 'nor by upsert')
+  for (const who of ['ana', 'ben', 'alice', 'lead']) assert.deepEqual(await inbox(who), [], who)
+})

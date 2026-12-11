@@ -65,11 +65,13 @@ function stampOwner(table, row, old, name, claims, now) {
   if (!fields) return row
   const mine = fields(name, String(claims.sub))
   if (!old) return { ...row, ...mine }
-  const kept = Object.fromEntries(Object.keys(mine).map((k) => [k, old[k] ?? null]))
-  const out = { ...row, ...kept }
+  // As stored: a column the old row never had stays absent (older rows).
+  const out = { ...row }
+  const keep = (k) => { if (old[k] === undefined) delete out[k]; else out[k] = old[k] }
+  Object.keys(mine).forEach(keep)
   if (table === 'suggestions') {
     if (out.status !== old.status) Object.assign(out, { decided_by: name, decided_at: now })
-    else Object.assign(out, { decided_by: old.decided_by ?? null, decided_at: old.decided_at ?? null })
+    else ['decided_by', 'decided_at'].forEach(keep)
   }
   return out
 }
