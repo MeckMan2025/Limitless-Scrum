@@ -9,15 +9,15 @@ import { start } from './test-harness.mjs'
 
 let h
 const P = {}
-const add = async (fields) => {
-  const r = await h.rest(P.pm.token, 'POST', '/tasks', { body: { title: 'T', description: 'd', board_id: 'business', sides: ['business', 'hardware'],
+const add = async (fields, who = 'pm') => {
+  const r = await h.rest(P[who].token, 'POST', '/tasks', { body: { title: 'T', description: 'd', board_id: 'business', sides: ['business', 'hardware'],
     assignee: 'Ann Member', assignees: ['Ann Member'], lead: 'Lou Lead', status: 'done', due_date: '2026-12-20', ...fields } })
   assert.equal(r.status, 201)
   return r.body[0]
 }
 const markDone = (who, id) => h.rest(P[who].token, 'PATCH', `/tasks?id=eq.${id}`, { body: { status: 'completed', completed_at: new Date().toISOString() } })
 const patch = (who, id, body) => h.rest(P[who].token, 'PATCH', `/tasks?id=eq.${id}`, { body })
-const row = async (id) => (await h.rest(P.pm.token, 'GET', `/tasks?id=eq.${id}`)).body[0]
+const row = async (id, who = 'pm') => (await h.rest(P[who].token, 'GET', `/tasks?id=eq.${id}`)).body[0]
 
 before(async () => {
   h = await start('scrum-signoff-test-')
@@ -144,15 +144,17 @@ test('notifications: the department leads when it reaches 100%, the people on it
 
 test("only the task's own team signs it off (review SF1)", async () => {
   const home = await add({ sides: ['business'] })
+  // Another team's task is as good as not there (teamScope.js): nothing matches.
   const r = await markDone('vic', home.id)
-  assert.equal(r.status, 403, "another team's Business Lead can't sign a home task")
-  assert.match(r.body.message, /team/)
+  assert.deepEqual([r.status, r.body], [200, []], "another team's Business Lead can't sign a home task")
   assert.equal((await row(home.id)).status, 'done')
   assert.deepEqual((await row(home.id)).done_signoffs, {})
-  const theirs = await add({ sides: ['business'], owner_team: '1234' })
-  assert.equal((await markDone('bl', theirs.id)).status, 403, "a home Business Lead can't sign the visiting team's task")
+  // Their own task, made by them: a home account can't write into another team.
+  const theirs = await add({ sides: ['business'] }, 'vic')
+  assert.equal(theirs.owner_team, '1234')
+  assert.deepEqual((await markDone('bl', theirs.id)).body, [], "a home Business Lead can't sign the visiting team's task")
   assert.equal((await markDone('vic', theirs.id)).status, 200, 'their own Business Lead can')
-  const done = await row(theirs.id)
+  const done = await row(theirs.id, 'vic')
   assert.equal(done.status, 'completed')
   assert.equal(done.done_signoffs.business.by, 'Vic Visitor')
   assert.equal((await markDone('bl', home.id)).status, 200, 'and the home lead signs the home task')
