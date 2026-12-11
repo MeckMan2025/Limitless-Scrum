@@ -56,7 +56,8 @@ for (const [table, col] of Object.entries(TABLES)) {
     const patched = await as('ben')('PATCH', `/${table}?id=eq.${table}-h1`, { body: { title: 'edited at home' } })
     assert.equal(patched.body[0]?.title, 'edited at home')
     assert.equal(patched.body[0][col], null, 'a home row keeps its blank team')
-    assert.deepEqual((await as('lead')('DELETE', `/${table}?id=eq.${table}-h2`)).body.map((x) => x.id), [`${table}-h2`])
+    assert.equal((await as('lead')('POST', `/${table}`, { body: row(table, `${table}-h3`) })).status, 201)
+    assert.deepEqual((await as('lead')('DELETE', `/${table}?id=eq.${table}-h3`)).body.map((x) => x.id), [`${table}-h3`])
   })
 
   test(`${table}: a visitor's own rows are theirs; nobody moves rows between teams`, async () => {
