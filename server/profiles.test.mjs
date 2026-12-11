@@ -89,7 +89,7 @@ test('a member may resend unchanged powers, and clear must_change_password', asy
 test("a member can't write anyone else's profile, by PATCH or upsert", async () => {
   assert.equal((await patch(member, lead.id, { short_bio: 'hacked' })).status, 403)
   assert.equal((await patch(member, lead.id, { function_tags: [] })).status, 403)
-  assert.equal((await h.rest(member.token, 'PATCH', '/profiles?select=*', { body: { short_bio: 'all of you' } })).status, 403, 'unfiltered PATCH')
+  assert.equal((await h.rest(member.token, 'PATCH', '/profiles?select=*', { body: { short_bio: 'all of you' } })).status, 400, 'unfiltered PATCH (writeLimits.js)')
   assert.equal((await upsert(member, { id: lead.id, function_tags: [] })).status, 403)
   assert.equal((await upsert(member, { id: member.id, function_tags: ['Co-Founder'] })).status, 403, 'upsert onto own row')
   assert.deepEqual((await get(lead, lead.id)).function_tags, ['Co-Founder'])

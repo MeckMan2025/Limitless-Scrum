@@ -55,7 +55,25 @@ const MIGRATIONS = [
   // Notifications are deduplicated by key (notify.js): find them by it.
   `create index if not exists rows_notifications_dedupe on rows ((data->>'dedupe')) where tbl = 'notifications'`,
   // …and counted by sender (notify.js PER_PAIR_MAX).
-  `create index if not exists rows_notifications_sender on rows ((data->>'sender_id'), (data->>'created_at')) where tbl = 'notifications'`
+  `create index if not exists rows_notifications_sender on rows ((data->>'sender_id'), (data->>'created_at')) where tbl = 'notifications'`,
+  // Who wrote what (audit.js). Its own table, outside rows: REST can never
+  // read or write it; only cli.js audit reads it.
+  `create table audit_log (
+     id        bigserial primary key,
+     ts        timestamptz not null default now(),
+     caller    text,
+     name      text,
+     team      text,
+     method    text not null,
+     target    text not null,
+     status    int,
+     row_ids   jsonb,
+     row_count int,
+     deleted   jsonb,
+     detail    jsonb
+   );
+   create index audit_log_ts on audit_log (ts);
+   create index audit_log_target_ts on audit_log (target, ts)`,
 ]
 
 export async function migrate() {

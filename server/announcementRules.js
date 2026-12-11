@@ -19,6 +19,7 @@
 //   one is. Who posted it and when stay as they were.
 
 import { randomUUID } from 'node:crypto'
+import { deleteCapRefusal } from './writeLimits.js'
 import { filterRows, orderRows, project, RESERVED } from '../src/lib/restQuery.js'
 import { pool, readTable, lockTable, putRow, deleteRow, transaction } from './db.js'
 import { publish } from './realtime.js'
@@ -139,12 +140,15 @@ export async function handleAnnouncements(method, table, query, body, req, claim
     const out = await transaction(async (db) => {
       await lockTable(db, table)
       const matched = filterRows(ours(await readTable(db, table, query)), query)
+      const tooMany = deleteCapRefusal(table, query, matched.length)
+      if (tooMany) throw Object.assign(new Error(tooMany), { answer: refuse(400, tooMany) })
       for (const r of matched) {
         await deleteRow(db, table, r.id)
         changes.push({ table, type: 'DELETE', old_record: r, only: audience })
       }
       return matched
-    })
+    }).catch((e) => { if (e.answer) return e; throw e })
+    if (out instanceof Error) return out.answer
     publish(changes)
     return done(out, 200)
   }

@@ -123,7 +123,8 @@ test('profiles: PATCH whose filter matches several rows, others included, is ref
     'select=id',
   ]) {
     const r = await patch(P.member, q, { short_bio: 'mass edit' })
-    assert.equal(r.status, 403, q)
+    // No row filter at all is refused before anything else (writeLimits.js).
+    assert.equal(r.status, q === 'select=id' ? 400 : 403, q)
   }
   // A non-senior admin, matching themselves and a senior lead, moving a senior tag.
   const r = await patch(P.pm, `or=(id.eq.${P.pm.id},id.eq.${P.lead.id})`, { function_tags: ['Project Manager'] })
