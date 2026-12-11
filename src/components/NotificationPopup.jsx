@@ -9,7 +9,7 @@ const ROLE_EMOJI = {
   'Co-Project Manager': '🚀', 'Co-Business Lead': '💼', 'Co-Technical Lead': '🛠️', 'Co-Programming Lead': '💻',
   'Presentation Lead': '🎤', 'Co-Presentation Lead': '🎤', 'Presentation Member': '🎙️',
   'Communications': '📣', 'Finance': '💰', 'Outreach': '🌍',
-  'CAD': '📐', 'Assembly/Building': '🔩', 'Wiring': '⚡', 'Programming': '💻', 'Scouting': '🔭',
+  'CAD': '📐', 'Assembly/Building': '🔩', 'Wiring': '⚡', 'Manufacturing': '🏭', 'Programming': '💻', 'Scouting': '🔭',
   'Guest': '👋',
 }
 

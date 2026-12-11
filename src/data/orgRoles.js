@@ -49,6 +49,7 @@ export const TECHNICAL_GROUPS = [
       { tag: 'Assembly/Building', desc: 'Builds, machines and assembles the robot\'s drivetrain and mechanisms, and keeps them working.' },
       { tag: 'Wiring', desc: 'Wires the robot: battery, power distribution, motor controllers, the roboRIO, CAN and sensors.' },
       { tag: 'CAD', desc: 'Designs the robot in CAD: mechanisms, the full robot model and drawings to build from.' },
+      { tag: 'Manufacturing', desc: 'Makes the robot\'s parts from the CAD drawings: cutting, drilling, machining and 3D printing, and keeps the tools and stock ready.' },
       { tag: 'Pit Crew', desc: 'Keeps the robot ready between matches at competitions: repairs, battery swaps, checklists and inspection.' },
     ],
   },
@@ -104,7 +105,7 @@ export const SAFETY_ROLES = [
 // Leadership / support role descriptions (tooltips for those sections)
 export const LEAD_DESC = {
   'Business Lead': 'Leads the business department: communications, finance, outreach and media.',
-  'Technical Lead': 'Leads the mechanical department: building, electrical, CAD and the pit crew.',
+  'Technical Lead': 'Leads the mechanical department: building, electrical, CAD, manufacturing and the pit crew.',
   'Programming Lead': 'Leads the software department: programming and strategy/scouting.',
   'Presentation Lead': 'Leads the presentation team: judged presentations, award interviews and the team\'s pitch.',
   'Team Lead': TEAM_LEAD_ROLE.desc,
