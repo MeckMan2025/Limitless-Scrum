@@ -34,12 +34,17 @@ const keyOf = (t) => {
 }
 
 // Who the caller is, for these rules: { team, tags }, or undefined when they
-// have no profile yet (they then reach nothing).
+// have no profile yet (they then reach nothing). Their team is the profile's,
+// or a team login's own address (team1234@teams.radical), as the Trash and
+// sign-off read it, so a team login whose profile lacks a team is never home.
 export async function callerScope(claims, db = pool) {
   const id = String(claims?.sub ?? '')
   if (!id) return undefined
   const p = (await readTable(db, 'profiles', new URLSearchParams({ id: `eq.${id}` }))).find((r) => String(r.id) === id)
-  return p ? { team: keyOf(p.team_number), tags: Array.isArray(p.function_tags) ? p.function_tags : [] } : undefined
+  const loginTeam = /^team(\d+)@teams\.radical$/i.exec(String(claims?.email || ''))?.[1]
+  if (!p && !loginTeam) return undefined
+  const team = loginTeam && keyOf(loginTeam) !== null ? keyOf(loginTeam) : keyOf(p?.team_number)
+  return { team, tags: Array.isArray(p?.function_tags) ? p.function_tags : [] }
 }
 
 // May this caller read, change or delete this row?
