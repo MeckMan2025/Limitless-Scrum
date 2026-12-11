@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { onlyMyTeam, storedTeamScope } from '../lib/teamScope'
 import { restHeaders } from '../lib/restHeaders'
-import { X, Users, CheckCircle, Lock, XCircle, Wrench, Clock, Briefcase, Cpu, ClipboardList, GraduationCap, Gamepad2, HardHat, Compass } from 'lucide-react'
+import { X, Users, CheckCircle, Lock, XCircle, Wrench, Clock, Briefcase, Cpu, ClipboardList, GraduationCap, Gamepad2, HardHat, Compass, Presentation as PresentationIcon } from 'lucide-react'
 import { supabase } from '../supabase'
 import NotificationBell from './NotificationBell'
 import { usePresenceContext } from '../contexts/PresenceContext'
@@ -31,7 +31,7 @@ const hasTag = (p, tag) => (p.function_tags || []).some(t => t === tag)
 // Pink "top" border = leadership, derived from the actual role tags so every
 // leader is highlighted consistently (the authority_tier field is unreliable).
 const LEADERSHIP_TAGS_FOR_BORDER = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
-  'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
+  'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead', 'Presentation Lead', 'Co-Presentation Lead']
 function deriveTier(p) {
   const tags = p.function_tags || []
   if (tags.some(t => LEADERSHIP_TAGS_FOR_BORDER.includes(t))) return 'top'
@@ -40,8 +40,17 @@ function deriveTier(p) {
 }
 
 // ── Color themes: orange = Business, blue = Mechanical, green = Software,
-// purple = Drive Team, red = Safety ──
+// teal = Presentation, purple = Drive Team, red = Safety ──
 const THEME = {
+  teal: {
+    box: 'bg-teal-50 border-teal-300', title: 'text-teal-700',
+    mini: 'border-teal-300 bg-white/70', miniLabel: 'text-teal-700',
+    chip: 'bg-teal-100 text-teal-800 hover:bg-teal-200',
+    leadChip: 'bg-teal-500 text-white hover:bg-teal-600',
+    tile: 'bg-white border-2 border-teal-200 text-teal-900 shadow-sm hover:border-teal-400 hover:shadow-md',
+    leadTile: 'bg-teal-100 border-2 border-teal-500 text-teal-900 shadow-sm hover:bg-teal-200 hover:shadow-md',
+    photoRing: 'ring-2 ring-teal-200',
+  },
   orange: {
     box: 'bg-orange-50 border-orange-300', title: 'text-orange-700',
     mini: 'border-orange-300 bg-white/70', miniLabel: 'text-orange-700',
@@ -174,7 +183,7 @@ function RoleBox({ role, people, theme, onClick }) {
 }
 
 // ── Business department (single orange box, flat roles) ──
-const DEPT_ICON = { business: Briefcase, hardware: Wrench, software: Cpu }
+const DEPT_ICON = { business: Briefcase, hardware: Wrench, software: Cpu, presentation: PresentationIcon }
 
 // ── One department box. Business, Mechanical and Software are peers: each owns
 // its own lead, and none of them sits under another. ──
@@ -375,9 +384,9 @@ function OrgChart({ onViewProfile }) {
     .filter(t => !LEADERSHIP_TAGS.has(t) && !catalogTags.has(t) && !NOT_A_ROLE.has(t))
   const extraTech = extraTags.map(t => ({ tag: t, desc: ROLE_DESC[t] || 'Custom team role.' }))
 
-  // Custom (non-catalog) role tags get appended to the last department (Software).
-  const departments = DEPARTMENTS.map((d, i) =>
-    i === DEPARTMENTS.length - 1 && extraTech.length
+  // Custom (non-catalog) role tags get appended to Software.
+  const departments = DEPARTMENTS.map(d =>
+    d.key === 'software' && extraTech.length
       ? { ...d, roles: [...d.roles, ...extraTech] }
       : d
   )
@@ -421,8 +430,8 @@ function OrgChart({ onViewProfile }) {
               {/* The student team captain, over all of it */}
               <TeamLeadBox people={teamLeads} onClick={handleCardClick} />
 
-              {/* Three equal departments: Business (orange) · Mechanical (blue) · Software (green) */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
+              {/* Equal departments: Business (orange) · Mechanical (blue) · Software (green) · Presentation (teal) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
                 {departments.map(dept => (
                   <Department
                     key={dept.key}

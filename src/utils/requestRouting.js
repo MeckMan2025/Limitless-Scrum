@@ -1,6 +1,7 @@
 import { triggerPush } from './pushHelper'
 import { storedTeamScope } from '../lib/teamScope'
 import { lazyHeadersWith } from '../lib/restHeaders'
+import { LEAD_TAGS } from '../lib/leadTags'
 
 // Route a freshly submitted request to the people who actually review that
 // kind of request — money asks go to Finance, everything else to the leads.
@@ -10,8 +11,6 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
 const headers = lazyHeadersWith({ 'Content-Type': 'application/json' })
 
-const LEAD_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
-  'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
 const FULL_LEADS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager']
 
 const LABELS = {

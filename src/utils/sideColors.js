@@ -42,6 +42,10 @@ const TAG_SIDE = {
   'Programming Lead': 'blue',
   'Pit Crew': 'blue',
   'Media': 'orange',
+  // The presentation team speaks for the team, as Business does.
+  'Presentation Lead': 'orange',
+  'Co-Presentation Lead': 'orange',
+  'Presentation Member': 'orange',
   'Driver': 'blue',
   'Operator': 'blue',
   'Drive Coach': 'blue',

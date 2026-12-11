@@ -311,6 +311,7 @@ const ROLE_EMOJI = {
   'Co-Founder': '👑', 'Mentor': '🎓', 'Coach': '🏆', 'Team Lead': '🧭', 'Project Manager': '🚀',
   'Business Lead': '💼', 'Technical Lead': '⚙️', 'Programming Lead': '💻',
   'Co-Project Manager': '🚀', 'Co-Business Lead': '💼', 'Co-Technical Lead': '⚙️', 'Co-Programming Lead': '💻',
+  'Presentation Lead': '🎤', 'Co-Presentation Lead': '🎤', 'Presentation Member': '🎙️',
 }
 const ROLE_EMOJIS = Object.fromEntries(Object.entries(ROLE_EMOJI).map(([tag, emoji]) => [tag, { emoji, label: roleLabel(tag) }]))
 
