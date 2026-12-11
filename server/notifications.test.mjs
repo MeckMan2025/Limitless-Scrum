@@ -110,18 +110,25 @@ test("an upsert can't rewrite someone else's notification", async () => {
   assert.equal((await rest('ann', 'GET', `/notifications?id=eq.${anns}`)).body[0].body, 'original')
 })
 
-test("User Management's purge: an admin removes a member's; a visiting controller only their team's", async () => {
-  const bens = await notify('ann', 'ben', 'x')
-  const vics = await notify('ann', 'vic', 'y')
-  const anns = await notify('ben', 'ann', 'z')
-  assert.equal((await rest('ann', 'DELETE', `/notifications?user_id=eq.${P.ben.id}`)).status, 200, 'a PM purges')
-  assert.equal(await exists(bens), false)
-  assert.deepEqual((await rest('coach', 'DELETE', `/notifications?user_id=eq.${P.ann.id}`)).body, [], "the visiting controller can't reach ours")
-  assert.equal(await exists(anns), true)
-  assert.equal((await rest('coach', 'DELETE', `/notifications?user_id=eq.${P.vic.id}`)).status, 200)
-  assert.equal(await exists(vics), false, 'but purges their own member')
-  assert.deepEqual((await rest('ben', 'DELETE', `/notifications?user_id=eq.${P.ann.id}`)).body, [], 'a member purges nobody')
-  assert.equal(await exists(anns), true)
+test("User Management's purge: an admin clears a removed account's notifications, and nobody else's", async () => {
+  await person('leaving', 'leaving@example.org', 'Programming', 'Lee Leaving')
+  const leavings = await notify('ann', 'leaving', 'x')
+  const bens = await notify('ann', 'ben', 'y')
+  const leads = await notify('ben', 'lead', 'z')
+  // A live member's, a Co-Founder's: not even a lead's to clear (review: any
+  // admin, student co-leads included, could delete anyone's).
+  assert.deepEqual((await rest('ann', 'DELETE', `/notifications?user_id=eq.${P.ben.id}`)).body, [], "a PM can't clear a member's")
+  assert.deepEqual((await rest('ann', 'DELETE', `/notifications?user_id=eq.${P.lead.id}`)).body, [], "nor a Co-Founder's")
+  assert.deepEqual((await rest('coach', 'DELETE', `/notifications?user_id=eq.${P.ben.id}`)).body, [], 'nor a visiting controller')
+  assert.equal(await exists(bens), true)
+  assert.equal(await exists(leads), true)
+  // The account goes (admin-delete-user), then the purge, as User Management does it.
+  const gone = await h.api('POST', '/functions/v1/admin-delete-user', { auth: P.lead.token, body: { userId: P.leaving.id } })
+  assert.equal(gone.status, 200, JSON.stringify(gone.body))
+  assert.deepEqual((await rest('ben', 'DELETE', `/notifications?user_id=eq.${P.leaving.id}`)).body, [], 'a member purges nobody')
+  assert.equal(await exists(leavings), true)
+  assert.equal((await rest('ann', 'DELETE', `/notifications?user_id=eq.${P.leaving.id}`)).body.length, 1, 'an admin clears what the removed account left')
+  assert.equal(await exists(leavings), false)
 })
 
 test('realtime: a new notification reaches its owner only', async () => {

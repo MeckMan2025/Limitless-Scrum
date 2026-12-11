@@ -26,6 +26,7 @@ import { publish } from './realtime.js'
 import { authorizeAdmin, teamKey } from './functions.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 import { parsePrefer } from './restWrite.js'
+import { callerScope } from './teamScope.js'
 
 export const POLL_TABLES = ['polls', 'poll_votes']
 const MAX_OPTIONS = 6
@@ -44,7 +45,8 @@ async function whoIs(claims) {
   const teamLogin = tags.includes('Team') || /^team\d+@teams\.radical$/i.test(claims.email || '')
   // The app's rule (usePermissions): no tier means guest.
   const guest = !p || tags.includes('Guest') || (!teamLogin && (p.authority_tier || 'guest') === 'guest')
-  return { team: teamKey(p?.team_number), name: p?.display_name || claims.email || 'Someone', canVote: !!p && !guest && !teamLogin }
+  // One definition of "your team" (teamScope.js); no profile: undefined, matching no poll.
+  return { team: (await callerScope(claims))?.team, name: p?.display_name || claims.email || 'Someone', canVote: !!p && !guest && !teamLogin }
 }
 
 // Everyone on one team, for realtime.

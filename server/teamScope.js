@@ -15,37 +15,49 @@
 // Who you are comes from your profile's team_number. No profile yet: nothing.
 
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
+import { LEAD_TAGS } from '../src/lib/leadTags.js'
 import { pool, readTable } from './db.js'
 
-// table -> the column holding its team.
-// Attendance: a recorder takes their own team's (attendanceRules.js decides
-// who records at all).
+// table -> the column holding its team. Every table here is its own team's:
+// read, written, changed and deleted only there (special cases below).
 export const TEAM_COLUMN = {
-  tasks: 'owner_team', suggestions: 'team_number', requests: 'team_number',
+  tasks: 'owner_team', boards: 'owner_team', considered_teams: 'owner_team',
+  suggestions: 'team_number', requests: 'team_number', request_reminders: 'team_number',
   attendance_sessions: 'team_number', attendance_records: 'team_number',
+  absence_notices: 'team_number', standing_notices: 'team_number', cleanup_assignments: 'team_number',
+  calendar_events: 'team_number', calendar_birthday_reactions: 'team_number', scheduled_notifications: 'team_number',
+  design_matrices: 'team_number', announcements: 'team_number', announcement_votes: 'team_number',
+  fun_quotes: 'team_number', season_photos: 'team_number', expense_log: 'team_number',
+  outreach_log: 'team_number', past_members: 'team_number',
+  // Special (RULES): who beyond the team, or less than all of it.
+  messages: 'team_number', alliance_hubs: 'team_number', daily_pulse: 'team_number',
+  team_survey_responses: 'team_number', interested_teams: 'team_number', team_accounts: 'team_number',
   // Plans for our approved ideas (planRules.js) are our own: the rows carry
   // no team, so they read as home's, and only our team reads them, over REST
   // and realtime. Writes stay planRules.js's (guardPlans refuses REST writes).
   suggestion_plans: 'team_number',
 }
 
-// Seen across every team by a home-team member holding this tag: suggestions
-// are feedback on the app itself, read and answered by our Co-Founders
-// (SuggestionsView: "Reviewers read every team's ideas"; lib/cofounders.js).
-const REVIEWED_BY = { suggestions: 'Co-Founder' }
+// Tables a person owns by user_id (no team): only they reach their rows; a
+// home account admin may also delete them (removing a member).
+const PERSONAL = new Set(['push_subscriptions', 'apns_tokens'])
 
-export const teamScoped = (table) => Object.hasOwn(TEAM_COLUMN, table)
+// Other teams see these of a profile, no more: who someone is and their team
+// (names on shared screens, alliance chat). Everything else stays in the team.
+export const PUBLIC_PROFILE = ['id', 'display_name', 'team_number', 'avatar_url']
+
+export const teamScoped = (table) => Object.hasOwn(TEAM_COLUMN, table) || PERSONAL.has(table)
 
 // null: the home team; otherwise the team number.
-const keyOf = (t) => {
+export const keyOf = (t) => {
   const s = String(t ?? '').trim()
   return s === '' || s === HOME_TEAM_NUMBER ? null : s
 }
 
-// Who the caller is, for these rules: { team, tags }, or undefined when they
-// have no profile yet (they then reach nothing). Their team is the profile's,
-// or a team login's own address (team1234@teams.radical), as the Trash and
-// sign-off read it, so a team login whose profile lacks a team is never home.
+// Who the caller is, for these rules, or undefined when they have no profile
+// yet (they then reach nothing). Their team is a team login's own address
+// (team1234@teams.radical), else their profile's.
+//   { id, team, tags, lead (a lead of their own team), homeCoFounder, homeAdmin }
 export async function callerScope(claims, db = pool) {
   const id = String(claims?.sub ?? '')
   if (!id) return undefined
@@ -53,22 +65,74 @@ export async function callerScope(claims, db = pool) {
   const loginTeam = /^team(\d+)@teams\.radical$/i.exec(String(claims?.email || ''))?.[1]
   if (!p && !loginTeam) return undefined
   const team = loginTeam && keyOf(loginTeam) !== null ? keyOf(loginTeam) : keyOf(p?.team_number)
-  return { team, tags: Array.isArray(p?.function_tags) ? p.function_tags : [] }
+  const tags = Array.isArray(p?.function_tags) ? p.function_tags : []
+  const teamLogin = !!loginTeam || tags.includes('Team')
+  const lead = !teamLogin && (p?.role === 'lead' || tags.some((t) => LEAD_TAGS.includes(t)))
+  return {
+    id, team, tags, lead,
+    homeCoFounder: team === null && !teamLogin && tags.includes('Co-Founder'),
+    // functions.js authorizeAdmin's home side (its ADMIN_TAGS is LEAD_TAGS).
+    homeAdmin: team === null && lead,
+  }
 }
 
-// May this caller read, change or delete this row?
-export function mayReach(table, row, scope) {
+const own = (table, row, s) => keyOf(row?.[TEAM_COLUMN[table]]) === s.team
+const mine = (row, s) => String(row?.user_id ?? '') === s.id
+// The teams a hub message belongs to, stamped on it when it was posted (prepareInsert).
+const inHub = (row, s) => Array.isArray(row?.hub_teams) && row.hub_teams.some((t) => keyOf(t) === s.team)
+
+// Special cases: [who reads, who changes or deletes]. The rest: their team.
+const RULES = {
+  // Feedback on the app: our Co-Founders read and answer every team's.
+  suggestions: [(r, s) => own('suggestions', r, s) || s.homeCoFounder, (r, s) => own('suggestions', r, s) || s.homeCoFounder],
+  // A hub pairs two teams: both see it; the team that made it changes it.
+  alliance_hubs: [(r, s) => own('alliance_hubs', r, s) || [r?.team1, r?.team2].some((t) => keyOf(t) === s.team), (r, s) => own('alliance_hubs', r, s)],
+  // The team's chat, and a hub's chat for every team in the hub.
+  messages: [(r, s) => own('messages', r, s) || inHub(r, s), (r, s) => own('messages', r, s) || inHub(r, s)],
+  // How someone feels: them and their team's leads.
+  daily_pulse: [(r, s) => own('daily_pulse', r, s) && (mine(r, s) || s.lead), (r, s) => own('daily_pulse', r, s) && mine(r, s)],
+  // Visiting teams' feedback, read by our Co-Founders.
+  team_survey_responses: [(r, s) => own('team_survey_responses', r, s) || s.homeCoFounder, (r, s) => own('team_survey_responses', r, s)],
+  // Teams that would like the app: our Co-Founders' list. Anyone may add to it.
+  interested_teams: [(r, s) => s.homeCoFounder, (r, s) => s.homeCoFounder],
+  // Shared logins: your own, your team's; all for our account admins (teamAccountsRule.js decides writes).
+  team_accounts: [(r, s) => own('team_accounts', r, s) || mine(r, s) || s.homeAdmin, (r, s) => own('team_accounts', r, s) || mine(r, s) || s.homeAdmin],
+}
+
+// May this caller reach this row: read it (mode 'read'), or change or delete
+// it ('write')?
+export function mayReach(table, row, scope, mode = 'read') {
   if (!scope) return false
-  if (keyOf(row?.[TEAM_COLUMN[table]]) === scope.team) return true
-  return scope.team === null && !!REVIEWED_BY[table] && scope.tags.includes(REVIEWED_BY[table])
+  if (PERSONAL.has(table)) return mine(row, scope) || (mode === 'write' && scope.homeAdmin)
+  const rule = RULES[table]
+  if (rule) return !!rule[mode === 'write' ? 1 : 0](row, scope)
+  return own(table, row, scope)
+}
+
+// What this caller may see of a row they read: all of it, or for another
+// team's profile, PUBLIC_PROFILE only.
+export function shapeRow(table, row, scope) {
+  if (table !== 'profiles' || !row) return row
+  if (scope && keyOf(row.team_number) === scope.team) return row
+  const out = {}
+  for (const k of PUBLIC_PROFILE) if (k in row) out[k] = row[k]
+  return out
 }
 
 // For a new row: null if it goes into the caller's own team (a visitor's
 // blank team is stamped with theirs; home rows stay blank), else why not.
+// Personal rows are the caller's own.
 export function teamWriteRefusal(table, row, scope) {
   if (!scope) return 'Finish setting up your profile first'
-  const col = TEAM_COLUMN[table]
   if (!row || typeof row !== 'object') return null
+  if (PERSONAL.has(table) || table === 'daily_pulse') {
+    if (row.user_id == null || String(row.user_id).trim() === '') row.user_id = scope.id
+    if (String(row.user_id) !== scope.id) return 'That belongs to someone else'
+    if (PERSONAL.has(table)) return null
+  }
+  // Our account admins set up other teams' logins (teamAccountsRule.js decides).
+  if (table === 'team_accounts' && scope.homeAdmin) return null
+  const col = TEAM_COLUMN[table]
   if (String(row[col] ?? '').trim() === '') {
     if (scope.team !== null) row[col] = scope.team
     return null
@@ -76,8 +140,29 @@ export function teamWriteRefusal(table, row, scope) {
   return keyOf(row[col]) === scope.team ? null : 'That belongs to another team'
 }
 
-// For a change: does it move the row to another team? (Blank means home.)
+// Before a new row is written, what only the server may decide on it: a hub
+// message names the hub's teams (who reads it), and only a hub's teams post
+// in it. null to go ahead, or why not.
+export async function prepareInsert(table, row, scope, db = pool) {
+  if (table !== 'messages' || !row || typeof row !== 'object') return null
+  delete row.hub_teams
+  const hubId = /^alliance-(.+)$/.exec(String(row.channel ?? ''))?.[1]
+  if (!hubId) return null
+  const hub = (await readTable(db, 'alliance_hubs', new URLSearchParams({ id: `eq.${hubId}` }))).find((h) => String(h.id) === hubId)
+  if (!hub || !mayReach('alliance_hubs', hub, scope)) return "That alliance hub isn't yours"
+  row.hub_teams = [...new Set([hub.team_number, hub.team1, hub.team2].map((t) => keyOf(t) ?? HOME_TEAM_NUMBER))]
+  return null
+}
+
+// For a change: does it move the row to another team, or to another person,
+// or rewrite what only the server sets?
 export const movesTeam = (table, row, patch) => {
+  if (!patch) return false
+  if (PERSONAL.has(table) || table === 'daily_pulse') {
+    if ('user_id' in patch && String(patch.user_id) !== String(row?.user_id)) return true
+    if (PERSONAL.has(table)) return false
+  }
+  if (table === 'messages' && ('hub_teams' in patch || ('channel' in patch && patch.channel !== row?.channel))) return true
   const col = TEAM_COLUMN[table]
-  return !!patch && col in patch && keyOf(patch[col]) !== keyOf(row?.[col])
+  return col in patch && keyOf(patch[col]) !== keyOf(row?.[col])
 }

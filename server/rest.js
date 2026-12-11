@@ -17,7 +17,7 @@ import { looseEq, filterRows, orderRows, project } from '../src/lib/restQuery.js
 import { pool, validTable, readTable, lockTable, putRow, deleteRow, transaction } from './db.js'
 import { approvedRole } from './auth.js'
 import { publish } from './realtime.js'
-import { UNIQUE, parsePrefer, conflictColumns, upsertTarget, insertClash, normalizeBody } from './restWrite.js'
+import { UNIQUE, parsePrefer, conflictColumns, conflictAllowed, upsertTarget, insertClash, normalizeBody } from './restWrite.js'
 import { guardTeamAccounts } from './teamAccountsRule.js'
 import { cascadeRename } from './renameCascade.js'
 import { guardProfiles } from './profiles-rule.js'
@@ -30,7 +30,7 @@ import { ANNOUNCEMENT_TABLE, handleAnnouncements } from './announcementRules.js'
 import { guardTasks } from './taskTrash.js'
 import { signoffCaller, stampTask, notifySignoff } from './taskSignoff.js'
 import { NOTIFICATIONS, guardNotifications } from './notificationsRule.js'
-import { teamScoped, callerScope, mayReach, teamWriteRefusal, movesTeam } from './teamScope.js'
+import { teamScoped, callerScope, mayReach, shapeRow, teamWriteRefusal, prepareInsert, movesTeam } from './teamScope.js'
 import { guardSuggestionReview } from './suggestionReview.js'
 import { PLAN_TABLE, guardPlans } from './planRules.js'
 
@@ -73,6 +73,8 @@ export async function handleRest(method, path, query, body, req, claims) {
   normalizeBody(table, body)
   const pref = parsePrefer(req.headers.prefer)
   if (pref.invalid) return pgError(400, 'PGRST102', 'Prefer: resolution must be merge-duplicates or ignore-duplicates, once')
+  // Only the upsert keys the app uses (restWrite.js CONFLICT_KEYS), before any guard reads the request.
+  if (!conflictAllowed(table, query)) return pgError(400, 'PGRST100', `on_conflict=${query.get('on_conflict')} is not allowed on ${table}`)
   const refusedProfile = table === 'profiles' && await guardProfiles(method, query, body, req, claims); if (refusedProfile) return refusedProfile
   const refusedInvite = table === 'approved_emails' && await guardInvites(method, query, body, req, claims); if (refusedInvite) return refusedInvite
   const attendanceRefusal = await attendanceWriteRefusal(method, table, claims); if (attendanceRefusal) return attendanceRefusal
@@ -110,18 +112,21 @@ export async function handleRest(method, path, query, body, req, claims) {
   // direct_messages: only your own conversations, for reads and writes alike.
   const priv = dm.isPrivate(table)
   // Team-owned tables (teamScope.js): only your own team's rows.
+  // Profiles: everyone's, but of another team's only PUBLIC_PROFILE.
   const scoped = teamScoped(table)
-  const scope = scoped ? await callerScope(claims) : null
-  const tableRows = async (db) => {
+  const scope = scoped || table === 'profiles' ? await callerScope(claims) : null
+  // mode: 'read', or 'write' for the rows a PATCH or DELETE may reach.
+  const tableRows = async (db, mode = 'read') => {
     if (priv) return dm.visibleRows(db, claims)
     const rows = await readTable(db, table, query)
-    return scoped ? rows.filter((r) => mayReach(table, r, scope)) : rows
+    return scoped ? rows.filter((r) => mayReach(table, r, scope, mode)) : rows
   }
   const refused = (e) => { if (e.pgrst) return e; throw e }
   const otherTeam = (message) => Object.assign(new Error(message), { pgrst: pgError(403, '42501', message) })
 
   if (method === 'GET' || method === 'HEAD') {
-    const rows = await tableRows(pool)
+    // Shaped before filtering, so no filter can test what isn't shown.
+    const rows = (await tableRows(pool)).map((r) => shapeRow(table, r, scope))
     const r = finish(orderRows(filterRows(rows, query), query.get('order')))
     return method === 'HEAD' ? { ...r, body: undefined } : r
   }
@@ -146,9 +151,12 @@ export async function handleRest(method, path, query, body, req, claims) {
       for (const r of incoming) {
         const row = priv ? await dm.newMessage(db, r, claims, now) : { ...r }
         // Into your own team only; a visitor's blank team is stamped with theirs.
-        if (scoped) { const no = teamWriteRefusal(table, row, scope); if (no) throw otherTeam(no) }
+        if (scoped) {
+          const no = teamWriteRefusal(table, row, scope) || await prepareInsert(table, row, scope, db)
+          if (no) throw otherTeam(no)
+        }
         const idx = upsert ? upsertTarget(table, rows, row, conflictCols) : -1
-        if (scoped && idx >= 0 && (!mayReach(table, rows[idx], scope) || movesTeam(table, rows[idx], row))) throw otherTeam('That belongs to another team')
+        if (scoped && idx >= 0 && (!mayReach(table, rows[idx], scope, 'write') || movesTeam(table, rows[idx], row))) throw otherTeam('That belongs to another team')
         if (idx >= 0) {
           if (ignore) { out.push(rows[idx]); continue }
           // The row keeps its own id whatever the conflict was matched on.
@@ -198,7 +206,7 @@ export async function handleRest(method, path, query, body, req, claims) {
     const tw = table === 'tasks' ? await signoffCaller(claims, method, query) : null
     const updated = await transaction(async (db) => {
       await lockTable(db, table)
-      const matched = filterRows(await tableRows(db), query)
+      const matched = filterRows(await tableRows(db, 'write'), query)
       if (scoped && matched.some((r) => movesTeam(table, r, patch))) throw otherTeam("A row can't be moved to another team")
       const out = []
       for (const r of matched) {
@@ -238,7 +246,7 @@ export async function handleRest(method, path, query, body, req, claims) {
     const changes = []
     const removed = await transaction(async (db) => {
       await lockTable(db, table)
-      const matched = filterRows(await tableRows(db), query)
+      const matched = filterRows(await tableRows(db, 'write'), query)
       if (priv) for (const r of matched) dm.checkDelete(r, claims)
       for (const r of matched) {
         await deleteRow(db, table, r.id)

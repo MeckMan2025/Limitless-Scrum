@@ -35,6 +35,24 @@ export function parsePrefer(header) {
   }
 }
 
+// The on_conflict keys the app uses (grep src/ for on_conflict), besides id.
+// Any other is refused (rest.js): a guard that judges a write by the incoming
+// row's id is otherwise blind to an upsert that lands on a row by another
+// column (on_conflict=created_at reached the team's shared documents).
+export const CONFLICT_KEYS = {
+  absence_notices: ['username,meeting_date,team_number'],
+  standing_notices: ['username,weekday,team_number'],
+  considered_teams: ['owner_team,team_number'],
+  push_subscriptions: ['user_id,endpoint'],
+  apns_tokens: ['user_id,token'],
+}
+// Is this request's on_conflict (if any) one the table allows?
+export function conflictAllowed(table, query) {
+  if (!query.has('on_conflict')) return true
+  const key = conflictColumns(query).join(',')
+  return key === 'id' || (CONFLICT_KEYS[table] || []).includes(key)
+}
+
 export const conflictColumns = (query) => (query.get('on_conflict') || 'id').split(',').map((c) => c.trim()).filter(Boolean)
 
 const sameText = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase()
