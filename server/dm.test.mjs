@@ -10,25 +10,15 @@
 
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn, execFileSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import net from 'node:net'
+import { startPostgres, startApp, pgTool } from './test-servers.mjs'
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url))
-const PG_BIN = process.env.PG_BIN
-  || ['/opt/homebrew/opt/postgresql@17/bin', '/usr/local/opt/postgresql@17/bin', '/usr/lib/postgresql/17/bin']
-    .find((d) => existsSync(join(d, 'initdb')))
-  || ''
-const pgTool = (name) => (PG_BIN ? join(PG_BIN, name) : name)
 
-const freePort = () => new Promise((ok, fail) => {
-  const s = net.createServer()
-  s.on('error', fail)
-  s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)) })
-})
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 let dir, pgData, server, env, base, wsUrl
@@ -64,31 +54,20 @@ const send = (from, to, body, extra = {}) => as(from)('POST', '/direct_messages'
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'scrum-dm-test-'))
-  pgData = join(dir, 'pg')
-  const pgPort = await freePort()
-  execFileSync(pgTool('initdb'), ['-D', pgData, '-U', 'scrum', '--auth=trust', '-E', 'UTF8', '--no-locale'], { stdio: 'ignore' })
-  execFileSync(pgTool('pg_ctl'), [
-    '-D', pgData, '-l', join(dir, 'pg.log'), '-w',
-    '-o', `-p ${pgPort} -c listen_addresses=127.0.0.1 -c unix_socket_directories=${dir}`, 'start',
-  ], { stdio: 'ignore' })
+  const started = await startPostgres(dir)
+  pgData = started.pgData
+  const pgPort = started.pgPort
 
-  const appPort = await freePort()
-  env = {
+  const app = await startApp(SERVER_DIR, (port) => ({
     PATH: process.env.PATH, HOME: process.env.HOME,
     PGHOST: '127.0.0.1', PGPORT: String(pgPort), PGUSER: 'scrum', PGDATABASE: 'postgres',
-    PORT: String(appPort), BASE_PATH_1: '/scrum', ALLOW_SIGNUP: '1',
+    PORT: String(port), BASE_PATH_1: '/scrum', ALLOW_SIGNUP: '1',
     UPLOAD_DIR: join(dir, 'uploads'), STORAGE_DIR: join(dir, 'uploads'),
-  }
+  }))
+  server = app.server; env = app.env
+  const appPort = app.port
   base = `http://127.0.0.1:${appPort}/scrum`
   wsUrl = `ws://127.0.0.1:${appPort}/scrum/api/realtime/v1`
-  server = spawn(process.execPath, [join(SERVER_DIR, 'index.js')], { env, stdio: ['ignore', 'ignore', 'pipe'] })
-  let errors = ''
-  server.stderr.on('data', (d) => { errors += d })
-  for (let i = 0; ; i++) {
-    if (await fetch(`${base}/healthz`).then((r) => r.ok, () => false)) break
-    if (i > 100 || server.exitCode != null) throw new Error(`server did not start: ${errors.slice(0, 500)}`)
-    await sleep(100)
-  }
 
   // Each account the way a real one is made: invited, signs up, has a profile.
   // A new profile takes its access, roles and team from the invitation

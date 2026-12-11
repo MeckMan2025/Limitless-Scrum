@@ -35,6 +35,10 @@ import { handleAgent } from './agent.js'
 
 const BASE = (process.env.BASE_PATH_1 || process.env.BASE_PATH || '/scrum').replace(/\/+$/, '')
 const PORT = Number(process.env.PORT || 8080)
+// Tests set LISTEN_HOST=127.0.0.1 (server/test-servers.mjs), so a port another
+// process already holds on 127.0.0.1 fails with EADDRINUSE instead of quietly
+// sharing it. Unset, as on the robotics server: every interface, as before.
+const LISTEN_HOST = process.env.LISTEN_HOST || undefined
 const DIST = resolve(fileURLToPath(new URL('../dist', import.meta.url)))
 const API = `${BASE}/api`
 const MAX_JSON = 25 * 1024 * 1024
@@ -180,7 +184,7 @@ await seedPolls()
 const purge = () => purgeTrash().then((n) => { if (n) console.log(`Trash: removed ${n} task(s) deleted over 30 days ago`) }, (e) => console.error('Trash purge failed:', e.message))
 await purge()
 setInterval(purge, 3 * 60 * 60 * 1000).unref()
-server.listen(PORT, () => console.log(`Limitless Scrum on :${PORT}${BASE}/`))
+server.listen(PORT, LISTEN_HOST, () => console.log(`Limitless Scrum on :${PORT}${BASE}/`))
 
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, () => {
