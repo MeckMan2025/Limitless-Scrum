@@ -20,7 +20,8 @@ before(async () => {
   h = await start('scrum-notice-upsert-test-')
   me = await h.signup('nia@example.org', 'Programming')
   assert.equal((await h.rest(me.token, 'POST', '/profiles', { body: { id: me.id, display_name: 'Nia Member' } })).status, 201)
-  // Another team's member, filing notices under the same name.
+  // Another team's member, filing their own notices (a notice is its owner's,
+  // noticeRules.js; display names are unique, so theirs is under their name).
   const lead = await h.signup('lead@example.org', 'Co-Founder')
   assert.equal((await h.rest(lead.token, 'POST', '/profiles', { body: { id: lead.id, display_name: 'Lee Lead' } })).status, 201)
   assert.equal((await h.rest(lead.token, 'POST', '/approved_emails', { body: { email: 'vee@example.org', role: 'Programming', team_number: '1234' } })).status, 201)
@@ -37,8 +38,8 @@ const cases = [
 
 for (const [table, conflict, key] of cases) {
   test(`${table}: saving again changes the notice, for home and for another team alike`, async () => {
-    const save = (fields, who = me) => h.rest(who.token, 'POST', `/${table}?on_conflict=${conflict}`, { body: { ...key, ...fields }, headers: UPSERT })
-    const mine = async (who = me) => (await h.rest(who.token, 'GET', `/${table}?username=eq.Nia Member`)).body
+    const save = (fields, who = me) => h.rest(who.token, 'POST', `/${table}?on_conflict=${conflict}`, { body: { ...key, ...(who === vee ? { username: 'Vee Visitor' } : {}), ...fields }, headers: UPSERT })
+    const mine = async (who = me) => (await h.rest(who.token, 'GET', `/${table}?username=eq.${who === vee ? 'Vee Visitor' : 'Nia Member'}`)).body
     // Home, the app's way: no team_number at all.
     assert.equal((await save({ reason: 'dentist' })).status, 201)
     assert.equal((await save({ reason: 'orthodontist' })).status, 201)
@@ -51,7 +52,7 @@ for (const [table, conflict, key] of cases) {
     rows = await mine()
     assert.equal(rows.length, 1)
     assert.equal(rows[0].reason, 'ours')
-    // Another team's same name and day is its own notice, and updates in place
+    // Another team's notice for the same day is its own, and updates in place
     // too: by their team's number, or with none (the server stamps theirs).
     await save({ reason: 'theirs', team_number: '1234' }, vee)
     await save({ reason: 'theirs again', team_number: '1234' }, vee)
