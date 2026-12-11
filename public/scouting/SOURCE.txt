@@ -1,4 +1,4 @@
 Copied from https://github.com/MeckMan2025/frc-scouting.git
-commit b0353b69d9fc680ded5e892bede0cadfc9b3d510
-Revert "Pit scouting: robot photos are back, plus a ✨ draft summary"
+commit 76a5b6fd58e9b1dc004938c8d246ad25bf0e4b8e
+Pit scouting: optional "What song best defines your team?"
 Update with: npm run update:scouting (see scripts/update-scouting.mjs)
