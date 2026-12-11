@@ -6,6 +6,7 @@ import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { ROLE_PICKER_GROUPS, roleLabel } from '../data/orgRoles'
 import { storedTeamScope } from '../lib/teamScope'
+import { notify } from '../lib/notify'
 
 // Announcements on the home screen. Leads (account admins) post them, for
 // everyone or for the people holding chosen positions, edit and delete them.
@@ -47,30 +48,9 @@ function useAnnouncements() {
 }
 
 // A bell notification for each person the announcement is for, so it is seen
-// by someone who is not on the home page. Best effort: the announcement is
-// already posted.
-async function notifyAudience(announcement, myId) {
-  try {
-    const res = await rest(`profiles?${storedTeamScope()}&select=id,function_tags,authority_tier`)
-    if (!res.ok) return
-    const everyone = announcement.audience?.everyone || !announcement.audience?.roles?.length
-    const to = (await res.json()).filter(p => p.id && String(p.id) !== String(myId)
-      && (everyone || (p.function_tags || []).some(t => announcement.audience.roles.includes(t))))
-    if (!to.length) return
-    const stamp = String(Date.now())
-    await rest('notifications', {
-      method: 'POST',
-      headers: { Prefer: 'return=minimal' },
-      body: JSON.stringify(to.map((p, i) => ({
-        id: `${stamp}${i}${String(p.id).slice(0, 6)}`,
-        user_id: p.id,
-        type: 'announcement',
-        title: `Announcement from ${announcement.created_by || 'a lead'}`,
-        body: announcement.body.slice(0, 140),
-      }))),
-    })
-  } catch { /* the announcement itself is on the home page */ }
-}
+// by someone who is not on the home page. The server reads the announcement
+// and its audience (server/notify.js).
+const notifyAudience = (announcement) => notify('announcement', announcement.id)
 
 // The local calendar day of a stored last-day time, for a date input.
 const dayInput = (iso) => {

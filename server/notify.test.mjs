@@ -158,3 +158,80 @@ test('a notification is still its owner\'s only (1.6.1)', async () => {
   await h.rest(P.ben.token, 'PATCH', `/notifications?id=eq.${n.id}`, { body: { read: true } })
   assert.equal((await inbox('ana'))[0].read, false)
 })
+
+// ---- stage 2: suggestions, requests, announcements ------------------------------
+
+const post = async (who, table, row) => {
+  const r = await h.rest(P[who].token, 'POST', `/${table}`, { body: row, headers: { Prefer: 'return=representation' } })
+  assert.ok([200, 201].includes(r.status), `${table}: ${r.status} ${JSON.stringify(r.body)}`)
+  return Array.isArray(r.body) ? r.body[0] : r.body
+}
+const patch = (who, table, id, body) => h.rest(P[who].token, 'PATCH', `/${table}?id=eq.${id}`, { body })
+
+test('suggestions: the author tells the reviewers; a reviewer tells the author, in the stored words', async () => {
+  await clear()
+  const s = await post('alice', 'suggestions', { id: randomUUID(), author: 'Alice Able', text: 'Add a dark mode for the pit display please' })
+  assert.equal((await notify('ana', { kind: 'suggestion_new', ref: s.id })).status, 403, 'not the author')
+  assert.equal((await notify('alice', { kind: 'suggestion_new', ref: s.id, body: 'forged' })).body.sent, 1, 'the one Co-Founder')
+  assert.equal((await inbox('lead'))[0].body, 'Alice Able: "Add a dark mode for the pit display please"')
+
+  assert.equal((await notify('lead', { kind: 'suggestion_decided', ref: s.id })).status, 409, 'not decided yet')
+  await patch('lead', 'suggestions', s.id, { status: 'approved' })
+  assert.equal((await notify('ana', { kind: 'suggestion_decided', ref: s.id })).status, 403, 'not a reviewer')
+  assert.equal((await notify('lead', { kind: 'suggestion_decided', ref: s.id })).body.sent, 1)
+  assert.equal((await inbox('alice'))[0].body, 'Your suggestion "Add a dark mode for the pit display please" was approved by Lena Lead.')
+
+  assert.equal((await notify('lead', { kind: 'suggestion_reply', ref: s.id })).status, 409, 'no reply yet')
+  await patch('lead', 'suggestions', s.id, { reply: 'Good idea, on the list.', replied_by: 'Somebody Else' })
+  assert.equal((await notify('cy', { kind: 'suggestion_reply', ref: s.id })).status, 403, 'not who replied')
+  assert.equal((await notify('lead', { kind: 'suggestion_reply', ref: s.id })).body.sent, 1)
+  assert.equal((await inbox('alice'))[1].body, 'Lena Lead replied to "Add a dark mode for the pit display please": Good idea, on the list.')
+})
+
+test('requests: to the reviewers of that kind; the decision, reason and calendar message as stored', async () => {
+  await clear()
+  const ask = (type, data) => post('alice', 'requests', { id: randomUUID(), type, data, status: 'pending', requested_by: 'Alice Able', requested_by_user_id: P.alice.id })
+  const exp = await ask('expense', { title: 'Bumper fabric', cost: 40 })
+  assert.equal((await notify('ana', { kind: 'request_submitted', ref: exp.id })).status, 403, 'not whoever asked')
+  assert.equal((await notify('vic', { kind: 'request_submitted', ref: exp.id })).status, 403, 'another team')
+  await notify('alice', { kind: 'request_submitted', ref: exp.id })
+  assert.equal((await inbox('cy'))[0]?.body, 'Alice Able requested an expense: "Bumper fabric"', 'the Business Lead reviews expenses')
+  assert.equal((await inbox('lead')).length, 1, 'and a Co-Founder')
+  assert.deepEqual(await inbox('ana'), [], 'a member does not')
+
+  await patch('cy', 'requests', exp.id, { status: 'denied', reviewed_by: 'Cy Park', decision_reason: 'Use the leftover roll' })
+  assert.equal((await notify('ana', { kind: 'request_decided', ref: exp.id })).status, 403, 'not a reviewer')
+  assert.equal((await notify('lead', { kind: 'request_decided', ref: exp.id })).status, 403, 'a reviewer, but not who decided')
+  await notify('cy', { kind: 'request_decided', ref: exp.id })
+  assert.equal((await inbox('alice'))[0].body, 'Your expense request "Bumper fabric" was denied by Cy Park. Reason: Use the leftover roll')
+
+  const ev = await ask('calendar_event', { name: 'Build night', date_key: '2026-12-12', notify: true, notify_message: 'Build night Saturday, bring safety glasses' })
+  assert.equal((await notify('lead', { kind: 'request_calendar', ref: ev.id })).status, 409, 'not approved yet')
+  await patch('lead', 'requests', ev.id, { status: 'approved', reviewed_by: 'Lena Lead' })
+  await notify('lead', { kind: 'request_decided', ref: ev.id })
+  assert.equal((await notify('lead', { kind: 'request_calendar', ref: ev.id })).status, 200)
+  for (const who of ['ana', 'ben', 'cy']) assert.ok((await inbox(who)).some((n) => n.title === 'Calendar: Build night' && n.body === 'Build night Saturday, bring safety glasses'), who)
+  assert.ok(!(await inbox('vic')).length && !(await inbox('gus')).length && !(await inbox('tom')).length)
+  assert.ok((await inbox('alice')).some((n) => n.body === 'Your event request "Build night" was approved by Lena Lead.'))
+  assert.ok(!(await inbox('alice')).some((n) => n.type === 'calendar_event'), 'whoever asked is told it was approved instead')
+})
+
+test('request reminders: by whoever asked, while waiting, at most once an hour', async () => {
+  await clear()
+  await h.rest(P.lead.token, 'PATCH', `/profiles?id=eq.${P.cy.id}`, { body: { authority_tier: 'top' } })
+  const r = await post('alice', 'requests', { id: randomUUID(), type: 'board', data: { name: 'Outreach' }, status: 'pending', requested_by: 'Alice Able', requested_by_user_id: P.alice.id })
+  assert.equal((await notify('ben', { kind: 'request_reminder', ref: r.id })).status, 403)
+  assert.equal((await notify('alice', { kind: 'request_reminder', ref: r.id })).body.sent, 1)
+  assert.equal((await inbox('cy'))[0].body, 'Alice Able is reminding you about a pending board request: "Outreach"')
+  assert.equal((await notify('alice', { kind: 'request_reminder', ref: r.id })).body.sent, 0, 'again within the hour')
+})
+
+test('announcements: by whoever posted, to the people it is for', async () => {
+  await clear()
+  const a = await post('lead', 'home_announcements', { id: randomUUID(), body: 'CAD review at 6', audience: { everyone: false, roles: ['CAD'] } })
+  assert.equal((await notify('ben', { kind: 'announcement', ref: a.id })).status, 403, 'not who posted')
+  assert.equal((await notify('lead', { kind: 'announcement', ref: a.id })).body.sent, 1)
+  assert.equal((await inbox('ben'))[0].body, 'CAD review at 6')
+  assert.equal((await inbox('ben'))[0].title, 'Announcement from Lena Lead')
+  assert.deepEqual(await inbox('ana'), [], 'not for her')
+})

@@ -6,8 +6,7 @@ import { Send, Trash2, Check, Clock, X, MessageCircle, Pencil, Copy } from 'luci
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
-import { triggerPush } from '../utils/pushHelper'
-import { ideaReviewerIds } from '../lib/cofounders'
+import { notify } from '../lib/notify'
 import NotificationBell from './NotificationBell'
 import { suggestionsText, byPriority } from '../lib/suggestionCopy'
 
@@ -181,27 +180,7 @@ function SuggestionsView() {
   // A suggestion that nobody is told about is a suggestion nobody reads.
   // Every idea goes to the team's Co-Founders (lib/cofounders.js), the same
   // people the "not built yet" idea boxes tell.
-  const notifyReviewers = async (suggestion) => {
-    try {
-      const team = suggestion.team_number ? ` (team ${suggestion.team_number})` : ''
-      for (const id of await ideaReviewerIds(supabaseUrl, headers)) {
-        if (id === user?.id) continue
-        const notif = {
-          id: String(Date.now()) + Math.random().toString(36).slice(2) + id.slice(0, 4),
-          user_id: id,
-          type: 'suggestion',
-          title: '💡 New suggestion',
-          body: `${suggestion.author}${team}: "${suggestion.text.slice(0, 90)}${suggestion.text.length > 90 ? '…' : ''}"`,
-        }
-        await fetch(`${supabaseUrl}/rest/v1/notifications`, {
-          method: 'POST',
-          headers: { ...headers, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-          body: JSON.stringify(notif),
-        })
-        triggerPush(notif)
-      }
-    } catch (err) { console.error('Failed to notify about the suggestion:', err) }
-  }
+  const notifyReviewers = (suggestion) => notify('suggestion_new', suggestion.id)
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -270,11 +249,8 @@ function SuggestionsView() {
       return
     }
 
-    notifyAuthor(suggestion, {
-      type: status === 'approved' ? 'suggestion_approved' : 'suggestion_denied',
-      title: status === 'approved' ? 'Suggestion Approved' : 'Suggestion Denied',
-      body: `Your suggestion "${preview(suggestion.text)}" was ${status} by ${username}.`,
-    })
+    // The server reads the stored status and tells the author (lib/notify.js).
+    notify('suggestion_decided', id)
   }
 
   // An approver changing the priority later, or an author/approver editing the text.
@@ -300,34 +276,6 @@ function SuggestionsView() {
 
   const preview = (text) => `${String(text || '').slice(0, 50)}${String(text || '').length > 50 ? '...' : ''}`
 
-  // Tell the person who suggested it: by account id when the suggestion has
-  // one, otherwise by name on the suggestion's own team.
-  const notifyAuthor = async (suggestion, { type, title, body }) => {
-    try {
-      let userId = suggestion.author_id || suggestion.user_id || null
-      if (!userId && suggestion.author) {
-        const profileRes = await fetch(
-          `${supabaseUrl}/rest/v1/profiles?display_name=ilike.${encodeURIComponent(likeLiteral(suggestion.author))}&${teamScope(suggestion.team_number)}&select=id&limit=1`,
-          { headers }
-        )
-        if (profileRes.ok) userId = (await profileRes.json())[0]?.id || null
-      }
-      if (!userId) return
-      const notif = {
-        id: String(Date.now()) + Math.random().toString(36).slice(2),
-        user_id: userId, type, title, body,
-      }
-      const notifRes = await fetch(`${supabaseUrl}/rest/v1/notifications`, {
-        method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-        body: JSON.stringify(notif),
-      })
-      if (!notifRes.ok) console.error('Notification insert failed:', await notifRes.text())
-      else triggerPush(notif)
-    } catch (err) {
-      console.error('Failed to notify suggestion author:', err)
-    }
-  }
 
   // A reviewer's reply. One per suggestion; saving again replaces it, saving
   // it empty removes it. The server stamps who replied and when.
@@ -351,13 +299,8 @@ function SuggestionsView() {
       if (!res.ok || !rows.length) throw new Error(res.ok ? 'it was not found' : await res.text())
       setSuggestions(prev => prev.map(s => s.id === suggestion.id ? { ...s, ...rows[0] } : s))
       setReplyOpen(null)
-      if (text && text !== (suggestion.reply || '').trim()) {
-        notifyAuthor(suggestion, {
-          type: 'suggestion_reply',
-          title: 'Reply to your suggestion',
-          body: `${username} replied to "${preview(suggestion.text)}": ${text.slice(0, 120)}${text.length > 120 ? '...' : ''}`,
-        })
-      }
+      // The server quotes the stored reply to the author (lib/notify.js).
+      if (text && text !== (suggestion.reply || '').trim()) notify('suggestion_reply', suggestion.id)
     } catch (err) {
       console.error('Failed to save reply:', err)
       setSubmitError(`Couldn't save that reply: ${err.message}`)
