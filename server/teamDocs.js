@@ -53,6 +53,9 @@ const WRITERS = {
   meeting_log: leads,
   app_settings: leads,
   season_goals: leads,
+  // The order of the left menu (Settings, src/lib/navOrder.js): { positions:
+  // { <item>: <place> } }, the team's, set by an admin (our leads).
+  nav_order: leads,
   // Reviewing ideas is the co-founders' (the bell's Ideas panel). Each changes
   // only their own vote (votes).
   idea_votes: (p) => tagsOf(p).includes('Co-Founder'),
@@ -86,6 +89,21 @@ function refusal(p, claims, id) {
 
 // role_trackers: someone who isn't a lead may add, change or remove only
 // trackers of a role they hold, and the change can't move one out of it.
+// The menu order is only places for menu items: nothing else rides along
+// into what every screen reads.
+function navOrderRefusal(doc) {
+  const keys = Object.keys(doc)
+  if (keys.some((k) => k !== 'positions')) return 'The menu order holds only positions'
+  const pos = doc.positions ?? {}
+  if (!isPlain(pos)) return 'The menu order holds only positions'
+  const items = Object.entries(pos)
+  if (items.length > 50) return 'Too many menu items'
+  for (const [k, v] of items) {
+    if (!/^[a-z][a-z0-9-]{0,39}$/.test(k) || !Number.isInteger(v) || v < 0 || v > 999) return 'A menu position is a menu item and a whole number'
+  }
+  return null
+}
+
 function trackersRefusal(p, before, after) {
   if (isLead(p)) return null
   const mine = (t) => !!t && tagsOf(p).includes(t.role)
@@ -166,6 +184,10 @@ export async function guardTeamDocs(method, query, body, req, claims) {
     if (id === 'role_trackers') {
       const why = trackersRefusal(p, before, after)
       if (why) { const e = new Error(why); e.refuse = refuse(403, '42501', why); throw e }
+    }
+    if (id === 'nav_order') {
+      const why = navOrderRefusal(after)
+      if (why) { const e = new Error(why); e.refuse = refuse(400, '22023', why); throw e }
     }
     return after
   }).catch((e) => { if (e.refuse) return e; throw e })
