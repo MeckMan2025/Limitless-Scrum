@@ -45,7 +45,7 @@ export async function guardInvites(method, query, body, req, claims) {
     }
     if (!who.isSenior) {
       const moved = seniorMoved(row, next ?? {})
-      if (moved.length) return deny(`Only a mentor, coach or co-founder can give or remove ${moved.join(', ')}`)
+      if (moved.length) return deny(`Only a mentor, coach or admin can give or remove ${moved.join(', ')}`)
     }
     return null
   }

@@ -676,7 +676,7 @@ function CalendarView({ tabs = [], tasksByTab = {}, onOpenTask } = {}) {
       <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-20">
         {/* One row: title, date nav, both dropdowns, dashboard toggle, bell.
             Two rows made the sticky bar tall enough to eat the grid on a phone. */}
-        <div className="pl-14 pr-3 sm:px-4 py-1.5 sm:ml-14 flex items-center gap-1.5 sm:gap-2 overflow-x-auto flex-nowrap [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="px-3 sm:px-4 py-1.5 flex items-center gap-1.5 sm:gap-2 overflow-x-auto flex-nowrap [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <h1 className="text-lg md:text-xl font-bold bg-gradient-to-r from-brand-blue-dark via-brand-silver-dark to-brand-yellow-dark bg-clip-text text-transparent shrink-0">
             Calendar
           </h1>

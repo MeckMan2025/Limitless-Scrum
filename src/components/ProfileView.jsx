@@ -84,7 +84,7 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
   // (server/profiles-rule.js); other admins see them greyed out.
   const isSeniorLead = !effectiveIsTeam && seniorFromPermissions
   const seniorOnly = (r) => SENIOR_TAGS.includes(r) && !isSeniorLead
-  const SENIOR_ONLY_TIP = 'Only a Co-Founder, Mentor, Coach or Team Lead can give or remove this role'
+  const SENIOR_ONLY_TIP = 'Only an Admin, Mentor, Coach or Team Lead can give or remove this role'
   const [viewedProfile, setViewedProfile] = useState(null)
   const [viewedLoading, setViewedLoading] = useState(false)
   const [editName, setEditName] = useState('')
@@ -627,7 +627,7 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
         <div className="flex-1 flex flex-col min-w-0">
           <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
             <div className="py-4 px-4 flex items-center justify-between text-gray-200">
-              <button onClick={onClearViewing} className="ml-14 px-3 py-1.5 text-sm text-gray-300 hover:text-gray-100 hover:bg-gray-800 rounded-lg transition-colors">&larr; Back</button>
+              <button onClick={onClearViewing} className="px-3 py-1.5 text-sm text-gray-300 hover:text-gray-100 hover:bg-gray-800 rounded-lg transition-colors">&larr; Back</button>
               <div className="flex-1 text-center">
                 <h1 className="text-xl font-bold bg-gradient-to-r from-brand-blue-dark via-brand-silver-dark to-brand-yellow-dark bg-clip-text text-transparent">Profile</h1>
               </div>
@@ -653,7 +653,7 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
       <div className="flex-1 flex flex-col min-w-0">
         <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
           <div className="py-4 px-4 flex items-center justify-between text-gray-200">
-            <button onClick={onClearViewing} className="ml-14 md:ml-0 px-3 py-1.5 text-sm text-gray-300 hover:text-gray-100 hover:bg-gray-800 rounded-lg transition-colors">&larr; Back</button>
+            <button onClick={onClearViewing} className="md:ml-0 px-3 py-1.5 text-sm text-gray-300 hover:text-gray-100 hover:bg-gray-800 rounded-lg transition-colors">&larr; Back</button>
             <div className="flex-1 text-center">
               <h1 className="text-xl md:text-2xl font-bold bg-gradient-to-r from-brand-blue-dark via-brand-silver-dark to-brand-yellow-dark bg-clip-text text-transparent">
                 {vp.display_name || 'Profile'}

@@ -11,6 +11,25 @@
 
 export const CHANGELOG = [
   {
+    version: '1.6.0',
+    date: '2026-12-10',
+    items: [
+      '🌗 Dark and light themes for the whole app. Pick Dark, Light or Match device under Appearance in Settings; every page, card and pop-up follows it.',
+      '🧭 The menu is now a strip of icons that is always on the left. Point at it to see the names (on a phone, tap the arrows at the top). No more menu button; Profile, Settings and Log out are at the bottom of the strip.',
+      '📣 Announcements on the home page. Leads post one for everyone or for chosen positions; the people it is for see it on Home and get a notification.',
+      '💬 Messages: send one message to several people or to whole positions at once. Each person gets it as their own direct message.',
+      '🗑️ Messages: delete a conversation with the bin at the top of it. It is removed for you; the other person keeps their copy.',
+      '💬 The Messages page has the same top bar as every other page.',
+      '🔔 New notifications are spelled out at the top of the home page, each with a tick to mark it read, and the bell lights up when something is unread.',
+      '🏠 Opening the app always starts on Home. Refreshing the page keeps you where you were.',
+      '🕒 Times and dates are US Central time on every device, including ones set to another time zone.',
+      "🏷️ 'Co-Founder' now reads 'Admin'. Nobody's access changes.",
+      '✏️ Edit home screen moved from the top of Home into Settings (leads).',
+      "🚪 'About the Team' is no longer on the sign-in screen.",
+      '🧹 The Import and Export buttons are gone from the boards.',
+    ],
+  },
+  {
     version: '1.5.0',
     date: '2026-12-09',
     items: [

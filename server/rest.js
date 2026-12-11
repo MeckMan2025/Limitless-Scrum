@@ -25,6 +25,7 @@ import { attendanceWriteRefusal } from './attendanceRules.js'
 import * as dm from './dm.js'
 import { guardTeamDocs } from './teamDocs.js'
 import { POLL_TABLES, handlePolls } from './pollRules.js'
+import { ANNOUNCEMENT_TABLE, handleAnnouncements } from './announcementRules.js'
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 
@@ -71,6 +72,7 @@ export async function handleRest(method, path, query, body, req, claims) {
   const refusedTeamAccount = table === 'team_accounts' && await guardTeamAccounts(method, query, body, req, claims); if (refusedTeamAccount) return refusedTeamAccount
   const teamDocAnswer = table === 'scouting_schedule' && await guardTeamDocs(method, query, body, req, claims); if (teamDocAnswer) return teamDocAnswer
   if (POLL_TABLES.includes(table)) return handlePolls(method, table, query, body, req, claims)
+  if (table === ANNOUNCEMENT_TABLE) return handleAnnouncements(method, table, query, body, req, claims)
 
   const prefer = String(req.headers.prefer || '')
   const accept = String(req.headers.accept || '')
@@ -170,8 +172,14 @@ export async function handleRest(method, path, query, body, req, claims) {
       for (const r of matched) {
         if (priv) {
           const u = dm.updatedMessage(r, patch, claims, now)
-          if (u !== r) {
-            await putRow(db, table, u)
+          if (u !== r && !dm.canSee(claims, u)) {
+            // The caller hid it (dm.js): gone for them, and only they are
+            // told. Deleted for good once the other person has hidden it too.
+            if (dm.hiddenForAll(u)) await deleteRow(db, table, r.id)
+            else await putRow(db, table, dm.toStore(u))
+            changes.push({ table, type: 'DELETE', old_record: r, only: new Set([String(claims.sub)]) })
+          } else if (u !== r) {
+            await putRow(db, table, dm.toStore(u))
             changes.push({ table, type: 'UPDATE', record: u, old_record: r })
           }
           out.push(u)

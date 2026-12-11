@@ -25,11 +25,16 @@ export const HONEYCOMB_CELLS = "url(\"data:image/svg+xml,%3Csvg xmlns='http://ww
 // The honey the comb sits in.
 export const HONEY_WASH = 'linear-gradient(160deg, #fffdf5 0%, #fff8e7 45%, #fdf0d5 100%)'
 
+// `dark` is the same preset in the dark theme: a pale background behind dark
+// cards would undo the theme, so each light preset has a night-time version.
 export const BACKGROUND_PRESETS = [
-  { key: 'honeycomb', label: 'Honeycomb', css: { backgroundImage: `${HONEYCOMB_CELLS}, ${HONEY_WASH}` } },
+  { key: 'honeycomb', label: 'Honeycomb', css: { backgroundImage: `${HONEYCOMB_CELLS}, ${HONEY_WASH}` },
+    dark: { backgroundImage: 'linear-gradient(160deg, #0F1422 0%, #221D0E 55%, #0F1422 100%)' } },
   { key: 'night', label: 'Night', css: { backgroundImage: 'linear-gradient(160deg, #0B0F1A 0%, #101B3A 50%, #0B0F1A 100%)' } },
-  { key: 'sky', label: 'Sky', css: { backgroundImage: 'linear-gradient(160deg, #f7faff 0%, #e8efff 55%, #dbe6ff 100%)' } },
-  { key: 'silver', label: 'Silver', css: { backgroundImage: 'linear-gradient(160deg, #fafafa 0%, #eceef2 55%, #dfe3ea 100%)' } },
+  { key: 'sky', label: 'Sky', css: { backgroundImage: 'linear-gradient(160deg, #f7faff 0%, #e8efff 55%, #dbe6ff 100%)' },
+    dark: { backgroundImage: 'linear-gradient(160deg, #0B0F1A 0%, #13234D 55%, #0B0F1A 100%)' } },
+  { key: 'silver', label: 'Silver', css: { backgroundImage: 'linear-gradient(160deg, #fafafa 0%, #eceef2 55%, #dfe3ea 100%)' },
+    dark: { backgroundImage: 'linear-gradient(160deg, #0E1118 0%, #1C212B 55%, #0E1118 100%)' } },
 ]
 
 const doc = teamDoc('home_screen', 'scrum-home-screen')
@@ -49,12 +54,25 @@ export function setBackground(background) {
   return doc.set({ background: { kind: null, preset: null, color: null, url: null, ...background } })
 }
 
-// The style for the home screen's scrolling area.
-export function backgroundStyle(bg) {
+// The style for the home screen's scrolling area, in this theme ('dark' or 'light').
+export function backgroundStyle(bg, theme) {
   if (bg?.kind === 'color' && /^#[0-9a-f]{6}$/i.test(bg.color || '')) return { backgroundColor: bg.color }
   if (bg?.kind === 'image' && bg.url) {
     return { backgroundImage: `url("${String(bg.url).replace(/"/g, '%22')}")`, backgroundSize: 'cover', backgroundPosition: 'center' }
   }
   const preset = BACKGROUND_PRESETS.find(p => p.key === bg?.preset) || BACKGROUND_PRESETS[0]
-  return { ...preset.css, backgroundAttachment: 'local' }
+  return { ...((theme === 'dark' && preset.dark) || preset.css), backgroundAttachment: 'local' }
+}
+
+// Settings' "Edit home screen" button: leaves a note, then opens Home, which
+// starts in edit mode once and clears the note.
+const EDIT_KEY = 'scrum-home-edit'
+export function requestHomeEdit() {
+  try { sessionStorage.setItem(EDIT_KEY, '1') } catch { /* ignore */ }
+}
+export function homeEditRequested() {
+  try { return sessionStorage.getItem(EDIT_KEY) === '1' } catch { return false }
+}
+export function clearHomeEditRequest() {
+  try { sessionStorage.removeItem(EDIT_KEY) } catch { /* ignore */ }
 }

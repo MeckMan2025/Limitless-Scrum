@@ -291,6 +291,55 @@ test('only the sender deletes a message', async () => {
   assert.equal((await bob('GET', `/direct_messages?${at}`)).body.length, 0, 'gone')
 })
 
+// ---- hiding ("delete this conversation") -----------------------------------------------
+
+test('either person hides a message from themselves only; hidden by both, it is deleted', async () => {
+  const [msg] = (await send('alice', 'bob', 'hide me')).body
+  const at = `id=eq.${msg.id}`
+
+  const byStranger = await carol('PATCH', `/direct_messages?${at}`, { body: { hidden: true } })
+  assert.equal(byStranger.status, 200)
+  assert.deepEqual(byStranger.body, [], 'a stranger matches nothing')
+  assert.equal((await bob('PATCH', `/direct_messages?${at}`, { body: { hidden: false } })).status, 400, 'hidden can only be true')
+  assert.equal((await bob('PATCH', `/direct_messages?${at}`, { body: { hidden: true, body: 'x' } })).status, 403, 'nothing else alongside it')
+
+  const hide = await bob('PATCH', `/direct_messages?${at}`, { body: { hidden: true } })
+  assert.equal(hide.status, 200)
+  assert.ok(!JSON.stringify(hide.body).includes('hidden'), 'who hid it is never sent back')
+  assert.equal((await bob('GET', `/direct_messages?${at}`)).body.length, 0, 'gone for bob')
+  const forAlice = (await alice('GET', `/direct_messages?${at}`)).body
+  assert.equal(forAlice.length, 1, 'still there for alice')
+  assert.ok(!JSON.stringify(forAlice).includes('hidden'), 'and alice is not told')
+  assert.deepEqual((await alice('GET', `/direct_messages?${at}&hidden_for=not.is.null`)).body, [], 'nor can she filter on it')
+
+  // What bob hid, he can no longer touch.
+  assert.deepEqual((await bob('PATCH', `/direct_messages?${at}`, { body: { read_at: new Date().toISOString() } })).body, [])
+  assert.equal((await alice('GET', `/direct_messages?${at}`)).body[0].read_at, null)
+
+  // A new message in the same conversation is not hidden.
+  const [next] = (await send('alice', 'bob', 'still talking')).body
+  assert.equal((await bob('GET', `/direct_messages?id=eq.${next.id}`)).body.length, 1)
+
+  assert.equal((await alice('PATCH', `/direct_messages?${at}`, { body: { hidden: true } })).status, 200)
+  assert.equal((await alice('GET', `/direct_messages?${at}`)).body.length, 0, 'gone for alice too')
+  const stored = execFileSync(pgTool('psql'), ['-h', '127.0.0.1', '-p', env.PGPORT, '-U', 'scrum', '-d', 'postgres', '-At', '-c',
+    `select count(*) from rows where tbl = 'direct_messages' and id = '${msg.id}'`], { encoding: 'utf8' }).trim()
+  assert.equal(stored, '0', 'hidden by both: the row is deleted')
+})
+
+test('hiding one conversation leaves the others, and a read stamp keeps the hide', async () => {
+  const [toBob] = (await send('alice', 'bob', 'for bob')).body
+  const [toCarol] = (await send('alice', 'carol', 'for carol')).body
+  const wide = await alice('PATCH', `/direct_messages?sender_id=eq.${id('alice')}&recipient_id=eq.${id('bob')}`, { body: { hidden: true } })
+  assert.equal(wide.status, 200)
+  assert.equal((await alice('GET', `/direct_messages?id=eq.${toBob.id}`)).body.length, 0)
+  assert.equal((await alice('GET', `/direct_messages?id=eq.${toCarol.id}`)).body.length, 1, "alice's other conversation is untouched")
+  // Bob reads it: that must not bring it back for alice.
+  assert.equal((await bob('PATCH', `/direct_messages?id=eq.${toBob.id}`, { body: { read_at: new Date().toISOString() } })).status, 200)
+  assert.equal((await alice('GET', `/direct_messages?id=eq.${toBob.id}`)).body.length, 0, 'still hidden for alice after bob read it')
+  assert.ok((await bob('GET', `/direct_messages?id=eq.${toBob.id}`)).body[0].read_at, 'and bob still has it, read')
+})
+
 test('other tables are as open as before', async () => {
   const note = await alice('POST', '/messages', { body: { sender: 'alice', content: 'team chat', channel: 'all' } })
   assert.equal(note.status, 201)

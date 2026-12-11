@@ -1040,7 +1040,7 @@ function UserManagement({ onViewProfile }) {
         // offers sign-up, so that would leave them with no way in: say what
         // happened and who can do it instead.
         if (canManageOwnTeam && myTeamNumber && (res.status === 401 || res.status === 403 || /only leads|not allowed|forbidden|unauthori[sz]ed/i.test(why))) {
-          throw new Error(`Couldn't create the login (${why}). Ask a co-founder to add ${addName.trim()} for you.`)
+          throw new Error(`Couldn't create the login (${why}). Ask an admin to add ${addName.trim()} for you.`)
         }
         throw new Error(why)
       }
@@ -1483,7 +1483,7 @@ function UserManagement({ onViewProfile }) {
                                     type="button"
                                     onClick={() => toggleAddRole(role)}
                                     disabled={SENIOR_TAGS.includes(role) && !isSeniorLead}
-                                    title={SENIOR_TAGS.includes(role) && !isSeniorLead ? 'Only a Co-Founder, Mentor, Coach or Team Lead can give this role' : undefined}
+                                    title={SENIOR_TAGS.includes(role) && !isSeniorLead ? 'Only an Admin, Mentor, Coach or Team Lead can give this role' : undefined}
                                     className={`text-xs px-2.5 py-1 rounded-full font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${addRoles.includes(role) ? getTagColor(role) : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}
                                   >
                                     {roleLabel(role)}
@@ -1613,7 +1613,7 @@ function UserManagement({ onViewProfile }) {
                         <div className="flex flex-wrap gap-1.5">
                           {memberIsCofounder && (
                             <span className={`text-xs px-2.5 py-1 rounded-full font-medium ${getTagColor('Co-Founder')}`}>
-                              Co-Founder
+                              Admin
                             </span>
                           )}
                           {memberRoles.filter(r => !(memberIsCofounder && r === 'Co-Founder')).map(role => (

@@ -1,3 +1,5 @@
+import { themeColors, themeTextColors, themeBrandText, themeBrandSurface, themePlugin } from './tailwind.theme.js'
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: [
@@ -10,7 +12,13 @@ export default {
       animation: {
         'spin-slow': 'spin 2s linear infinite',
       },
+      // White, the greys and the pastel tints follow the theme (tailwind.theme.js).
+      textColor: { ...themeTextColors, brand: themeBrandText },
+      placeholderColor: { ...themeTextColors },
+      backgroundColor: { brand: themeBrandSurface },
+      borderColor: { brand: { 'black-line': themeBrandSurface['black-line'] } },
       colors: {
+        ...themeColors,
         // Limitless Scrum palette: blue, black, yellow and silver.
         //
         // The fills (blue, yellow, silver, gold) are all light, so text on
@@ -37,5 +45,5 @@ export default {
       }
     },
   },
-  plugins: [],
+  plugins: [themePlugin],
 }

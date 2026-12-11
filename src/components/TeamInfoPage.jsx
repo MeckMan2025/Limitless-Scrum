@@ -121,7 +121,7 @@ function InterestForm() {
       <div className="border-l-4 border-green-400 rounded-r-xl bg-green-50 p-5 text-center space-y-2">
         <CheckCircle size={28} className="mx-auto text-green-500" />
         <p className="font-semibold text-gray-800 text-sm">Thanks for your interest!</p>
-        <p className="text-xs text-gray-500">Our co-founders will see your submission.</p>
+        <p className="text-xs text-gray-500">Our admins will see your submission.</p>
         <button
           onClick={() => setSubmitted(false)}
           className="text-xs text-brand-blue-dark underline mt-1"
@@ -178,7 +178,7 @@ function TeamInfoPage({ onBack }) {
 
   if (holding) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-[#0B0F1A] via-[#101B3A] to-[#0B0F1A] flex flex-col">
+      <div className="min-h-screen app-page-bg flex flex-col">
         <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
           <div className="px-4 py-3 flex items-center gap-3 text-gray-200">
             <button onClick={onBack} className="p-2 rounded-xl hover:bg-white/60 transition-colors">
@@ -215,7 +215,7 @@ function TeamInfoPage({ onBack }) {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#0B0F1A] via-[#101B3A] to-[#0B0F1A] flex flex-col">
+    <div className="min-h-screen app-page-bg flex flex-col">
       <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
         <div className="px-4 py-3 flex items-center gap-3 text-gray-200">
           <button
@@ -327,7 +327,7 @@ function TeamInfoPage({ onBack }) {
               {[
                 ['📋', 'Task Boards', 'Kanban-style boards for managing build, programming, and business tasks'],
                 ['✅', 'To-Do Lists', 'Personal and team task tracking with assignments and priorities'],
-                ['🏗️', 'Org Chart', 'Visual team hierarchy from Co-Founders down to members'],
+                ['🏗️', 'Org Chart', 'Visual team hierarchy from Admins down to members'],
                 ['📆', 'Calendar', 'Shared team calendar for meetings, competitions, and deadlines'],
                 ['📥', 'Suggestions', 'Submit ideas and feedback for the team or the app'],
               ].map(([emoji, title, desc]) => (

@@ -25,7 +25,7 @@ export default class ScreenBoundary extends Component {
   }
 
   goHome = () => {
-    try { localStorage.setItem('scrum-active-tab', 'home') } catch { /* ignore */ }
+    try { sessionStorage.setItem('scrum-active-tab', 'home') } catch { /* ignore */ }
     this.setState({ error: null })
     this.props.onHome?.()
   }

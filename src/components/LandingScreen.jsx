@@ -1,6 +1,8 @@
-function LandingScreen({ onGetRadical, onTeamLogin, onRadicalRundown }) {
+// The sign-in door. 'About the Team' used to be offered here too; the page is
+// still in the app (TeamInfoPage), just not linked from the sign-in screen.
+function LandingScreen({ onGetRadical, onTeamLogin }) {
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#0B0F1A] via-[#101B3A] to-[#0B0F1A] flex items-center justify-center p-4">
+    <div className="min-h-screen app-page-bg flex items-center justify-center p-4">
       <div className="bg-white/90 backdrop-blur-sm rounded-2xl shadow-xl p-8 w-80 space-y-6 text-center">
         <img
           src={`${import.meta.env.BASE_URL}ScrumLogo.png`}
@@ -28,17 +30,6 @@ function LandingScreen({ onGetRadical, onTeamLogin, onRadicalRundown }) {
             Team Login <span className="text-xs font-normal text-gray-500">(local only)</span>
           </button>
         )}
-
-        <p className="text-xs text-gray-400">
-          Scouts &amp; visitors, check us out below!
-        </p>
-
-        <button
-          onClick={onRadicalRundown}
-          className="w-full py-3 bg-brand-blue hover:bg-brand-blue-dark rounded-xl font-semibold text-gray-700 transition-colors text-lg"
-        >
-          About the Team
-        </button>
       </div>
     </div>
   )

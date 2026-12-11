@@ -254,7 +254,7 @@ function AllianceHubs() {
     return (
       <div className="flex-1 flex flex-col min-w-0">
         <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
-          <div className="py-4 px-4 pl-14 md:pl-4 flex items-center gap-3 text-gray-200">
+          <div className="py-4 px-4 flex items-center gap-3 text-gray-200">
             <button onClick={() => setActiveHub(null)} className="p-1 hover:bg-gray-800 rounded-lg">
               <ArrowLeft size={20} className="text-gray-200" />
             </button>
@@ -342,7 +342,7 @@ function AllianceHubs() {
       <div className="flex-1 flex flex-col items-center justify-center min-w-0 gap-3 p-8">
         <MessageCircle size={48} className="text-gray-300" />
         <h2 className="text-lg font-bold text-gray-500">Chat is closed right now</h2>
-        <p className="text-sm text-gray-400 text-center max-w-xs">Only co-founders have chat access at the moment.</p>
+        <p className="text-sm text-gray-400 text-center max-w-xs">Only admins have chat access at the moment.</p>
       </div>
     )
   }

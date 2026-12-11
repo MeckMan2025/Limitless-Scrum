@@ -2,9 +2,9 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Dark and light: the colours are variables set per theme (tailwind.theme.js). */
 body {
-  background-color: #0B0F1A;
-  color-scheme: light;
+  background-color: rgb(var(--s-page-from));
   min-height: 100vh;
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
@@ -12,10 +12,25 @@ body {
   padding-right: env(safe-area-inset-right);
 }
 
+/* A field with no background of its own is a card-coloured field with body
+   text, in either theme (the browser's own dark field is a flat grey). */
+@layer base {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+  textarea,
+  select {
+    background-color: rgb(var(--s-white));
+    color: rgb(var(--t-gray-800));
+  }
+}
+
+/* The Org Chart's two soft washes (Team Lead, Drive Team), per theme. */
+.org-wash-lead { background: linear-gradient(140deg, rgb(var(--s-pink-100)) 0%, rgb(var(--s-orange-50)) 100%); }
+.org-wash-drive { background: linear-gradient(140deg, rgb(var(--s-blue-100)) 0%, rgb(var(--s-pink-100)) 55%, rgb(var(--s-orange-100)) 100%); }
+
 /* Tailwind's default placeholder grey reads at 2.5:1 on a white field. */
 input::placeholder,
 textarea::placeholder {
-  color: #6B7280;
+  color: rgb(var(--t-gray-500));
 }
 
 @keyframes slide-in-right {
@@ -34,4 +49,24 @@ textarea::placeholder {
 }
 .animate-bounce-in {
   animation: bounce-in 0.5s ease-out;
+}
+
+/* The page behind everything: navy in the dark theme, pale blue in the light. */
+.app-page-bg {
+  background-image: linear-gradient(to bottom right, rgb(var(--s-page-from)), rgb(var(--s-page-via)), rgb(var(--s-page-from)));
+}
+
+/* Page titles are gradient text. Silver and yellow vanish on a light header,
+   so the light theme runs blue to gold ink instead. */
+html[data-theme="light"] .bg-clip-text.text-transparent {
+  background-image: linear-gradient(to right, #1D4ED8, #2F6FE4 45%, #8A6100);
+}
+
+/* The navigation rail's scrollbar would not fit in 56px. */
+.nav-rail-scroll { scrollbar-width: none; }
+.nav-rail-scroll::-webkit-scrollbar { display: none; }
+
+/* A switch's knob is white in both themes (bg-white is the card colour in dark). */
+.h-4.w-4.transform.rounded-full.bg-white {
+  background-color: #fff;
 }

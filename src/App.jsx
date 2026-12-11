@@ -6,10 +6,10 @@ import { lazyHeadersWith, lazyRestHeaders, restHeaders } from './lib/restHeaders
 import { notifyLeadOfCoLeadAction } from './lib/coLeadNotice'
 import { isTeamAssignee, teamLabel, boardsForSides, assigneeLabel, SIDES, sidesForTags, EVERYONE, UP_FOR_GRABS } from './lib/taskTeams'
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd'
-import { Plus, Download, Upload, ChevronRight, CheckCircle, User, Calendar, Trash2, ArrowLeft } from 'lucide-react'
-import { downloadRowsCSV, csvName } from './utils/csvUtils'
+import { Plus, ChevronRight, CheckCircle, User, Calendar, Trash2, ArrowLeft } from 'lucide-react'
 import { triggerPush } from './utils/pushHelper'
 import { TEAM_TAB_IDS } from './data/teamTabs'
+import { todayKey } from './lib/teamTime'
 import { HOME_TEAM_NUMBER } from './data/team'
 import TaskModal from './components/TaskModal'
 import TaskCard from './components/TaskCard'
@@ -362,7 +362,7 @@ function App() {
   const sessionTeam = teamNumber && String(teamNumber) !== HOME_TEAM_NUMBER ? String(teamNumber) : null
   // Derive team status directly from user email OR function_tags — never depends on async context timing
   const effectiveIsTeam = isTeam || !!(user?.email && /^team\d+@teams\.radical$/.test(user.email.toLowerCase())) || (functionTags && functionTags.includes('Team'))
-  const { canEditContent, canRequestContent, canReviewRequests, canImport, canDragAnyTask, canDragOwnTask, canManageUsers, tier, isGuest, hasLeadTag, isCofounder, canViewSpecialControls, canViewOutreachTabs, canViewFinanceTabs, canViewCommsTabs, canViewHardwareTabs, canViewSoftwareTabs, myTeamNumber} = usePermissions()
+  const { canEditContent, canRequestContent, canReviewRequests, canDragAnyTask, canDragOwnTask, canManageUsers, tier, isGuest, hasLeadTag, isCofounder, canViewSpecialControls, canViewOutreachTabs, canViewFinanceTabs, canViewCommsTabs, canViewHardwareTabs, canViewSoftwareTabs, myTeamNumber} = usePermissions()
 
   const SCOPE = teamScope(myTeamNumber)
   // Optional features, switched on and off in Settings. Only the Scrum boards
@@ -436,7 +436,12 @@ function App() {
     return [...SYSTEM_TABS, ...DEFAULT_BOARDS]
   })
   const [activeTab, setActiveTab] = useState(() => {
-    const saved = localStorage.getItem('scrum-active-tab')
+    // Opening the app lands on Home. The tab is remembered only for this
+    // browser tab (sessionStorage), so a refresh stays where you were but a
+    // fresh open does not reopen last week's page. Without the Home feature
+    // the effect below sends 'home' on to the Main board.
+    localStorage.removeItem('scrum-active-tab')
+    const saved = sessionStorage.getItem('scrum-active-tab')
     // Clear removed tabs so users don't land on a dead page
     const removed = ['announcements', 'quick-chat',
       // Removed in 1.3.0 and 1.3.2; unknown tabs would otherwise open as an empty board.
@@ -445,7 +450,7 @@ function App() {
       // FRC has no leagues: the Leagues chat went with them. Its messages stay stored.
       'chat-leagues']
     if (saved && removed.includes(saved)) {
-      localStorage.removeItem('scrum-active-tab')
+      sessionStorage.removeItem('scrum-active-tab')
       return 'home'
     }
     return saved || 'home'
@@ -484,7 +489,6 @@ function App() {
   const [editingTask, setEditingTask] = useState(null)
 
 
-  const [sidebarOpen, setSidebarOpen] = useState(false)
   const [specialView, setSpecialView] = useState(null)
   // Where the current special view was opened from. Home's shortcut buttons set
   // this to 'home' so Back returns to Home instead of dropping you in the
@@ -921,9 +925,9 @@ function App() {
     return () => { supabase.removeChannel(channel) }
   }, [])
 
-  // Save activeTab locally (each user picks their own view)
+  // Remember the tab for a refresh of this browser tab only (see above).
   useEffect(() => {
-    localStorage.setItem('scrum-active-tab', activeTab)
+    sessionStorage.setItem('scrum-active-tab', activeTab)
     if (activeTab !== 'special-controls') { setSpecialView(null); setSpecialFrom(null) }
   }, [activeTab])
 
@@ -1192,7 +1196,7 @@ function App() {
       skills: newTask.skills || [],
       priority: newTask.priority || 'medium',
       assigned_by: username || '',
-      created_at: new Date().toISOString().split('T')[0],
+      created_at: todayKey(),
     }
 
     // Add to local state immediately (optimistic) + sync cache
@@ -1472,71 +1476,6 @@ function App() {
     }
   }
 
-  // Named columns in the order you'd read them, rather than a dump of the
-  // task object — this file is meant to be opened in Sheets or Excel.
-  const handleExport = () => {
-    const currentTab = tabs.find(t => t.id === activeTab)
-    const progress = (status) => {
-      if (status === 'todo') return 'To Do'
-      if (status === 'done' || status === 'completed') return 'Done'
-      return `${status}%`
-    }
-    const rows = tasks.map(t => ({
-      Title: t.title || '',
-      Project: t.project || '',
-      Description: t.description || '',
-      Assignee: (t.assignees?.length ? t.assignees : [t.assignee])
-        .filter(Boolean).map(assigneeLabel).join(', '),
-      Sides: (t.sides || []).map(k => SIDES.find(x => x.key === k)?.label || k).join(', '),
-      Progress: progress(t.status),
-      Priority: t.priority || '',
-      'Due Date': t.dueDate || '',
-      Mentor: t.mentor || '',
-      'Assigned By': t.assignedBy || '',
-      Skills: (t.skills || []).join(', '),
-      Board: currentTab?.name || '',
-    }))
-    downloadRowsCSV(rows, csvName(currentTab?.name || 'tasks'))
-  }
-
-  const handleImport = (event) => {
-    const file = event.target.files[0]
-    if (!file) return
-
-    const reader = new FileReader()
-    reader.onload = async (e) => {
-      const text = e.target.result
-      const Papa = await import('papaparse')
-      const result = Papa.default.parse(text, {
-        header: true,
-        skipEmptyLines: true,
-      })
-      const importedTasks = result.data.map(task => ({
-        id: String(Date.now()) + Math.random().toString(36).slice(2),
-        board_id: activeTab,
-        title: task.title || task.Title || '',
-        project: task.project || task.Project || '',
-        description: task.description || '',
-        assignee: task.assignee || '',
-        due_date: task.dueDate || '',
-        status: task.status || 'todo',
-        skills: task.skills ? task.skills.split(';') : [],
-        created_at: task.createdAt || new Date().toISOString().split('T')[0],
-      }))
-
-      if (importedTasks.length > 0) {
-        await restInsert('tasks', importedTasks)
-        // Update local state directly - realtime handler deduplicates
-        setTasksByTab(prev => ({
-          ...prev,
-          [activeTab]: [...(prev[activeTab] || []), ...importedTasks.map(mapTask)],
-        }))
-      }
-    }
-    reader.readAsText(file)
-    event.target.value = ''
-  }
-
   const currentTabName = tabs.find(t => t.id === activeTab)?.name || 'Board'
   // A real board, not one of the system pages — those have no type set.
   const isBoardTab = !tabs.find(t => t.id === activeTab)?.type
@@ -1585,7 +1524,7 @@ function App() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-[#0B0F1A] via-[#101B3A] to-[#0B0F1A] flex flex-col items-center justify-center gap-4">
+      <div className="min-h-screen app-page-bg flex flex-col items-center justify-center gap-4">
         <img src={`${import.meta.env.BASE_URL}ScrumLogo-transparent.png`} alt="Loading" className="w-20 h-20 animate-spin-slow" />
         <p className="text-gray-500 text-lg animate-pulse font-semibold">{radicalMsg}</p>
       </div>
@@ -1612,7 +1551,6 @@ function App() {
       <LandingScreen
         onGetRadical={() => setLandingChoice('login')}
         onTeamLogin={() => setLandingChoice('team-login')}
-        onRadicalRundown={() => setLandingChoice('team-info')}
       />
     )
   }
@@ -1652,7 +1590,7 @@ function App() {
       {/* Being picked to rate a decision matrix takes over the screen until
           it's done — same reason it gets a notification. */}
       {features.popups && !isLoading && !effectiveIsTeam && !isGuest && <MatrixRatingRequired />}
-    <div className={`min-h-screen bg-gradient-to-br from-[#0B0F1A] via-[#101B3A] to-[#0B0F1A] flex flex-col relative ${isLoading && !effectiveIsTeam ? 'hidden' : ''}`}>
+    <div className={`min-h-screen app-page-bg flex flex-col relative ${isLoading && !effectiveIsTeam ? 'hidden' : ''}`}>
       {loadError && (
         <div className="bg-red-100 border border-red-300 text-red-700 px-4 py-2 text-sm text-center flex items-center justify-center gap-3">
           <span>{loadError}</span>
@@ -1674,8 +1612,6 @@ function App() {
         activeTab={activeTab}
         onTabChange={setActiveTab}
         onAddTab={handleAddTab}
-        isOpen={sidebarOpen}
-        onToggle={() => setSidebarOpen(!sidebarOpen)}
         onlineUsers={onlineUsers}
         isTeamAccount={effectiveIsTeam}
       />
@@ -1730,7 +1666,7 @@ function App() {
       ) : activeTab === 'unfinished-tabs' && import.meta.env.DEV ? (
         <div className="flex-1 flex flex-col min-w-0">
           <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
-            <div className="px-4 py-3 pl-14 flex items-center justify-between text-gray-200">
+            <div className="px-4 py-3 flex items-center justify-between text-gray-200">
               <div>
                 <h1 className="text-xl font-bold bg-gradient-to-r from-brand-blue-dark via-brand-silver-dark to-brand-yellow-dark bg-clip-text text-transparent">
                   Unfinished Tabs
@@ -1831,7 +1767,7 @@ function App() {
           onClearViewing={() => { setViewingProfileId(null); if (profileReturnTab) { setActiveTab(profileReturnTab); setProfileReturnTab(null) } }}
         />
       ) : activeTab === 'settings' ? (
-        <SettingsView />
+        <SettingsView onTabChange={setActiveTab} />
       ) : activeTab === 'role-spec' && import.meta.env.DEV ? (
         <RoleSpec />
       ) : activeTab === 'logs' || activeTab.startsWith('logs-') ? (
@@ -1847,7 +1783,7 @@ function App() {
       ) : activeTab === 'special-controls' ? (
         <div className="flex-1 flex flex-col min-w-0">
           <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
-            <div className="px-4 py-3 ml-14 flex items-center justify-between text-gray-200">
+            <div className="px-4 py-3 flex items-center justify-between text-gray-200">
               <div>
                 <h1 className="text-xl font-bold bg-gradient-to-r from-brand-blue-dark via-brand-silver-dark to-brand-yellow-dark bg-clip-text text-transparent">
                   Special Controls
@@ -1960,7 +1896,7 @@ function App() {
                 {/* Co-Founders */}
                 {isCofounder && (
                   <div>
-                    <h2 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2 px-1">Co-Founders</h2>
+                    <h2 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2 px-1">Admins</h2>
                     <div className="grid gap-3">
                       <button
                         onClick={() => setSpecialView('interested-teams')}
@@ -1988,7 +1924,7 @@ function App() {
         {/* Header */}
         <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
           <div className="px-4 py-4 flex items-center justify-between text-gray-200">
-            <div className="flex items-center gap-4 ml-14 text-gray-200">
+            <div className="flex items-center gap-4 text-gray-200">
               <div>
                 <h1 className="text-xl md:text-2xl font-bold bg-gradient-to-r from-brand-blue-dark via-brand-silver-dark to-brand-yellow-dark bg-clip-text text-transparent">
                   Limitless Scrum
@@ -2021,25 +1957,6 @@ function App() {
             <div className="flex gap-2 items-center text-gray-200">
               <NotificationBell />
               {canReviewRequests && <RequestsBadge type="task" boardId={activeTab} />}
-              {canImport && (
-                <label className="flex items-center gap-2 px-3 md:px-4 py-2 bg-brand-blue hover:brightness-110 text-brand-black font-semibold rounded-lg cursor-pointer transition">
-                  <Upload size={18} />
-                  <span className="hidden sm:inline">Import</span>
-                  <input
-                    type="file"
-                    accept=".csv"
-                    onChange={handleImport}
-                    className="hidden"
-                  />
-                </label>
-              )}
-              <button
-                onClick={handleExport}
-                className="flex items-center gap-2 px-3 md:px-4 py-2 bg-brand-silver hover:bg-brand-silver-dark text-brand-black font-semibold rounded-lg transition-colors"
-              >
-                <Download size={18} />
-                <span className="hidden sm:inline">Export</span>
-              </button>
               {canEditContent ? (
                 <button
                   onClick={() => setIsModalOpen(true)}

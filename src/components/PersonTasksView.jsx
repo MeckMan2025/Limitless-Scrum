@@ -131,9 +131,9 @@ export default function PersonTasksView({ name, onBack, onOpenTask, onAddTask })
   return (
     <div className="flex-1 flex flex-col min-w-0">
       <header className="bg-brand-black/95 backdrop-blur-sm shadow-md border-b border-brand-yellow/40 sticky top-0 z-10">
-        {/* pl-14 everywhere: the floating hamburger sits top-left on every
-            width, so the Back control has to clear it, not just on mobile. */}
-        <div className="relative px-4 py-3 pl-14 flex items-center justify-between text-gray-200">
+        {/* The navigation rail has its own column, so this bar starts at the edge
+            of the page like every other. */}
+        <div className="relative px-4 py-3 flex items-center justify-between text-gray-200">
           <div className="min-w-0 text-gray-200">
             <button onClick={onBack} className="flex items-center gap-1 text-xs text-gray-300 hover:text-gray-100 mb-0.5">
               <ArrowLeft size={13} /> Back
