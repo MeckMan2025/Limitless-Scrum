@@ -54,6 +54,10 @@ export function readAllowed(table, row, claims) {
     refresh(claims)
   }
 
+  // Notifications: their owner's alone (notificationsRule.js). Needs no
+  // admin lookup, so it is answered here at once.
+  if (table === 'notifications') return String(row?.user_id ?? '') === String(sub)
+
   const rule = tableRules[table]
   if (!rule) return true
   const entry = cache.get(sub)
