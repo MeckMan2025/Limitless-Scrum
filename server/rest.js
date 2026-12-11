@@ -26,6 +26,7 @@ import * as dm from './dm.js'
 import { guardTeamDocs } from './teamDocs.js'
 import { POLL_TABLES, handlePolls } from './pollRules.js'
 import { ANNOUNCEMENT_TABLE, handleAnnouncements } from './announcementRules.js'
+import { teamScoped, callerScope, mayReach, teamWriteRefusal, movesTeam } from './teamScope.js'
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 
@@ -97,8 +98,16 @@ export async function handleRest(method, path, query, body, req, claims) {
 
   // direct_messages: only your own conversations, for reads and writes alike.
   const priv = dm.isPrivate(table)
-  const tableRows = (db) => (priv ? dm.visibleRows(db, claims) : readTable(db, table, query))
+  // Team-owned tables (teamScope.js): only your own team's rows.
+  const scoped = teamScoped(table)
+  const scope = scoped ? await callerScope(claims) : null
+  const tableRows = async (db) => {
+    if (priv) return dm.visibleRows(db, claims)
+    const rows = await readTable(db, table, query)
+    return scoped ? rows.filter((r) => mayReach(table, r, scope)) : rows
+  }
   const refused = (e) => { if (e.pgrst) return e; throw e }
+  const otherTeam = (message) => Object.assign(new Error(message), { pgrst: pgError(403, '42501', message) })
 
   if (method === 'GET' || method === 'HEAD') {
     const rows = await tableRows(pool)
@@ -122,7 +131,10 @@ export async function handleRest(method, path, query, body, req, claims) {
       const out = []
       for (const r of incoming) {
         const row = priv ? await dm.newMessage(db, r, claims, now) : { ...r }
+        // Into your own team only; a visitor's blank team is stamped with theirs.
+        if (scoped) { const no = teamWriteRefusal(table, row, scope); if (no) throw otherTeam(no) }
         const idx = upsert ? upsertTarget(table, rows, row, conflictCols) : -1
+        if (scoped && idx >= 0 && (!mayReach(table, rows[idx], scope) || movesTeam(table, rows[idx], row))) throw otherTeam('That belongs to another team')
         if (idx >= 0) {
           if (ignore) { out.push(rows[idx]); continue }
           // The row keeps its own id whatever the conflict was matched on.
@@ -168,6 +180,7 @@ export async function handleRest(method, path, query, body, req, claims) {
     const updated = await transaction(async (db) => {
       await lockTable(db, table)
       const matched = filterRows(await tableRows(db), query)
+      if (scoped && matched.some((r) => movesTeam(table, r, patch))) throw otherTeam("A row can't be moved to another team")
       const out = []
       for (const r of matched) {
         if (priv) {

@@ -27,6 +27,8 @@ const read = async (table, id) => (await h.rest(P.captain.token, 'GET', `/${tabl
 
 before(async () => {
   h = await start('scrum-identity-test-')
+  // For the tests that reach the store directly (db.js reads these on import).
+  Object.assign(process.env, { PGHOST: h.env.PGHOST, PGPORT: h.env.PGPORT, PGUSER: h.env.PGUSER, PGDATABASE: h.env.PGDATABASE })
   await person('captain', 'captain@example.org', 'Team Lead', 'Tia Captain')
   await person('member', 'member@example.org', 'Programming', 'Mo Member')
 })
@@ -38,7 +40,11 @@ test('renaming moves attendance, tasks, notices and suggestions to the new name;
   const notice = await put(P.member, 'absence_notices', { username: 'Mo Member', date: '2026-12-09', reason: 'exam' })
   const idea = await put(P.member, 'suggestions', { author: 'Mo Member', text: 'More snacks' })
   const someoneElse = await put(P.member, 'tasks', { title: 'Not mine', assignee: 'Mo Membership', assignees: ['Mo Membership'] })
-  const elsewhere = await put(P.member, 'tasks', { title: 'Their Mo', assignee: 'Mo Member', owner_team: '1234' })
+  // Another team's task: written straight to the store (a home member can't
+  // reach another team's rows, teamScope.js).
+  const db = await import('./db.js')
+  const elsewhere = { id: randomUUID(), title: 'Their Mo', assignee: 'Mo Member', owner_team: '1234' }
+  await db.putRow(db.pool, 'tasks', elsewhere)
 
   const r = await h.rest(P.member.token, 'PATCH', `/profiles?id=eq.${P.member.id}`, { body: { display_name: 'Moe Member' } })
   assert.equal(r.status, 200, JSON.stringify(r.body))
@@ -52,8 +58,8 @@ test('renaming moves attendance, tasks, notices and suggestions to the new name;
   assert.equal((await read('absence_notices', notice.id)).username, 'Moe Member')
   assert.equal((await read('suggestions', idea.id)).author, 'Moe Member')
   assert.equal((await read('tasks', someoneElse.id)).assignee, 'Mo Membership', 'only an exact match moves')
-  const far = (await h.rest(P.member.token, 'GET', `/tasks?id=eq.${elsewhere.id}`)).body[0]
-  assert.ok(far, 'the other team task is readable'); assert.equal(far.assignee, 'Mo Member', "another team's Mo keeps the name")
+  const far = (await db.pool.query("select data from rows where tbl = 'tasks' and id = $1", [elsewhere.id])).rows[0]?.data
+  assert.ok(far, 'the other team task is still there'); assert.equal(far.assignee, 'Mo Member', "another team's Mo keeps the name")
 })
 
 test('a recorder renaming moves marked_by on what they recorded', async () => {
@@ -77,7 +83,6 @@ test("a profile's email is its sign-in's, whatever the writer sends, and start-u
 
   // A profile from before the stamp: no email. Start-up's backfill fills it,
   // and running it again changes nothing.
-  Object.assign(process.env, { PGHOST: h.env.PGHOST, PGPORT: h.env.PGPORT, PGUSER: h.env.PGUSER, PGDATABASE: h.env.PGDATABASE })
   const db = await import('./db.js')
   await db.pool.query(`update rows set data = data - 'email' where tbl = 'profiles' and id = $1`, [String(P.member.id)])
   assert.equal((await read('profiles', P.member.id)).email, undefined)
