@@ -33,6 +33,7 @@ import { handleStorage, openFile } from './storage.js'
 import { handleFunction } from './functions.js'
 import { attachRealtime } from './realtime.js'
 import { handleAgent } from './agent.js'
+import { bindBuiltInApprovers } from './planRules.js'
 import { CHANGELOG } from '../src/data/changelog.js'
 
 const BASE = (process.env.BASE_PATH_1 || process.env.BASE_PATH || '/scrum').replace(/\/+$/, '')
@@ -185,6 +186,8 @@ await migrate()
 const stamped = await backfillProfileEmails()
 if (stamped) console.log(`Profiles: ${stamped} given their sign-in's email`)
 await seedPolls()
+// Plan approvers are accounts: bind the built-in ones to theirs, if made (planRules.js).
+await bindBuiltInApprovers()
 // Tasks over 30 days in the Trash go for good: now, and every three hours.
 const purge = () => purgeTrash().then((n) => { if (n) console.log(`Trash: removed ${n} task(s) deleted over 30 days ago`) }, (e) => console.error('Trash purge failed:', e.message))
 await purge()

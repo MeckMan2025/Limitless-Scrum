@@ -12,7 +12,7 @@ import { publish } from './realtime.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 import { accountRoles } from '../src/lib/inviteRoles.js'
 import { newUnknownRoles, unknownMessage } from '../src/lib/roleCatalog.js'
-import { handlePlanAction } from './planRules.js'
+import { handlePlanAction, isApproverAccountOrEmail } from './planRules.js'
 
 // Must match ACCOUNT_ADMIN_TAGS in src/hooks/usePermissions.js.
 export const ADMIN_TAGS = [
@@ -91,6 +91,8 @@ async function adminCreateUser(who, body) {
   if (senior.length && !who.isSenior) return fail(403, `Only a mentor, coach or co-founder can give ${senior.join(', ')}`)
   const addr = String(email).toLowerCase().trim()
   if (await findUserByEmail(addr)) return fail(400, 'A user with this email address has already been registered')
+  // A plan approver's address is theirs to sign up with (planRules.js), never an account made for it.
+  if (await isApproverAccountOrEmail({ email: addr })) return fail(403, "That address belongs to a plan approver; it can't be given to an account here")
   // The roles and access a sign-up from that invitation would get
   // (inviteRoles.js accountRoles): "Programming" gives the Programming role.
   const given = accountRoles(role)
@@ -117,8 +119,21 @@ async function adminResetPassword(who, body) {
   if (newPassword && String(newPassword).length < MIN_PASSWORD) return fail(400, `Password must be at least ${MIN_PASSWORD} characters`)
   const user = await findUserById(userId)
   if (!user) return fail(400, 'User not found')
+  // A plan approver's sign-in puts code live (planRules.js): nobody else resets
+  // it from the app. On the server: node server/cli.js reset <email>.
+  if (newPassword && String(userId) !== String(who.id) && await isApproverAccountOrEmail({ id: userId, email: user.email })) {
+    return fail(403, "A plan approver's password is reset on the server (cli.js reset), not here")
+  }
   if (newEmail) {
     const addr = String(newEmail).trim().toLowerCase()
+    // A login email decides who someone is (plan approvers are bound to theirs,
+    // planRules.js): only a mentor, coach or admin changes one, never their
+    // own this way, and never onto or off a plan approver's account or address.
+    if (String(userId) === String(who.id)) return fail(403, "You can't change your own login email here. Ask another mentor, coach or admin.")
+    if (!who.isSenior) return fail(403, 'Only a mentor, coach or admin can change a login email')
+    if (await isApproverAccountOrEmail({ id: userId, email: user.email }) || await isApproverAccountOrEmail({ email: addr })) {
+      return fail(403, "A plan approver's login email can't be changed here, or given to another account")
+    }
     const other = await findUserByEmail(addr)
     if (other && other.id !== userId) return fail(400, 'A user with this email address has already been registered')
     await pool.query('update auth_users set email = $2, updated_at = now() where id = $1', [userId, addr])
@@ -157,6 +172,10 @@ async function adminDeleteUser(who, caller, body) {
   const refusal = await refuseTarget(who, userId, 'delete')
   if (refusal) return fail(403, refusal)
   const user = await findUserById(userId)
+  // Deleting a plan approver's account would free their address (planRules.js).
+  if (await isApproverAccountOrEmail({ id: userId, email: user?.email })) {
+    return fail(403, "A plan approver's account is removed on the server (cli.js plan-approver remove first), not here")
+  }
   await pool.query('delete from auth_users where id = $1', [userId])
   const old = await profileOf(userId)
   if (old) {
