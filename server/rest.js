@@ -31,7 +31,7 @@ import { ANNOUNCEMENT_TABLE, handleAnnouncements } from './announcementRules.js'
 import { guardTasks } from './taskTrash.js'
 import { signoffCaller, stampTask, notifySignoff } from './taskSignoff.js'
 import { NOTIFICATIONS, guardNotifications } from './notificationsRule.js'
-import { teamScoped, callerScope, mayReach, shapeRow, matchRows, teamWriteRefusal, prepareInsert, movesTeam } from './teamScope.js'
+import { teamScoped, callerScope, mayReach, shapeRow, matchRows, teamWriteRefusal, prepareInsert, movesTeam, rowChangeRefusal, mayAddEvents } from './teamScope.js'
 import { guardSuggestionReview } from './suggestionReview.js'
 import { guardSuggestions } from './suggestionRules.js'
 import { NOTICE_TABLES, guardNotices } from './noticeRules.js'
@@ -145,6 +145,10 @@ export async function handleRest(method, path, query, body, req, claims) {
   // Profiles: everyone's, but of another team's only PUBLIC_PROFILE.
   const scoped = teamScoped(table)
   const scope = scoped || table === 'profiles' ? await callerScope(claims) : null
+  // The calendar: only those who may add events write new ones (a member requests one).
+  if (table === 'calendar_events' && method === 'POST' && !mayAddEvents(scope)) {
+    return pgError(403, '42501', 'Only a lead, Outreach or Finance can add events: send a request instead')
+  }
   // mode: 'read', 'write' for the rows a PATCH may reach, 'delete' for a DELETE's.
   const tableRows = async (db, mode = 'read') => {
     if (priv) return dm.visibleRows(db, claims)
@@ -187,6 +191,8 @@ export async function handleRest(method, path, query, body, req, claims) {
         }
         const idx = upsert ? upsertTarget(table, rows, row, conflictCols) : -1
         if (scoped && idx >= 0 && (!mayReach(table, rows[idx], scope, 'write') || movesTeam(table, rows[idx], row))) throw otherTeam('That belongs to another team')
+        const notYours = scoped && idx >= 0 && rowChangeRefusal(table, rows[idx], row, scope)
+        if (notYours) throw otherTeam(notYours)
         if (idx >= 0) {
           if (ignore) { out.push(rows[idx]); continue }
           // The row keeps its own id whatever the conflict was matched on.
@@ -244,6 +250,8 @@ export async function handleRest(method, path, query, body, req, claims) {
       const picked = matchRows(table, visible, query, scope)
       const matched = priv ? dm.widenLeave(visible, picked, patch) : picked
       if (scoped && matched.some((r) => movesTeam(table, r, patch))) throw otherTeam("A row can't be moved to another team")
+      const notYours = scoped && matched.map((r) => rowChangeRefusal(table, r, patch, scope)).find(Boolean)
+      if (notYours) throw otherTeam(notYours)
       const out = []
       for (const r of matched) {
         if (priv) {
@@ -261,7 +269,8 @@ export async function handleRest(method, path, query, body, req, claims) {
           out.push(u)
           continue
         }
-        let u = stampOwner(table, stampReply(table, { ...r, ...patch, id: r.id, updated_at: patch.updated_at ?? now }, r, name, now), r, name, claims, now)
+        // A message's updated_at is the server's: a read receipt can't backdate it.
+        let u = stampOwner(table, stampReply(table, { ...r, ...patch, id: r.id, updated_at: table === 'messages' ? now : (patch.updated_at ?? now) }, r, name, now), r, name, claims, now)
         if (tw) u = stampTask(u, r, tw, now)
         await putRow(db, table, u)
         changes.push({ table, type: 'UPDATE', record: u, old_record: r })

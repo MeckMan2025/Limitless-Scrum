@@ -73,7 +73,10 @@ export async function callerScope(claims, db = pool) {
   const teamLogin = !!loginTeam || tags.includes('Team')
   const lead = !teamLogin && (p?.role === 'lead' || tags.some((t) => LEAD_TAGS.includes(t)))
   return {
-    id, team, tags, lead,
+    id, team, tags, lead, teamLogin,
+    guest: !teamLogin && (p?.authority_tier === 'guest' || tags.includes('Guest')),
+    // Their name as the app shows it (profiles.display_name).
+    name: String(p?.display_name ?? '').trim(),
     homeCoFounder: team === null && !teamLogin && tags.includes('Co-Founder'),
     // functions.js authorizeAdmin's home side (its ADMIN_TAGS is LEAD_TAGS).
     homeAdmin: team === null && lead,
@@ -92,6 +95,20 @@ const own = (table, row, s) => (table === 'scouting_schedule'
   ? (docTeam(row?.id).team ?? keyOf(row?.team_number)) === s.team
   : keyOf(row?.[TEAM_COLUMN[table]]) === s.team)
 const mine = (row, s) => String(row?.user_id ?? '') === s.id
+// Who may put events on the team's calendar: the app's canAddEvents
+// (usePermissions.js): a lead, Outreach or Finance, or the team's login;
+// never a guest. Everyone else asks (a request a lead approves).
+export const mayAddEvents = (s) => !!s && !s.guest
+  && (s.lead || s.teamLogin || s.tags.includes('Outreach') || s.tags.includes('Finance'))
+
+// The name a message is posted under: the caller's own, never the body's. A
+// team login's carries its team, as the app shows it (QuickChat).
+export const senderFor = (s) => (s.teamLogin ? `${s.team ?? HOME_TEAM_NUMBER} ${s.name}`.trim() : s.name) || 'Someone'
+const sameName = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase()
+// Whose message: by the account stamped on it; one from before user_id was
+// stamped, by the name it was posted under.
+const authorOf = (r, s) => (r?.user_id != null && String(r.user_id) !== '' ? mine(r, s) : !!s.name && sameName(r?.sender, senderFor(s)))
+
 // The teams a hub message belongs to, stamped on it when it was posted (prepareInsert).
 const isHubMessage = (row) => Array.isArray(row?.hub_teams) && row.hub_teams.length > 0
 const inHub = (row, s) => Array.isArray(row?.hub_teams) && row.hub_teams.some((t) => keyOf(t) === s.team)
@@ -103,13 +120,20 @@ const RULES = {
   suggestions: [(r, s) => own('suggestions', r, s) || s.homeCoFounder, (r, s) => own('suggestions', r, s) || s.homeCoFounder],
   // A hub pairs two teams: both see it; the team that made it changes it.
   alliance_hubs: [(r, s) => own('alliance_hubs', r, s) || [r?.team1, r?.team2].some((t) => keyOf(t) === s.team), (r, s) => own('alliance_hubs', r, s)],
-  // The team's chat, and a hub's chat for every team in the hub. A hub
-  // message is its author's (stamped, prepareInsert) to change; its author or
-  // their own team's leads delete it. Never another team (review: Security-2).
+  // The team's chat, and a hub's chat for every team in the hub. A message is
+  // its author's (stamped, prepareInsert) to change; its author or their own
+  // team's leads delete it. Never another team (review: Security-2). In the
+  // team's chat a teammate may still mark one seen (rowChangeRefusal).
   messages: [
     (r, s) => own('messages', r, s) || inHub(r, s),
     (r, s) => (isHubMessage(r) ? mine(r, s) : own('messages', r, s)),
-    (r, s) => (isHubMessage(r) ? mine(r, s) || (own('messages', r, s) && s.lead) : own('messages', r, s)),
+    (r, s) => (isHubMessage(r) ? mine(r, s) || (own('messages', r, s) && s.lead) : own('messages', r, s) && (authorOf(r, s) || s.lead)),
+  ],
+  // The calendar: the team reads it; those who may add events (mayAddEvents),
+  // or the event's own adder, change or delete one (review: Security-2).
+  calendar_events: [
+    (r, s) => own('calendar_events', r, s),
+    (r, s) => own('calendar_events', r, s) && (mayAddEvents(s) || (r?.added_by_user_id != null && String(r.added_by_user_id) === s.id)),
   ],
   // How someone feels: them and their team's leads.
   daily_pulse: [(r, s) => own('daily_pulse', r, s) && (mine(r, s) || s.lead), (r, s) => own('daily_pulse', r, s) && mine(r, s)],
@@ -177,15 +201,41 @@ export function teamWriteRefusal(table, row, scope) {
 // message names the hub's teams (who reads it), and only a hub's teams post
 // in it. null to go ahead, or why not.
 export async function prepareInsert(table, row, scope, db = pool) {
-  if (table !== 'messages' || !row || typeof row !== 'object') return null
+  if (!row || typeof row !== 'object') return null
+  // Who added an event: the sign-in, never the body.
+  if (table === 'calendar_events') { row.added_by_user_id = scope.id; return null }
+  if (table !== 'messages') return null
   delete row.hub_teams
-  // Whose it is: the server says, never the body.
+  // Whose it is, and the name it is posted under: the server says, never the body.
   row.user_id = scope.id
+  row.sender = senderFor(scope)
   const hubId = /^alliance-(.+)$/.exec(String(row.channel ?? ''))?.[1]
   if (!hubId) return null
   const hub = (await readTable(db, 'alliance_hubs', new URLSearchParams({ id: `eq.${hubId}` }))).find((h) => String(h.id) === hubId)
   if (!hub || !mayReach('alliance_hubs', hub, scope)) return "That alliance hub isn't yours"
   row.hub_teams = [...new Set([hub.team_number, hub.team1, hub.team2].map((t) => keyOf(t) ?? HOME_TEAM_NUMBER))]
+  return null
+}
+
+// A change to a stored row: null, or why not. An event keeps its adder.
+// A message: Its sender never changes.
+// Its author changes it; in the team's chat anyone else may only add
+// themselves to seen_by (QuickChat's read receipts).
+const SEEN_KEYS = new Set(['seen_by']) // updated_at is the server's (rest.js)
+export function rowChangeRefusal(table, row, patch, scope) {
+  if (!patch || typeof patch !== 'object') return null
+  // An event keeps who added it.
+  if (table === 'calendar_events') return 'added_by_user_id' in patch && String(patch.added_by_user_id ?? '') !== String(row?.added_by_user_id ?? '') ? 'An event keeps who added it' : null
+  if (table !== 'messages') return null
+  if ('sender' in patch && String(patch.sender ?? '') !== String(row?.sender ?? '')) return 'A message keeps the name it was posted under'
+  if (authorOf(row, scope)) return null
+  if (Object.keys(patch).some((k) => !SEEN_KEYS.has(k) && JSON.stringify(patch[k]) !== JSON.stringify(row?.[k]))) return 'Only its author can change a message'
+  if (!('seen_by' in patch)) return null
+  const was = Array.isArray(row?.seen_by) ? row.seen_by : []
+  const now = patch.seen_by
+  if (!Array.isArray(now) || now.length < was.length || was.some((x, i) => now[i] !== x)) return 'You can only mark a message seen yourself'
+  const me = [scope.name, senderFor(scope)]
+  if (now.slice(was.length).some((x) => !me.some((n) => n && sameName(x, n)))) return 'You can only mark a message seen yourself'
   return null
 }
 
