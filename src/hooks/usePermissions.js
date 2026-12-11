@@ -113,6 +113,9 @@ export function usePermissions() {
     // ('feature_switches@1234', teamDoc.js); never a team login or a guest.
     // Same rule as server/teamDocs.js.
     canEditTeamSettings: !isTeam && !isGuest && (role === 'lead' || !!(functionTags && functionTags.some(t => LEAD_TAGS.includes(t)))),
+    // The team's wording for its roles: each team keeps its own copy, so a
+    // visiting team's leads edit theirs (server/teamDocs.js role_descriptions).
+    canEditRoleDescriptions: hasLeadTag && !isTeam,
 
     // View permissions (all tiers including guest)
     canViewBoards: true,

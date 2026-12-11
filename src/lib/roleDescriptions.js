@@ -6,9 +6,10 @@ import { ROLE_GUIDE } from '../data/roleGuide'
 // The team's own wording for its roles (Settings › Role descriptions), over
 // the built-in defaults (orgRoles.js ROLE_DESC, roleGuide.js ROLE_GUIDE).
 //
-// Each team keeps its own copy: one team document per team,
-// 'role_descriptions:<team number>', changed by that team's leads and admins
-// only (server/teamDocs.js). Its data: { [role]: { desc, summary, objectives,
+// Each team keeps its own copy, as every team settings document does: ours is
+// 'role_descriptions', a visiting team's 'role_descriptions@<team number>'
+// (teamScope.js storedDocId), changed by that team's leads only
+// (server/teamDocs.js). Its data: { [role]: { desc, summary, objectives,
 // sources } }, any of them left out meaning "the default"; saving null for a
 // role puts it all back.
 //
@@ -23,8 +24,9 @@ const myTeam = () => {
   try { n = window.localStorage.getItem('scrum-team-number') || '' } catch { n = '' }
   return String(n).trim() || HOME_TEAM_NUMBER
 }
+// One per team signed in on this device, so a cached copy is never another team's.
 const docFor = (team = myTeam()) =>
-  (docs[team] ||= teamDoc(`role_descriptions:${team}`, `scrum-role-descriptions-${team}`))
+  (docs[team] ||= teamDoc('role_descriptions', `scrum-role-descriptions-${team}`))
 
 const filled = (v) => (Array.isArray(v) ? v.length > 0 : typeof v === 'string' && v.trim() !== '')
 const over = () => docFor().get()

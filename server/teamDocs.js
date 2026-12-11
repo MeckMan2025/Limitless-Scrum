@@ -17,11 +17,8 @@
 // Any other id in the table: written whole, as before, by non-guest members
 // of our own team.
 //
-// 4. Some documents are kept per team, one copy each: their id ends in the
-//    team number, 'role_descriptions:<team>' (PER_TEAM below). A lead of THAT
-//    team (the shared lead list, leadTags.js) or its controlling team login
-//    (functions.js authorizeAdmin) changes it, never another team's, and
-//    never a guest. Its change is checked before it is merged.
+// 4. Some documents' contents are checked before they are merged (CHECKS):
+//    the role descriptions (Settings › Role descriptions) are text only.
 
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { publish } from './realtime.js'
@@ -31,7 +28,6 @@ import { mergePatch } from '../src/lib/mergePatch.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 // The lead roles, the same list the app uses (usePermissions), Team Lead included.
 import { LEAD_TAGS } from '../src/lib/leadTags.js'
-import { authorizeAdmin, teamKey } from './functions.js'
 import { callerScope, docTeam } from './teamScope.js'
 
 const TABLE = 'scouting_schedule'
@@ -65,6 +61,8 @@ const WRITERS = {
   // The order of the left menu (Settings, src/lib/navOrder.js): { positions:
   // { <item>: <place> } }, the team's, set by an admin (our leads).
   nav_order: leads,
+  // The team's wording for its roles (Settings › Role descriptions).
+  role_descriptions: leads,
   // Reviewing ideas is the co-founders' (the bell's Ideas panel). Each changes
   // only their own vote (votes).
   idea_votes: (p) => tagsOf(p).includes('Co-Founder'),
@@ -93,29 +91,12 @@ function checkRoleDescriptions(data) {
   return null
 }
 
-// Per-team documents: '<kind>:<team number>'. check: the change, before it is merged.
-const PER_TEAM = {
-  role_descriptions: { check: checkRoleDescriptions },
-}
-const perTeam = (id) => {
-  const m = /^([a-z_]+):(\d{1,6})$/.exec(String(id ?? ''))
-  return m && Object.hasOwn(PER_TEAM, m[1]) ? { kind: m[1], team: teamKey(m[2]), rule: PER_TEAM[m[1]] } : null
-}
+// By base id, every team's copy alike: a change is checked before it is
+// merged; the merged document may be at most maxBytes.
+const CHECKS = { role_descriptions: { check: checkRoleDescriptions, maxBytes: MAX_BYTES } }
 
-// Why this person may not write this per-team document, or null: a lead of its
-// team, or the team login that controls it.
-async function perTeamRefusal(p, claims, doc) {
-  const tags = tagsOf(p)
-  const guest = !p || p.authority_tier === 'guest' || tags.includes('Guest')
-  if (p && !guest && !tags.includes('Team') && teamKey(p.team_number) === doc.team && isLead(p)) return null
-  const who = await authorizeAdmin(claims)
-  if (who && (who.team ? who.team === doc.team : doc.team === null)) return null
-  return "Only this team's leads can change its settings"
-}
-
-// Known by its base id: 'app_settings' and a visiting team's 'app_settings@1234' alike;
-// or a per-team document ('role_descriptions:<team>', until S6 moves to '@<team>').
-const known = (id) => { const { base } = docTeam(id); return Object.hasOwn(WRITERS, base) || base.startsWith(CONTRACT) || !!perTeam(id) }
+// Known by its base id: 'app_settings' and a visiting team's 'app_settings@1234' alike.
+const known = (id) => { const { base } = docTeam(id); return Object.hasOwn(WRITERS, base) || base.startsWith(CONTRACT) }
 const json = (status, body) => ({ status, body, headers: {} })
 const refuse = (status, code, message) => json(status, { code, message, details: null, hint: null })
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -224,8 +205,7 @@ export async function guardTeamDocs(method, query, body, req, claims) {
   const p = await profileOf(claims)
   const scope = await callerScope(claims)
   for (const t of targets) {
-    const doc = perTeam(t.id)
-    const why = doc ? await perTeamRefusal(p, claims, doc) : refusal(p, claims, t.id, scope)
+    const why = refusal(p, claims, t.id, scope)
     if (why) return refuse(403, '42501', why)
   }
   const ours = targets.filter((t) => known(t.id))
@@ -237,8 +217,8 @@ export async function guardTeamDocs(method, query, body, req, claims) {
     return refuse(400, '22023', 'A shared document is an object')
   }
   for (const t of ours) {
-    const doc = perTeam(t.id)
-    const why = doc && isPlain(t.patch.data) ? doc.rule.check(t.patch.data) : null
+    const rule = CHECKS[docTeam(t.id).base]
+    const why = rule && isPlain(t.patch.data) ? rule.check(t.patch.data) : null
     if (why) return refuse(400, '22023', why)
   }
 
@@ -250,7 +230,8 @@ export async function guardTeamDocs(method, query, body, req, claims) {
       const why = trackersRefusal(p, before, after)
       if (why) { const e = new Error(why); e.refuse = refuse(403, '42501', why); throw e }
     }
-    if (perTeam(id) && JSON.stringify(after).length > MAX_BYTES) {
+    const rule = CHECKS[base]
+    if (rule?.maxBytes && JSON.stringify(after).length > rule.maxBytes) {
       const e = new Error('too big'); e.refuse = refuse(413, '54000', 'That change is too big'); throw e
     }
     // Every team's copy ('nav_order@1234' too, team-isolation-all).
