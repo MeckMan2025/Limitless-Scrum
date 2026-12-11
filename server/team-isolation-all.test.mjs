@@ -339,3 +339,19 @@ test("an older team-chat message with no user_id is its author's by the name it 
   assert.deepEqual((await as('cara')('DELETE', '/messages?id=eq.tc-legacy')).body, [])
   assert.equal((await as('ben')('DELETE', '/messages?id=eq.tc-legacy')).body.length, 1)
 })
+
+test("only those who may add events put one on the calendar (canAddEvents): leads, Outreach, Finance, the team's login", async () => {
+  const people = [['olive', 'Outreach'], ['fin', 'Finance'], ['gus', 'Guest'], ['cap', 'Team Lead']]
+  for (const [k, role] of people) {
+    P[k] = { ...(await h.signup(`${k}@example.org`, role)), name: `${k} Person` }
+    await as(k)('POST', '/profiles', { body: { id: P[k].id, display_name: P[k].name } })
+  }
+  const add = (who, id) => as(who)('POST', '/calendar_events', { body: { id, name: 'Build night', category: 'meeting', date_key: '2030-07-07' } })
+  for (const who of ['lead', 'cap', 'olive', 'fin']) assert.equal((await add(who, `ev-${who}`)).status, 201, who)
+  for (const who of ['ben', 'cara', 'gus']) assert.equal((await add(who, `ev-${who}`)).status, 403, who)
+  // Nor by an upsert onto one that's there.
+  assert.equal((await as('ben')('POST', '/calendar_events', { body: { id: 'ev-lead', name: 'Mine now' }, headers: { Prefer: 'resolution=merge-duplicates' } })).status, 403)
+  assert.equal((await as('lead')('GET', '/calendar_events?id=eq.ev-lead')).body[0].name, 'Build night')
+  // A visiting team's lead adds to theirs.
+  assert.equal((await add('vic', 'ev-vic')).status, 201)
+})

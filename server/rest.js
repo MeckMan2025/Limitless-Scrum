@@ -30,7 +30,7 @@ import { ANNOUNCEMENT_TABLE, handleAnnouncements } from './announcementRules.js'
 import { guardTasks } from './taskTrash.js'
 import { signoffCaller, stampTask, notifySignoff } from './taskSignoff.js'
 import { NOTIFICATIONS, guardNotifications } from './notificationsRule.js'
-import { teamScoped, callerScope, mayReach, shapeRow, matchRows, teamWriteRefusal, prepareInsert, movesTeam, messageChangeRefusal } from './teamScope.js'
+import { teamScoped, callerScope, mayReach, shapeRow, matchRows, teamWriteRefusal, prepareInsert, movesTeam, messageChangeRefusal, mayAddEvents } from './teamScope.js'
 import { guardSuggestionReview } from './suggestionReview.js'
 import { guardSuggestions } from './suggestionRules.js'
 import { PLAN_TABLE, guardPlans } from './planRules.js'
@@ -117,6 +117,10 @@ export async function handleRest(method, path, query, body, req, claims) {
   // Profiles: everyone's, but of another team's only PUBLIC_PROFILE.
   const scoped = teamScoped(table)
   const scope = scoped || table === 'profiles' ? await callerScope(claims) : null
+  // The calendar: only those who may add events write new ones (a member requests one).
+  if (table === 'calendar_events' && method === 'POST' && !mayAddEvents(scope)) {
+    return pgError(403, '42501', 'Only a lead, Outreach or Finance can add events: send a request instead')
+  }
   // mode: 'read', 'write' for the rows a PATCH may reach, 'delete' for a DELETE's.
   const tableRows = async (db, mode = 'read') => {
     if (priv) return dm.visibleRows(db, claims)

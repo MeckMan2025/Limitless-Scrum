@@ -74,6 +74,7 @@ export async function callerScope(claims, db = pool) {
   const lead = !teamLogin && (p?.role === 'lead' || tags.some((t) => LEAD_TAGS.includes(t)))
   return {
     id, team, tags, lead, teamLogin,
+    guest: !teamLogin && (p?.authority_tier === 'guest' || tags.includes('Guest')),
     // Their name as the app shows it (profiles.display_name).
     name: String(p?.display_name ?? '').trim(),
     homeCoFounder: team === null && !teamLogin && tags.includes('Co-Founder'),
@@ -94,6 +95,12 @@ const own = (table, row, s) => (table === 'scouting_schedule'
   ? (docTeam(row?.id).team ?? keyOf(row?.team_number)) === s.team
   : keyOf(row?.[TEAM_COLUMN[table]]) === s.team)
 const mine = (row, s) => String(row?.user_id ?? '') === s.id
+// Who may put events on the team's calendar: the app's canAddEvents
+// (usePermissions.js): a lead, Outreach or Finance, or the team's login;
+// never a guest. Everyone else asks (a request a lead approves).
+export const mayAddEvents = (s) => !!s && !s.guest
+  && (s.lead || s.teamLogin || s.tags.includes('Outreach') || s.tags.includes('Finance'))
+
 // The name a message is posted under: the caller's own, never the body's. A
 // team login's carries its team, as the app shows it (QuickChat).
 export const senderFor = (s) => (s.teamLogin ? `${s.team ?? HOME_TEAM_NUMBER} ${s.name}`.trim() : s.name) || 'Someone'
