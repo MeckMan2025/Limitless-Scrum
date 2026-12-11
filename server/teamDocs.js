@@ -253,7 +253,8 @@ export async function guardTeamDocs(method, query, body, req, claims) {
     if (perTeam(id) && JSON.stringify(after).length > MAX_BYTES) {
       const e = new Error('too big'); e.refuse = refuse(413, '54000', 'That change is too big'); throw e
     }
-    if (id === 'nav_order') {
+    // Every team's copy ('nav_order@1234' too, team-isolation-all).
+    if (String(id).split('@')[0] === 'nav_order') {
       const why = navOrderRefusal(after)
       if (why) { const e = new Error(why); e.refuse = refuse(400, '22023', why); throw e }
     }
