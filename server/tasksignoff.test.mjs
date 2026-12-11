@@ -181,3 +181,23 @@ test('completed_at is the server\'s, never the client\'s', async () => {
   await patch('mem', t.id, { status: '75', completed_at: forged })
   assert.equal((await row(t.id)).completed_at ?? null, null, 'reopened: none')
 })
+
+test('sides are boards: a custom board has no department; older side keys keep theirs (S18)', async () => {
+  // Only on a custom board: any lead signs.
+  const custom = await add({ sides: ['1765000000000abc'], board_id: '1765000000000abc' })
+  assert.equal((await markDone('mem', custom.id)).status, 403, 'not a member')
+  assert.equal((await markDone('pm', custom.id)).status, 200, 'a lead')
+  assert.equal((await row(custom.id)).status, 'completed')
+  // A custom board alongside Business: Business signs.
+  const mixed = await add({ sides: ['1765000000000abc', 'business'], board_id: '1765000000000abc' })
+  assert.equal((await markDone('pm', mixed.id)).status, 403, 'any lead is not enough')
+  assert.equal((await markDone('bl', mixed.id)).status, 200)
+  assert.equal((await row(mixed.id)).status, 'completed')
+  // Sides stored by board id, as older tasks may: technical is hardware, programming is software.
+  const old = await add({ sides: ['technical', 'programming'], board_id: 'technical' })
+  assert.equal((await markDone('pm', old.id)).status, 403)
+  assert.equal((await markDone('tl', old.id)).status, 200)
+  assert.equal((await row(old.id)).status, 'done', 'still waiting for software')
+  assert.equal((await markDone('cpl', old.id)).status, 200)
+  assert.equal((await row(old.id)).status, 'completed')
+})

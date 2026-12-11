@@ -5,7 +5,7 @@ import { signoffSummary } from './lib/taskSignoff'
 import { onlyMyTeam, scopeQuery, stampStored, storedTeamScope, teamScope } from './lib/teamScope'
 import { lazyHeadersWith, lazyRestHeaders, restHeaders } from './lib/restHeaders'
 import { notifyLeadOfCoLeadAction } from './lib/coLeadNotice'
-import { isTeamAssignee, teamLabel, boardsForSides, assigneeLabel, SIDES, sidesForTags, EVERYONE, UP_FOR_GRABS } from './lib/taskTeams'
+import { isTeamAssignee, teamLabel, boardsForSides, boardForSide, sideKeyForBoard, assigneeLabel, SIDES, sidesForTags, EVERYONE, UP_FOR_GRABS } from './lib/taskTeams'
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd'
 import { Plus, ChevronRight, CheckCircle, User, Calendar, Trash2, ArrowLeft } from 'lucide-react'
 import { triggerPush } from './utils/pushHelper'
@@ -442,6 +442,8 @@ function App() {
       : SYSTEM_TABS.filter(t => TEAM_ALLOWED_TABS.includes(t.id))
     return [...SYSTEM_TABS, ...DEFAULT_BOARDS]
   })
+  // This team's boards, by their current names: the sides a task can be given (taskTeams.js).
+  const teamBoards = useMemo(() => tabs.filter(t => !t.type && !t.readOnly && t.id !== MAIN_BOARD.id).map(t => ({ id: t.id, name: t.name })), [tabs])
   const [activeTab, setActiveTab] = useState(() => {
     // Opening the app lands on Home. The tab is remembered only for this
     // browser tab (sessionStorage), so a refresh stays where you were but a
@@ -859,7 +861,10 @@ function App() {
   // Real-time: listen for board changes (use payload, no re-query)
   useEffect(() => {
     const channel = supabase
-      .channel('boards-changes')
+      // A fresh name each time: this effect re-runs as the sign-in settles,
+      // and asking for the same name again got back the channel still being
+      // removed, so no board was ever added or renamed live.
+      .channel(`boards-changes-${Math.random().toString(36).slice(2)}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'boards' }, onlyMyTeam((payload) => {
         const b = payload.new
         // Only add board if it belongs to our view
@@ -873,6 +878,12 @@ function App() {
           return [...prev, { id: b.id, name: b.name, permanent: b.permanent }]
         })
         setTasksByTab(prev => ({ ...prev, [b.id]: prev[b.id] || [] }))
+      }))
+      // A renamed board: its tab, and every task side named after it, follow.
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'boards' }, onlyMyTeam((payload) => {
+        const b = payload.new
+        if (!b?.id || !b.name) return
+        setTabs(prev => prev.map(t => (t.id === b.id && !t.type ? { ...t, name: b.name } : t)))
       }))
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'boards' }, onlyMyTeam((payload) => {
         const id = payload.old.id
@@ -1154,7 +1165,7 @@ function App() {
     // The sides picked in the modal decide which boards the task lands on.
     // With none picked it just lives on the board it was made from, as before.
     const sides = newTask.sides || []
-    const sideBoards = boardsForSides(sides)
+    const sideBoards = boardsForSides(sides, teamBoards)
     const boardList = sideBoards.length ? sideBoards : [targetBoard]
     // The home board is what requests and calendar links read, so keep it on
     // the board it was created from whenever that is one of the chosen sides.
@@ -1506,7 +1517,8 @@ function App() {
     const names = task.assignees?.length ? task.assignees : [task.assignee].filter(Boolean)
     if (names.some(n => n && n.toLowerCase() === username.toLowerCase())) return true
     if (names.includes(EVERYONE) || names.includes(UP_FOR_GRABS)) return true
-    return (task.sides || []).some(sd => mySides.includes(sd))
+    // An older task may store a side by its board id ('technical').
+    return (task.sides || []).some(sd => mySides.includes(sideKeyForBoard(boardForSide(sd))))
   }
   const canDragTask = (task) => canDragAnyTask || (canDragOwnTask && isMyTask(task))
 
@@ -2027,6 +2039,7 @@ function App() {
                                   currentUser={username}
                                   isGuest={isGuest}
                                   myTags={functionTags || []}
+                                  boards={teamBoards}
                                 />
                               </div>
                             )}
@@ -2140,6 +2153,7 @@ function App() {
           isLead={canEditContent}
           isTeam={effectiveIsTeam}
           projects={projectList}
+          boards={teamBoards}
           backToPerson={cameFromPerson}
           onBackToPerson={() => {
             setIsModalOpen(false)
@@ -2158,6 +2172,7 @@ function App() {
           onSave={handleRequestTask}
           onClose={() => setIsRequestModalOpen(false)}
           projects={projectList}
+          boards={teamBoards}
           requestMode
         />
       )}

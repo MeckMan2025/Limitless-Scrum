@@ -1,9 +1,11 @@
 // Sign-off: a task at 100% (the Done column) only moves to Completed when the
 // lead or co-lead of every department it involves has marked it done.
 //
-// - A task's departments are its sides (business, hardware, software). A task
-//   with no sides belongs to its board's department (business, technical,
-//   programming boards). Otherwise it has none.
+// - A task's departments are those of its sides (business; hardware, also
+//   stored as its board id technical; software, also programming). A side on
+//   any other board (taskTeams.js: sides are boards) has no department. With
+//   none from its sides, a task belongs to its board's department (business,
+//   technical, programming boards). Otherwise it has none: any lead signs.
 // - Only that department's Lead or Co-Lead (orgRoles DEPARTMENTS leadTag /
 //   coLeadTag) signs for it. Senior leads (Co-Founder, Mentor, Coach, Team
 //   Lead) do not stand in. One person holding both departments' tags signs both.
@@ -32,8 +34,11 @@ const SIGNERS = Object.fromEntries(DEPARTMENTS.filter(d => BOARD_OF[d.key]).map(
 
 // The department keys a task (a database row, or the app's mapped task) needs
 // signed. [ANY_LEAD] when it has none.
+// A side's department: its key, or the department whose board it names.
+const deptOfSide = (s) => (SIGNERS[s] ? s : SIGNERS[DEPT_OF_BOARD[s]] ? DEPT_OF_BOARD[s] : null)
+
 export function departmentsOf(task) {
-  const sides = (task?.sides || []).filter(s => SIGNERS[s])
+  const sides = (task?.sides || []).map(deptOfSide).filter(Boolean)
   if (sides.length) return [...new Set(sides)]
   const board = task?.board_id ?? task?.boardId
   const d = DEPT_OF_BOARD[board]

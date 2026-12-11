@@ -38,12 +38,34 @@ export const SIDES = TEAM_ASSIGNEES.filter(t => t.board)
 
 const byBoard = Object.fromEntries(SIDES.map(t => [t.board, t]))
 
-// Sides <-> boards, both keyed by the department key ('business', 'hardware',
-// 'software') — the same values a task stores in its sides column.
-export const boardsForSides = (keys) =>
-  SIDES.filter(t => (keys || []).includes(t.key)).map(t => t.board)
-export const sidesForBoards = (boardIds) =>
-  (boardIds || []).map(b => byBoard[b]?.key).filter(Boolean)
+// ── Sides are boards ────────────────────────────────────────────────────────
+// A task's sides column lists the boards it shows on. The three first boards
+// are stored by their department key ('business', 'hardware', 'software'), as
+// they always were, so every older task keeps its sides; their board ids
+// ('technical', 'programming') are read the same way. Any other board is
+// stored by its own id. What a side is called is its board's name now, so a
+// renamed board renames the side, and a deleted board's side drops away.
+const SIDE_OF_BOARD = Object.fromEntries(SIDES.map(t => [t.board, t.key]))
+const BOARD_OF_SIDE = Object.fromEntries(SIDES.map(t => [t.key, t.board]))
+export const boardForSide = (key) => BOARD_OF_SIDE[key] || key
+export const sideKeyForBoard = (boardId) => SIDE_OF_BOARD[boardId] || boardId
+
+// The sides a task can be given: one per real board of this team (`boards`:
+// the app's board tabs, { id, name }), in board order.
+export const boardSides = (boards) => (boards || []).map(b => ({
+  key: sideKeyForBoard(b.id),
+  board: b.id,
+  label: b.name,
+  emoji: EMOJI[SIDE_OF_BOARD[b.id]] || '📋',
+}))
+
+// The boards a task's sides put it on. With `boards`, only boards that still
+// exist (a deleted board's side is dropped).
+export const boardsForSides = (keys, boards) => {
+  const ids = [...new Set((keys || []).map(boardForSide))]
+  return boards ? ids.filter(id => boards.some(b => b.id === id)) : ids
+}
+export const sidesForBoards = (boardIds) => (boardIds || []).map(sideKeyForBoard)
 export const sideForBoard = (boardId) => byBoard[boardId] || null
 
 const byValue = Object.fromEntries(TEAM_ASSIGNEES.map(t => [t.value, t]))
@@ -66,6 +88,9 @@ export const myAssigneeValues = (username, tags) =>
 // The department keys of the sides a person is on, matching what a task stores.
 export const sidesForTags = (tags) =>
   SIDES.filter(t => (tags || []).some(tag => t.tags.includes(tag))).map(t => t.key)
+// The same, with each side's board id too, as older tasks may store either.
+const sideValuesForTags = (tags) =>
+  SIDES.filter(t => (tags || []).some(tag => t.tags.includes(tag))).flatMap(t => [t.key, t.board])
 
 // The `or=(…)` fragment behind every "my tasks" query: assigned to me by name,
 // to everyone, to a side I'm on the old single-assignee way, or listed in the
@@ -73,7 +98,7 @@ export const sidesForTags = (tags) =>
 // a task simply filed on the Business board is not everyone in Business's job.
 export const myTasksFilter = (name, tags, includeNew = true) => {
   const groups = [EVERYONE, ...teamsForTags(tags)].join(',')
-  const mine = sidesForTags(tags)
+  const mine = [...new Set(sideValuesForTags(tags))]
   // The name is free text: quoted, and as a literal pattern for ilike, so a
   // comma or a % in it can't change what the query asks (pgrstValue.js).
   const asName = encodeURIComponent(quoted(name))
