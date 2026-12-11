@@ -1,5 +1,6 @@
 import { restHeaders } from './restHeaders'
 import { diffPatch, mergePatch } from './mergePatch'
+import { storedDocId } from './teamScope'
 
 // Saving a change to one of the team's shared documents (a scouting_schedule
 // row: the role dashboards, the meeting log, ...). Only what changed is sent,
@@ -21,7 +22,8 @@ export async function saveTeamDocChange(docId, { stored = {}, before, next }) {
   const res = await fetch(`${url}/rest/v1/scouting_schedule`, {
     method: 'POST',
     headers: restHeaders({ 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates, return=representation' }),
-    body: JSON.stringify({ id: docId, data: change }),
+    // The caller's team's own copy (storedDocId).
+    body: JSON.stringify({ id: storedDocId(docId), data: change }),
   })
   if (!res.ok) {
     const why = await res.json().then((b) => b?.message, () => null)

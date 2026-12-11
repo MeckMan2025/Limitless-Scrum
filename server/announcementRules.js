@@ -25,6 +25,7 @@ import { publish } from './realtime.js'
 import { authorizeAdmin, teamKey } from './functions.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 import { parsePrefer } from './restWrite.js'
+import { callerScope } from './teamScope.js'
 
 export const ANNOUNCEMENT_TABLE = 'home_announcements'
 export const MAX_ANNOUNCEMENT = 1000
@@ -55,7 +56,9 @@ export async function handleAnnouncements(method, table, query, body, req, claim
   const select = query.get('select')
   const profiles = await readTable(pool, 'profiles')
   const mine = profiles.find((p) => String(p.id) === String(claims.sub)) || null
-  const team = teamKey(mine?.team_number)
+  // One definition of "your team" (teamScope.js): a team login's address, else
+  // the profile's. No profile: undefined, which matches no announcement.
+  const team = (await callerScope(claims))?.team
   const now = new Date().toISOString()
 
   const reply = (rows, status = 200) => {

@@ -173,7 +173,7 @@ test('a trashed task cannot be edited, however the request is put (review S1)', 
   const c1 = await h.rest(member.token, 'POST', '/tasks', { body: { id: t.id, title: 'edited 3' }, headers: { Prefer: 'resolution=merge-duplicates,return=representation' } })
   assert.equal(c1.status, 409, 'an upsert onto it is refused')
   const c2 = await h.rest(member.token, 'POST', '/tasks?on_conflict=title', { body: { title: 'In the bin', description: 'edited 4' }, headers: { Prefer: 'resolution=merge-duplicates,return=representation' } })
-  assert.equal(c2.status, 409, 'whatever column it matches on')
+  assert.equal(c2.status, 400, 'nor on another column (not a key the app upserts on)')
   await sleep(400)
   c.disconnect()
   assert.deepEqual(seen, [], 'nothing went out over realtime')

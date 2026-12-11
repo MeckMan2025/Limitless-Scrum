@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { teamScope, storedTeamScope } from '../lib/teamScope'
+import { teamScope, storedTeamScope, storedDocId } from '../lib/teamScope'
 import { saveTeamDocChange } from '../lib/teamDocSave'
 import { usePermissions } from '../hooks/usePermissions'
 import { lazyHeadersWith } from '../lib/restHeaders'
@@ -22,7 +22,7 @@ const uid = () => 'm' + Date.now().toString(36) + Math.random().toString(36).sli
 
 const getDoc = async (id) => {
   try {
-    const res = await fetch(`${supabaseUrl}/rest/v1/scouting_schedule?${storedTeamScope()}&id=eq.${id}&select=data`, { headers })
+    const res = await fetch(`${supabaseUrl}/rest/v1/scouting_schedule?${storedTeamScope()}&id=eq.${storedDocId(id)}&select=data`, { headers })
     if (!res.ok) return null
     const rows = await res.json()
     return rows?.[0]?.data || null
@@ -152,7 +152,7 @@ export default function MeetingRecorder() {
     const ch = supabase
       .channel('meeting-log')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule' }, (p) => {
-        if (p.new?.id === DOC_ID && p.new?.data) setDoc(p.new.data)
+        if (p.new?.id === storedDocId(DOC_ID) && p.new?.data) setDoc(p.new.data)
       })
       .subscribe()
     return () => supabase.removeChannel(ch)

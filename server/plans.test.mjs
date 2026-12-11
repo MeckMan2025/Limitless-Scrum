@@ -248,7 +248,7 @@ test('approvers are accounts: a login email moved onto an approver address appro
   // A pending approver's address can't be invited, given to a new account, or moved onto one.
   h.cli('plan-approver', 'add', 'pending@example.org')
   assert.equal((await h.rest(P.lead.token, 'POST', '/approved_emails', { body: { email: 'Pending@Example.org ', role: 'member' } })).status, 403, 'invite')
-  assert.equal((await h.rest(P.lead.token, 'POST', '/approved_emails?on_conflict=email', { body: { email: 'pending@example.org', role: 'member' }, headers: { Prefer: 'resolution=merge-duplicates' } })).status, 403, 'upsert invite')
+  assert.equal((await h.rest(P.lead.token, 'POST', '/approved_emails?on_conflict=email', { body: { email: 'pending@example.org', role: 'member' }, headers: { Prefer: 'resolution=merge-duplicates' } })).status, 400, 'upsert invite (not a key the app upserts on)')
   assert.equal((await fn('lead', 'admin-create-user', { email: 'pending@example.org', password: 'long-enough-1', displayName: 'Pen' })).status, 403, 'create')
   assert.equal((await fn('mentor', 'admin-reset-password', { userId: P.ben.id, newEmail: 'pending@example.org' })).status, 403, 'onto a pending address')
   // The built-in approver's account can't be moved off its address, nor a senior take it.

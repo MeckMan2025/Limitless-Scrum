@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { teamScope } from '../lib/teamScope'
+import { teamScope, storedDocId } from '../lib/teamScope'
 import { lazyHeadersWith } from '../lib/restHeaders'
 import { createPortal } from 'react-dom'
 import { useUser } from '../contexts/UserContext'
@@ -11,7 +11,7 @@ import { usePermissions } from '../hooks/usePermissions'
 const url = import.meta.env.VITE_SUPABASE_URL
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY
 const headers = lazyHeadersWith({ 'Content-Type': 'application/json' })
-const docId = (uid) => `team_contract_v1::${uid}`
+const docId = (uid) => storedDocId(`team_contract_v1::${uid}`)
 
 const QUESTIONS = [
   { id: 'q1', type: 'paragraph', title: 'What does being an active and productive team member look like?' },

@@ -25,7 +25,7 @@
 
 import { pool, readTable } from './db.js'
 import { approvedRole } from './auth.js'
-import { filterRows } from '../src/lib/restQuery.js'
+import { callerScope, matchRows } from './teamScope.js'
 import { parsePrefer, conflictColumns, upsertTarget, insertClash } from './restWrite.js'
 import { inviteRoles } from '../src/lib/inviteRoles.js'
 import { newUnknownTags, unknownMessage } from '../src/lib/roleCatalog.js'
@@ -188,7 +188,8 @@ export async function guardProfiles(method, query, body, req, claims) {
     }
   } else if (method === 'PATCH' || method === 'PUT') {
     const patch = body && typeof body === 'object' && !Array.isArray(body) ? body : {}
-    const matched = filterRows(await readTable(pool, 'profiles', query), query)
+    // Matched on what the caller may see (teamScope.js matchRows), as rest.js does.
+    const matched = matchRows('profiles', await readTable(pool, 'profiles', query), query, await callerScope(claims))
     for (const row of matched) {
       const r = await check(row, { ...patch, id: row.id })
       if (r) return r

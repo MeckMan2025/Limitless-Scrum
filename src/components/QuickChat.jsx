@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, Component } from 'react'
-import { onlyMyTeam, teamScope } from '../lib/teamScope'
+import { onlyMyTeam, teamScope, rowBelongs } from '../lib/teamScope'
 import { restHeaders } from '../lib/restHeaders'
 import { Send, Trash2 } from 'lucide-react'
 import { supabase } from '../supabase'
@@ -130,9 +130,9 @@ function QuickChat({ channel = 'all' }) {
   useEffect(() => {
     fetchMessages()
 
-    // Clean up messages older than 24 hours from the DB
+    // Clean up our own team's messages older than 24 hours (each team its own chat)
     const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
-    fetch(`${supabaseUrl}/rest/v1/messages?created_at=lt.${cutoff}`, {
+    fetch(`${supabaseUrl}/rest/v1/messages?${SCOPE}&created_at=lt.${cutoff}`, {
       method: 'DELETE',
       headers: restHeaders(),
     }).catch(err => console.error('Failed to clean up old messages:', err))
@@ -232,10 +232,11 @@ function QuickChat({ channel = 'all' }) {
           const senderName = isTeam ? `${teamNumber} ${username}` : `${HOME_TEAM_NUMBER} Limitless Scrum`
           const channelLabel = CHANNEL_LABELS[channel] || 'All'
           const truncatedMsg = message.content.length > 80 ? message.content.slice(0, 80) + '...' : message.content
-          supabase.from('profiles').select('id').then(({ data: profiles }) => {
+          // Only our own team hears our chat (other teams can't read it).
+          supabase.from('profiles').select('id,team_number').then(({ data: profiles }) => {
             if (!profiles) return
             for (const p of profiles) {
-              if (p.id === user?.id) continue
+              if (p.id === user?.id || !rowBelongs(p, myTeamNumber)) continue
               triggerPush({
                 user_id: p.id,
                 type: 'chat_message',
