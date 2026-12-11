@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { storedTeamScope } from '../lib/teamScope'
 import { restHeaders } from '../lib/restHeaders'
+import { saveTeamDocChange } from '../lib/teamDocSave'
 import { supabase } from '../supabase'
 import { SEED_TRACKERS, SEED_VERSION, RETIRED_SEED_IDS } from '../data/roleTrackers'
 
@@ -11,6 +12,7 @@ const DOC_ID = 'role_trackers'
 export function useRoleTrackers() {
   const [trackers, setTrackers] = useState(null) // null = loading
   const ref = useRef([])
+  const stored = useRef({}) // the server's copy: { trackers, seedVersion }
   const url = import.meta.env.VITE_SUPABASE_URL
   const key = import.meta.env.VITE_SUPABASE_ANON_KEY
   const headers = restHeaders({ 'Content-Type': 'application/json' })
@@ -23,7 +25,8 @@ export function useRoleTrackers() {
         const res = await fetch(`${url}/rest/v1/scouting_schedule?${storedTeamScope()}&id=eq.${DOC_ID}&select=data`, { headers })
         if (res.ok) {
           const rows = await res.json()
-          const saved = rows?.[0]?.data?.trackers
+          stored.current = rows?.[0]?.data || {}
+          const saved = stored.current.trackers
           if (!Array.isArray(saved) || !saved.length) { apply(SEED_TRACKERS); return }
 
           // Strip withdrawn seeds every load — a doc that already saved one would
@@ -51,28 +54,33 @@ export function useRoleTrackers() {
 
           apply(next)
           // Write back so the merge, the removals, and the new seedVersion stick.
-          if (changed || savedVersion < SEED_VERSION) persist(next)
+          if (changed || savedVersion < SEED_VERSION) persist(next, saved)
         } else apply(SEED_TRACKERS)
       } catch { apply(SEED_TRACKERS) }
     })()
     const ch = supabase
       .channel('role-trackers')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule' }, (p) => {
-        if (p.new?.id === DOC_ID && Array.isArray(p.new?.data?.trackers)) apply(p.new.data.trackers)
+        if (p.new?.id === DOC_ID && Array.isArray(p.new?.data?.trackers)) { stored.current = p.new.data; apply(p.new.data.trackers) }
       })
       .subscribe()
     return () => supabase.removeChannel(ch)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const persist = useCallback(async (next) => {
+  // Only the trackers that changed go, onto the server's copy
+  // (lib/teamDocSave.js); the server lets each person change only their own
+  // role's trackers unless they are a lead.
+  const persist = useCallback(async (next, beforeList = ref.current) => {
+    const was = stored.current
+    const before = { ...was, trackers: beforeList }
     apply(next)
     try {
-      await fetch(`${url}/rest/v1/scouting_schedule`, {
-        method: 'POST',
-        headers: { ...headers, Prefer: 'resolution=merge-duplicates, return=minimal' },
-        body: JSON.stringify({ id: DOC_ID, data: { trackers: next, seedVersion: SEED_VERSION } }),
-      })
-    } catch { /* ignore */ }
+      stored.current = await saveTeamDocChange(DOC_ID, { stored: was, before, next: { ...was, trackers: next, seedVersion: SEED_VERSION } })
+      if (Array.isArray(stored.current?.trackers)) apply(stored.current.trackers)
+    } catch (e) {
+      apply(beforeList) // not saved: show what is really there
+      console.warn(`${DOC_ID}: ${e.message}`)
+    }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const upsertTracker = useCallback((tr) => {

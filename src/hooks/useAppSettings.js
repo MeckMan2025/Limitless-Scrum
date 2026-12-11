@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { storedTeamScope } from '../lib/teamScope'
 import { restHeaders } from '../lib/restHeaders'
+import { saveTeamDocChange } from '../lib/teamDocSave'
 import { supabase } from '../supabase'
 
 // Global, team-wide app settings (one JSON doc, no new table needed).
@@ -10,11 +11,12 @@ const DEFAULTS = { teamPulseEnabled: true }
 export function useAppSettings() {
   const [settings, setSettings] = useState(DEFAULTS)
   const ref = useRef(DEFAULTS)
+  const stored = useRef({}) // the server's copy, without the defaults
   const url = import.meta.env.VITE_SUPABASE_URL
   const key = import.meta.env.VITE_SUPABASE_ANON_KEY
   const headers = restHeaders({ 'Content-Type': 'application/json' })
 
-  const apply = (data) => { const merged = { ...DEFAULTS, ...(data || {}) }; ref.current = merged; setSettings(merged) }
+  const apply = (data) => { stored.current = data || {}; const merged = { ...DEFAULTS, ...(data || {}) }; ref.current = merged; setSettings(merged) }
 
   useEffect(() => {
     (async () => {
@@ -33,15 +35,18 @@ export function useAppSettings() {
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const updateSettings = useCallback(async (patch) => {
-    const next = { ...ref.current, ...patch }
+    const before = ref.current
+    const was = stored.current
+    const next = { ...before, ...patch }
     apply(next)
+    stored.current = was
     try {
-      await fetch(`${url}/rest/v1/scouting_schedule`, {
-        method: 'POST',
-        headers: { ...headers, Prefer: 'resolution=merge-duplicates, return=minimal' },
-        body: JSON.stringify({ id: DOC_ID, data: next }),
-      })
-    } catch { /* ignore */ }
+      // Only the change goes, onto the server's copy (lib/teamDocSave.js).
+      apply(await saveTeamDocChange(DOC_ID, { stored: was, before, next }))
+    } catch (e) {
+      apply(was) // not saved: show what is really there
+      console.warn(`${DOC_ID}: ${e.message}`)
+    }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   return { settings, updateSettings }

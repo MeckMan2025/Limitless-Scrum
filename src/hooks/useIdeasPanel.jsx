@@ -56,11 +56,16 @@ export function useIdeasPanel(canReview) {
     const mine = cur.includes(username)
     const next = { ...votes, [id]: mine ? cur.filter(n => n !== username) : [...cur, username] }
     setVotes(next)
+    // Only your own vote goes: '+' or '-'. The server adds or takes away your
+    // name, never anyone else's (server/teamDocs.js), and answers with them all.
     fetch(`${supabaseUrl}/rest/v1/scouting_schedule`, {
       method: 'POST',
-      headers: { ...headers, Prefer: 'resolution=merge-duplicates, return=minimal' },
-      body: JSON.stringify({ id: 'idea_votes', data: next }),
-    }).catch(() => {})
+      headers: { ...headers, Prefer: 'resolution=merge-duplicates, return=representation' },
+      body: JSON.stringify({ id: 'idea_votes', data: { [id]: mine ? '-' : '+' } }),
+    })
+      .then(res => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
+      .then(rows => { if (rows?.[0]?.data) setVotes(rows[0].data) })
+      .catch(() => setVotes(votes)) // not saved: put it back
   }
 
   const dismiss = (id) => {

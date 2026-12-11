@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { storedTeamScope } from '../lib/teamScope'
 import { lazyHeadersWith } from '../lib/restHeaders'
+import { saveTeamDocChange } from '../lib/teamDocSave'
 import { supabase } from '../supabase'
 
 // Season goals + which entry/task maps to which goal. One JSON doc, no schema change.
@@ -14,6 +15,7 @@ const uid = () => 'g' + Date.now().toString(36) + Math.random().toString(36).sli
 export function useGoals() {
   const [data, setData] = useState({ goals: [], entryGoal: {}, taskGoal: {} })
   const ref = useRef({ goals: [], entryGoal: {}, taskGoal: {} })
+  const stored = useRef({}) // the server's copy
   const apply = (d) => {
     const merged = { goals: (d && d.goals) || [], entryGoal: (d && d.entryGoal) || {}, taskGoal: (d && d.taskGoal) || {} }
     ref.current = merged
@@ -24,27 +26,29 @@ export function useGoals() {
     (async () => {
       try {
         const res = await fetch(`${url}/rest/v1/scouting_schedule?${storedTeamScope()}&id=eq.${DOC_ID}&select=data`, { headers })
-        if (res.ok) { const rows = await res.json(); apply(rows?.[0]?.data) }
+        if (res.ok) { const rows = await res.json(); stored.current = rows?.[0]?.data || {}; apply(stored.current) }
       } catch { /* ignore */ }
     })()
     const ch = supabase
       .channel('season-goals')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule' }, (p) => {
-        if (p.new?.id === DOC_ID) apply(p.new.data)
+        if (p.new?.id === DOC_ID) { stored.current = p.new.data || {}; apply(stored.current) }
       })
       .subscribe()
     return () => supabase.removeChannel(ch)
   }, [])
 
   const persist = useCallback(async (next) => {
+    const before = ref.current
     apply(next)
     try {
-      await fetch(`${url}/rest/v1/scouting_schedule`, {
-        method: 'POST',
-        headers: { ...headers, Prefer: 'resolution=merge-duplicates, return=minimal' },
-        body: JSON.stringify({ id: DOC_ID, data: next }),
-      })
-    } catch { /* ignore */ }
+      // Only the change goes, onto the server's copy (lib/teamDocSave.js).
+      stored.current = await saveTeamDocChange(DOC_ID, { stored: stored.current, before, next })
+      apply(stored.current)
+    } catch (e) {
+      apply(before) // not saved: show what is really there
+      console.warn(`${DOC_ID}: ${e.message}`)
+    }
   }, [])
 
   const addGoal = useCallback((name) => {

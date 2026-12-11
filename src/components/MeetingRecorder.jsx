@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { teamScope, storedTeamScope } from '../lib/teamScope'
+import { saveTeamDocChange } from '../lib/teamDocSave'
 import { usePermissions } from '../hooks/usePermissions'
 import { lazyHeadersWith } from '../lib/restHeaders'
 import { Play, Square, Trash2 } from 'lucide-react'
@@ -157,13 +158,11 @@ export default function MeetingRecorder() {
     return () => supabase.removeChannel(ch)
   }, [])
 
+  // Only the change goes, onto the server's copy (lib/teamDocSave.js).
   const persist = async (next) => {
+    const before = doc || {}
     setDoc(next)
-    await fetch(`${supabaseUrl}/rest/v1/scouting_schedule`, {
-      method: 'POST',
-      headers: { ...headers, Prefer: 'resolution=merge-duplicates, return=minimal' },
-      body: JSON.stringify({ id: DOC_ID, data: next }),
-    }).catch(() => {})
+    try { setDoc(await saveTeamDocChange(DOC_ID, { stored: before, before, next })) } catch (e) { setDoc(before); console.warn(`${DOC_ID}: ${e.message}`) }
   }
 
   const start = async () => {
@@ -238,13 +237,10 @@ export function MeetingStatsView({ onBack }) {
 
   const remove = async (id) => {
     if (!confirm('Delete this meeting record?')) return
-    const next = { ...(doc || {}), history: (doc?.history || []).filter(m => m.id !== id) }
+    const before = doc || {}
+    const next = { ...before, history: (before.history || []).filter(m => m.id !== id) }
     setDoc(next)
-    await fetch(`${supabaseUrl}/rest/v1/scouting_schedule`, {
-      method: 'POST',
-      headers: { ...headers, Prefer: 'resolution=merge-duplicates, return=minimal' },
-      body: JSON.stringify({ id: DOC_ID, data: next }),
-    }).catch(() => {})
+    try { setDoc(await saveTeamDocChange(DOC_ID, { stored: before, before, next })) } catch (e) { setDoc(before); console.warn(`${DOC_ID}: ${e.message}`) }
   }
   return (
     <div className="flex-1 p-6 overflow-y-auto">

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { storedTeamScope } from '../lib/teamScope'
+import { saveTeamDocChange } from '../lib/teamDocSave'
 import { restHeaders } from '../lib/restHeaders'
 import { supabase } from '../supabase'
 
@@ -29,6 +30,7 @@ const EMPTY = {
 export function useRobotStatus() {
   const [doc, setDoc] = useState(null) // null = loading
   const ref = useRef(EMPTY)
+  const stored = useRef({}) // the server's copy, without this screen's defaults
   const url = import.meta.env.VITE_SUPABASE_URL
   const key = import.meta.env.VITE_SUPABASE_ANON_KEY
   const headers = restHeaders({ 'Content-Type': 'application/json' })
@@ -42,28 +44,31 @@ export function useRobotStatus() {
         if (res.ok) {
           const rows = await res.json()
           const d = rows?.[0]?.data
-          apply(d && typeof d === 'object' ? { ...EMPTY, ...d } : EMPTY)
+          stored.current = d && typeof d === 'object' ? d : {}
+          apply({ ...EMPTY, ...stored.current })
         } else apply(EMPTY)
       } catch { apply(EMPTY) }
     })()
     const ch = supabase
       .channel('robot-status')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule' }, (p) => {
-        if (p.new?.id === DOC_ID && p.new?.data) apply({ ...EMPTY, ...p.new.data })
+        if (p.new?.id === DOC_ID && p.new?.data) { stored.current = p.new.data; apply({ ...EMPTY, ...p.new.data }) }
       })
       .subscribe()
     return () => supabase.removeChannel(ch)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const persist = useCallback(async (next) => {
+    const before = ref.current
     apply(next)
     try {
-      await fetch(`${url}/rest/v1/scouting_schedule`, {
-        method: 'POST',
-        headers: { ...headers, Prefer: 'resolution=merge-duplicates, return=minimal' },
-        body: JSON.stringify({ id: DOC_ID, data: next }),
-      })
-    } catch { /* ignore */ }
+      // Only the change goes, onto the server's copy (lib/teamDocSave.js).
+      stored.current = await saveTeamDocChange(DOC_ID, { stored: stored.current, before, next })
+      apply({ ...EMPTY, ...stored.current })
+    } catch (e) {
+      apply(before) // not saved: show what is really there
+      console.warn(`${DOC_ID}: ${e.message}`)
+    }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const update = useCallback((patch) => persist({ ...ref.current, ...patch }), [persist])
