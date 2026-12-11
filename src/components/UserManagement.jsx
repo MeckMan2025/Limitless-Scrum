@@ -12,8 +12,8 @@ import { HOME_TEAM_NUMBER, isHomeTeamNumber, teamAuthEmail } from '../data/team'
 import NotificationBell from './NotificationBell'
 import { triggerPush } from '../utils/pushHelper'
 import { getSideStyle } from '../utils/sideColors'
-import { ROLE_GUIDE } from '../data/roleGuide'
-import { PICKER_ROLES, ROLE_PICKER_GROUPS, ROLE_DESC, roleLabel } from '../data/orgRoles'
+import { PICKER_ROLES, ROLE_PICKER_GROUPS, roleLabel } from '../data/orgRoles'
+import { roleDesc, roleGuide, useRoleDescriptions } from '../lib/roleDescriptions'
 import { SENIOR_TAGS } from '../hooks/usePermissions'
 
 // Every role, its group and its description come from the one catalog the
@@ -30,7 +30,6 @@ const isPermanentMember = (m) => !!m && (
   PROTECTED_MEMBER_NAMES.includes((m.display_name || '').trim().toLowerCase())
 )
 
-const ROLE_DESCRIPTIONS = ROLE_DESC
 
 
 // Approved-email display names.
@@ -77,6 +76,7 @@ const inviteName = (email) => {
 }
 
 function UserManagement({ onViewProfile }) {
+  useRoleDescriptions() // re-draw when the team rewords a role
   const { user, username } = useUser()
   const { canManageUsers, canAdminAccounts, canChangeRoles, canRequestRoles, hasLeadTag, canManageOwnTeam, myTeamNumber, isSeniorLead } = usePermissions()
   const SCOPE = teamScope(myTeamNumber)
@@ -1749,7 +1749,7 @@ function UserManagement({ onViewProfile }) {
                             className="w-full text-left px-4 py-3 text-sm hover:bg-brand-blue/20 active:bg-brand-blue/30 transition-colors text-gray-600 border-b border-gray-50 disabled:opacity-50"
                           >
                             {roleLabel(role)}
-                            <span className="block text-xs text-gray-400 mt-0.5">{ROLE_DESCRIPTIONS[role]}</span>
+                            <span className="block text-xs text-gray-400 mt-0.5">{roleDesc(role)}</span>
                           </button>
                         ))}
                       </div>
@@ -2012,7 +2012,7 @@ function UserManagement({ onViewProfile }) {
               </button>
             </div>
             <div className="p-5 space-y-5 overflow-y-auto">
-              {ROLE_GUIDE.map(group => (
+              {roleGuide().map(group => (
                 <div key={group.category}>
                   <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">{group.category}</h4>
                   <div className="space-y-2">

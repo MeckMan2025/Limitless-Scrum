@@ -6,7 +6,9 @@ import { supabase } from '../supabase'
 import NotificationBell from './NotificationBell'
 import { usePresenceContext } from '../contexts/PresenceContext'
 import OnlineDot from './OnlineDot'
-import { DEPARTMENTS, DRIVE_TEAM_ROLES, SAFETY_ROLES, TEAM_LEAD_ROLE, CATALOG_ROLES, LEADERSHIP_TAGS, ROLE_DESC, roleLabel } from '../data/orgRoles'
+import { DEPARTMENTS, DRIVE_TEAM_ROLES, SAFETY_ROLES, TEAM_LEAD_ROLE, CATALOG_ROLES, LEADERSHIP_TAGS, roleLabel } from '../data/orgRoles'
+// The team's own wording for a role, or the default (Settings › Role descriptions).
+import { roleDesc, useRoleDescriptions } from '../lib/roleDescriptions'
 
 const STATUS_MAP = {
   'available': { label: 'Available', icon: CheckCircle, color: 'text-green-500', bg: 'bg-green-50' },
@@ -165,7 +167,7 @@ function RoleBox({ role, people, theme, onClick }) {
       <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-full mb-2 w-52 z-20
         opacity-0 group-hover:opacity-100 transition-opacity">
         <div className="bg-gray-800 text-white text-[11px] leading-snug rounded-lg px-3 py-2 shadow-lg text-center">
-          {role.desc}
+          {roleDesc(role.tag) || role.desc}
           <div className="absolute left-1/2 -translate-x-1/2 top-full w-2 h-2 bg-gray-800 rotate-45 -mt-1" />
         </div>
       </div>
@@ -224,7 +226,7 @@ function PersonCard({ profile, onClick }) {
   return (
     <button
       onClick={() => onClick(profile)}
-      title={ROLE_DESC[primaryTag] || 'View profile'}
+      title={roleDesc(primaryTag) || 'View profile'}
       className={`flex flex-col items-center px-4 py-3 rounded-xl border-2 shadow-sm bg-white/80 backdrop-blur-sm
         hover:shadow-md hover:scale-[1.03] active:scale-[0.98] transition-all cursor-pointer min-w-[120px] max-w-[160px]
         ${TIER_BORDER[tier] || 'border-gray-200'}`}
@@ -275,13 +277,13 @@ function TeamLeadBox({ people, onClick }) {
     <div className="flex justify-center mb-4">
       <div
         className="org-wash-lead rounded-2xl shadow-sm border-2 border-pink-300 p-4 text-center w-full max-w-md"
-        title={TEAM_LEAD_ROLE.desc}
+        title={roleDesc('Team Lead') || TEAM_LEAD_ROLE.desc}
       >
         <div className="flex items-center justify-center gap-2 mb-1">
           <Compass size={20} className="text-pink-700" />
           <h2 className="text-lg font-black text-pink-800">Team Lead</h2>
         </div>
-        <p className="text-xs text-gray-700 mb-3">{TEAM_LEAD_ROLE.desc}</p>
+        <p className="text-xs text-gray-700 mb-3">{roleDesc('Team Lead') || TEAM_LEAD_ROLE.desc}</p>
         {people.length > 0 ? (
           <div className="flex flex-wrap justify-center gap-3">
             {people.map(p => <PersonCard key={p.id} profile={p} onClick={onClick} />)}
@@ -319,6 +321,7 @@ function ProjectManagerNote({ people, onClick }) {
 
 // ── Main Component ──
 function OrgChart({ onViewProfile }) {
+  useRoleDescriptions() // re-draw when the team rewords a role
   const [profiles, setProfiles] = useState([])
   const [loading, setLoading] = useState(true)
 
@@ -373,7 +376,7 @@ function OrgChart({ onViewProfile }) {
   const NOT_A_ROLE = new Set(['Team', 'FullAccess', 'Guest'])
   const extraTags = [...new Set(profiles.flatMap(p => p.function_tags || []))]
     .filter(t => !LEADERSHIP_TAGS.has(t) && !catalogTags.has(t) && !NOT_A_ROLE.has(t))
-  const extraTech = extraTags.map(t => ({ tag: t, desc: ROLE_DESC[t] || 'Custom team role.' }))
+  const extraTech = extraTags.map(t => ({ tag: t, desc: roleDesc(t) || 'Custom team role.' }))
 
   // Custom (non-catalog) role tags get appended to the last department (Software).
   const departments = DEPARTMENTS.map((d, i) =>
