@@ -9,8 +9,9 @@ import { test, mock, before } from 'node:test'
 import assert from 'node:assert'
 import { createServer } from 'node:net'
 import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
-const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '')
+const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
 const noop = async () => {}
 const client = { query: async () => ({ rows: [] }), release() {} }
 mock.module(ROOT + '/server/db.js', { namedExports: {

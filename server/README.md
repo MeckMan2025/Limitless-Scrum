@@ -10,12 +10,13 @@ and changes appear on the other computers as they are made.
 |---|---|---|
 | `/` | The app (`dist/`) | `index.js` |
 | `/healthz` | 200 when the database answers | `index.js` |
+| `/api/version` | The running release's version (public) | `index.js` |
 | `/api/auth/v1` | Sign-in, sign-up, password change | `auth.js` |
 | `/api/rest/v1` | The app's tables (PostgREST's query language) | `rest.js` |
 | `/api/realtime/v1/websocket` | Live updates and who is online | `realtime.js` |
 | `/api/storage/v1` | Uploaded photos, receipts, recordings | `storage.js` |
-| `/api/functions/v1` | Account tools for leads (create, reset, delete) | `functions.js` |
-| `/api/agent/v1` | The suggestion agent: approved suggestions, alerts (data key) | `agent.js` |
+| `/api/functions/v1` | Account tools for leads (create, reset, delete); a plan approver's buttons | `functions.js`, `planRules.js` |
+| `/api/agent/v1` | The suggestion agent: approved suggestions, plans, alerts (data key) | `agent.js`, `planRules.js` |
 
 Every app table is stored in one PostgreSQL table, `rows` (one line per row,
 the row as JSON), queried with the same code the browser database used
@@ -46,12 +47,21 @@ Use `dev-scrum-1` for the preview, which has its own database and accounts.
 
 A Co-Founder approves or denies suggestions in the app and can reply to them.
 Approved ones are picked up by the suggestion agent (`tools/suggestion-agent/`,
-on a mentor's Mac), which writes a proposal in a private GitHub repository and,
-once the maintainer approves it there, builds it, tags it and opens the
-team-website-9082 pull request. It reads them with a data key:
+on a mentor's Mac), which writes a plan for each, shown under Plans and
+releases on the Suggestions page. A plan approver approves it there; the agent
+builds it and puts it on the preview, and it goes live when the approver
+presses Go live. Who may move a plan, and where to, is in `planRules.js`; plain
+REST can read plans but never write them. The agent uses a data key:
 
     sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js agent-key       # printed once
     sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js agent-key off   # turn it off
+
+Plan approvers: the built-in ones in `planRules.js`, plus any added here (kept
+in the database, not in this public repository; they need an account with
+that email):
+
+    sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js plan-approver add someone@example.org
+    sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js plan-approver list
 
 ## Releasing a new version
 
