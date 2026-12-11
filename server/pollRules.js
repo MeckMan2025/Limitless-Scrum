@@ -32,6 +32,7 @@
 //   sent over realtime (publish's `only`).
 
 import { randomUUID } from 'node:crypto'
+import { deleteCapRefusal } from './writeLimits.js'
 import { filterRows, orderRows, project, RESERVED } from '../src/lib/restQuery.js'
 import { pool, readTable, lockTable, putRow, deleteRow, transaction } from './db.js'
 import { publish } from './realtime.js'
@@ -212,6 +213,8 @@ export async function handlePolls(method, table, query, body, req, claims) {
         await lockTable(db, 'polls')
         await lockTable(db, 'poll_votes')
         const matched = filterRows(mine(await readTable(db, 'polls', query)), query)
+        const tooMany = deleteCapRefusal('polls', query, matched.length)
+        if (tooMany) throw Object.assign(new Error(), { answer: refuse(400, tooMany) })
         if (matched.some((r) => !mayChange(r))) throw Object.assign(new Error(), { answer: refuse(403, 'Only the person who posted a poll, or a lead, can delete it') })
         const votes = await readTable(db, 'poll_votes')
         for (const p of matched) {

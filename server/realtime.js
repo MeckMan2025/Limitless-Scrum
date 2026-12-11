@@ -15,6 +15,7 @@
 // joins some before sign-in) but is sent no changes and no presence. A signed-in
 // one is sent only changes it could read over REST (readRules.js).
 
+import { noteChanges } from './audit.js'
 import { randomUUID } from 'node:crypto'
 import { WebSocketServer } from 'ws'
 import { filterRows } from '../src/lib/restQuery.js'
@@ -183,6 +184,8 @@ const matches = (b, table, type, row) => {
 // [{ table, type: 'INSERT'|'UPDATE'|'DELETE', record, old_record, only? }].
 // only: a Set of user ids; when given, nobody else hears about the change.
 export function publish(changes) {
+  // The request making these changes records them (audit.js), sockets or not.
+  noteChanges(changes)
   if (!changes?.length || !sockets.size) return
   const commit_timestamp = new Date().toISOString()
   for (const c of changes) {

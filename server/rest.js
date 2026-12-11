@@ -14,6 +14,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { looseEq, filterRows, orderRows, project } from '../src/lib/restQuery.js'
+import { unfilteredRefusal, deleteCapRefusal } from './writeLimits.js'
 import { pool, validTable, readTable, lockTable, putRow, deleteRow, transaction } from './db.js'
 import { approvedRole } from './auth.js'
 import { publish } from './realtime.js'
@@ -75,6 +76,8 @@ export async function handleRest(method, path, query, body, req, claims) {
   const pref = parsePrefer(req.headers.prefer)
   if (pref.invalid) return pgError(400, 'PGRST102', 'Prefer: resolution must be merge-duplicates or ignore-duplicates, once')
   // Only the upsert keys the app uses (restWrite.js CONFLICT_KEYS), before any guard reads the request.
+  // A change or removal says which rows (writeLimits.js), on every table.
+  const unfiltered = unfilteredRefusal(method, query); if (unfiltered) return pgError(400, 'PGRST100', unfiltered)
   if (!conflictAllowed(table, query)) return pgError(400, 'PGRST100', `on_conflict=${query.get('on_conflict')} is not allowed on ${table}`)
   const refusedProfile = table === 'profiles' && await guardProfiles(method, query, body, req, claims); if (refusedProfile) return refusedProfile
   const refusedInvite = table === 'approved_emails' && await guardInvites(method, query, body, req, claims); if (refusedInvite) return refusedInvite
@@ -253,6 +256,9 @@ export async function handleRest(method, path, query, body, req, claims) {
     const removed = await transaction(async (db) => {
       await lockTable(db, table)
       const matched = matchRows(table, await tableRows(db, 'delete'), query, scope)
+      // Not too many at once (writeLimits.js): refused whole, nothing removed.
+      const tooMany = deleteCapRefusal(table, query, matched.length)
+      if (tooMany) throw Object.assign(new Error(tooMany), { pgrst: pgError(400, 'PGRST100', tooMany) })
       if (priv) for (const r of matched) dm.checkDelete(r, claims)
       for (const r of matched) {
         await deleteRow(db, table, r.id)

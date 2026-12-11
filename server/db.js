@@ -52,6 +52,24 @@ const MIGRATIONS = [
      primary key (bucket, path)
    )`,
   `create table server_meta (key text primary key, value text not null)`,
+  // Who wrote what (audit.js). Its own table, outside rows: REST can never
+  // read or write it; only cli.js audit reads it.
+  `create table audit_log (
+     id        bigserial primary key,
+     ts        timestamptz not null default now(),
+     caller    text,
+     name      text,
+     team      text,
+     method    text not null,
+     target    text not null,
+     status    int,
+     row_ids   jsonb,
+     row_count int,
+     deleted   jsonb,
+     detail    jsonb
+   );
+   create index audit_log_ts on audit_log (ts);
+   create index audit_log_target_ts on audit_log (target, ts)`,
 ]
 
 export async function migrate() {
