@@ -17,6 +17,7 @@ import NotificationBell from './NotificationBell'
 import { useToast } from './ToastProvider'
 import RequestsBadge from './RequestsBadge'
 import { taskLabel } from '../lib/taskProject'
+import { shownOnCalendar } from '../lib/calendarShown'
 
 // ---------------------------------------------------------------------------
 // Categories, departments, priorities
@@ -26,7 +27,6 @@ const CATEGORIES = {
   competition: { label: 'Competition', emoji: '🏆', color: '#ef4444', soft: '#fee2e2', text: '#b91c1c', dept: ['team'] },
   outreach:    { label: 'Outreach',    emoji: '🌱', color: '#22c55e', soft: '#dcfce7', text: '#15803d', dept: ['business'] },
   workshop:    { label: 'Workshop',    emoji: '🛠️', color: '#a855f7', soft: '#f3e8ff', text: '#7e22ce', dept: ['programming', 'technical'] },
-  birthday:    { label: 'Birthday',    emoji: '🎂', color: '#ec4899', soft: '#fce7f3', text: '#be185d', dept: ['team'] },
   fundraising: { label: 'Fundraising', emoji: '💰', color: '#f97316', soft: '#ffedd5', text: '#c2410c', dept: ['business'] },
   finance:     { label: 'Finance Deadline', emoji: '💸', color: '#eab308', soft: '#fef9c3', text: '#a16207', dept: ['business'] },
   // A deadline rather than something you turn up to. Teal so it doesn't read
@@ -168,7 +168,7 @@ function CalendarView({ tabs = [], tasksByTab = {}, onOpenTask } = {}) {
     // fresh fetch happens in the background.
     try {
       const cached = localStorage.getItem('calendar-events-cache')
-      return cached ? JSON.parse(cached) : []
+      return cached ? JSON.parse(cached).filter(shownOnCalendar) : []
     } catch { return [] }
   })
   const [reactions, setReactions] = useState(() => {
@@ -199,8 +199,9 @@ function CalendarView({ tabs = [], tasksByTab = {}, onOpenTask } = {}) {
         })
         const data = await res.json()
         if (!alive || !Array.isArray(data)) return
-        setEvents(data)
-        try { localStorage.setItem('calendar-events-cache', JSON.stringify(data)) } catch {}
+        const shown = data.filter(shownOnCalendar)
+        setEvents(shown)
+        try { localStorage.setItem('calendar-events-cache', JSON.stringify(shown)) } catch {}
       } catch (err) {
         console.error('Calendar load failed:', err)
       }
@@ -211,10 +212,11 @@ function CalendarView({ tabs = [], tasksByTab = {}, onOpenTask } = {}) {
     const channel = supabase
       .channel('calendar-events-changes')
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'calendar_events' }, onlyMyTeam((payload) => {
+        if (!shownOnCalendar(payload.new)) return
         setEvents(prev => prev.some(e => e.id === payload.new.id) ? prev : [...prev, payload.new])
       }))
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'calendar_events' }, onlyMyTeam((payload) => {
-        setEvents(prev => prev.map(e => e.id === payload.new.id ? payload.new : e))
+        setEvents(prev => prev.map(e => e.id === payload.new.id ? payload.new : e).filter(shownOnCalendar))
       }))
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'calendar_events' }, onlyMyTeam((payload) => {
         setEvents(prev => prev.filter(e => e.id !== payload.old.id))

@@ -18,6 +18,7 @@ import { todayKey } from '../lib/teamTime'
 import PollsCard from './PollsCard'
 import AnnouncementsCard from './AnnouncementsCard'
 import HomeNotifications from './HomeNotifications'
+import { shownOnCalendar } from '../lib/calendarShown'
 
 const STATUS_STYLES = {
   pending: 'bg-yellow-100 text-yellow-700',
@@ -273,10 +274,10 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
   useEffect(() => {
     const today = todayKey()
 
-    fetch(`${supabaseUrl}/rest/v1/calendar_events?${SCOPE}&date_key=gte.${today}&order=date_key.asc&limit=1&select=*`, { headers })
+    fetch(`${supabaseUrl}/rest/v1/calendar_events?${SCOPE}&date_key=gte.${today}&order=date_key.asc&limit=10&select=*`, { headers })
       .then(res => res.ok ? res.json() : [])
       .then(data => {
-        setNextEvent(data && data.length > 0 ? data[0] : null)
+        setNextEvent((Array.isArray(data) && data.find(shownOnCalendar)) || null)
         setEventLoading(false)
       })
       .catch(() => setEventLoading(false))
@@ -383,11 +384,11 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
   useEffect(() => {
     const startKey = weekDays[0].key
     const endKey = weekDays[6].key
-    fetch(`${supabaseUrl}/rest/v1/calendar_events?${SCOPE}&date_key=gte.${startKey}&date_key=lte.${endKey}&select=id,name,date_key,event_type`, { headers })
+    fetch(`${supabaseUrl}/rest/v1/calendar_events?${SCOPE}&date_key=gte.${startKey}&date_key=lte.${endKey}&select=id,name,date_key,event_type,category`, { headers })
       .then(res => res.ok ? res.json() : [])
       .then(data => {
         const grouped = {}
-        data.forEach(ev => {
+        data.filter(shownOnCalendar).forEach(ev => {
           if (!grouped[ev.date_key]) grouped[ev.date_key] = []
           grouped[ev.date_key].push(ev)
         })

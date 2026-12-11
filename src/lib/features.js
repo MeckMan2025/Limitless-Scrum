@@ -34,7 +34,7 @@ export const FEATURES = [
   { key: 'suggestions', label: 'Suggestions', desc: 'Ideas for the app.', tabs: ['suggestions'] },
   { key: 'notifications', label: 'Notifications', desc: 'The bell, requests and notification reminders.', tabs: ['requests'] },
   { key: 'whatsNew', label: "What's New", desc: 'A popup with what changed, once after each new version.', on: true },
-  { key: 'popups', label: 'Pop-ups', desc: 'Meeting recaps, birthdays, the Daily Pulse and rating reminders.' },
+  { key: 'popups', label: 'Pop-ups', desc: 'Meeting recaps, the Daily Pulse and rating reminders.' },
   { key: 'onlineNow', label: 'Online now', desc: 'Who else has the app open, at the bottom of the sidebar.' },
   { key: 'intro', label: 'Intro screen', desc: 'The "Tap to enter" screen when the app opens.' },
 ]

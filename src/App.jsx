@@ -43,7 +43,6 @@ import InterestedTeams from './components/InterestedTeams'
 import TeamSurveyResponses from './components/TeamSurveyResponses'
 import DesignMatrix from './components/DesignMatrix'
 import ChangelogPopup from './components/ChangelogPopup'
-import BirthdayConfetti from './components/BirthdayConfetti'
 import MatrixRatingRequired from './components/MatrixRatingRequired'
 import DailyPulsePopup from './components/DailyPulsePopup'
 import TeamPulseDashboard from './components/TeamPulseDashboard'
@@ -1566,7 +1565,7 @@ function App() {
       )}
       {/* Guests and kiosk accounts aren't people we send notifications to. */}
       {features.whatsNew && !isLoading && !effectiveIsTeam && <ChangelogPopup />}
-      {features.popups && !isLoading && !effectiveIsTeam && (<><MeetingRecapPopup /><BirthdayConfetti />{!isGuest && features.notifications && <NotificationNudge />}</>)}
+      {features.popups && !isLoading && !effectiveIsTeam && (<><MeetingRecapPopup />{!isGuest && features.notifications && <NotificationNudge />}</>)}
       {viewTask && (
         <TaskDetailModal
           task={viewTask}

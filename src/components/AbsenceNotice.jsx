@@ -6,6 +6,7 @@ import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { defaultDurationForDate, defaultStartForDate, WEEKDAY_NAMES, weekdayOf, loadStandingNotices } from '../lib/attendanceTiming'
 import { alertLeadsOfLateNotice } from '../lib/lateNoticeAlert'
+import { shownOnCalendar } from '../lib/calendarShown'
 
 const REST_URL = import.meta.env.VITE_SUPABASE_URL
 const REST_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -61,10 +62,10 @@ export default function AbsenceNotice({ onBack, embedded = false }) {
 
   useEffect(() => {
     const today = localDay()
-    fetch(`${REST_URL}/rest/v1/calendar_events?${SCOPE}&select=id,name,date_key,start_time,event_type&date_key=gte.${today}&order=date_key`,
+    fetch(`${REST_URL}/rest/v1/calendar_events?${SCOPE}&select=id,name,date_key,start_time,event_type,category&date_key=gte.${today}&order=date_key`,
       { headers: HEADERS })
       .then(r => (r.ok ? r.json() : []))
-      .then(rows => setEvents(Array.isArray(rows) ? rows : []))
+      .then(rows => setEvents(Array.isArray(rows) ? rows.filter(shownOnCalendar) : []))
       .catch(() => {})
   }, [])
 
