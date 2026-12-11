@@ -11,6 +11,45 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.0',
+    date: '2026-12-11',
+    items: [
+      // ---- Home and navigation (S1–S4) ----
+      "📰 On a computer, announcements and polls now sit side by side on the home page; on a phone they stay one above the other.",
+      "👋 The home page greeting is simply \"Welcome back, <your name>!\", without the emoji.",
+      "🎂 Birthdays are no longer shown in the app: no birthday events on the calendar, no Birthdays This Week box and no birthday pop-up.",
+      "✨ What's New has moved out of Settings: it's at the bottom of the icon strip on the left, next to Profile, Settings and Log out.",
+      "↕️ Leads can set the order of the menu on the left for the whole team: in Settings › Menu order, move each item up or down, or choose \"Back to the usual order\".",
+      // ---- Messages and notifications (S9, S10, S20, fix-chat-sender) ----
+      "💬 Group messages: send a message to several people, or to a whole position, and it becomes one group conversation everyone in it sees and answers. Leave a group any time and you stop getting its messages.",
+      "🔔 One \"Clear all\" button now empties your notifications, in the bell and on Home.",
+      "🔄 Live updates no longer stop after you move between pages: new boards, notifications and other changes keep arriving without a reload.",
+      "🔔 Notifications now come from the server: you're told when you're put on a task, when your request or suggestion is decided and when a reminder goes off, and no one can send a notice in someone else's name.",
+      "👤 Chat messages show who sent them. Only the sender can edit their own, and leads can still remove any.",
+      // ---- Announcements and polls (S11, S12–S13) ----
+      "📣 Leads can now edit an announcement after posting it: the text, who it's for and how long it shows. Edited announcements say \"edited\".",
+      "📊 Polls can be anonymous: when you make one, choose Tracked (everyone sees who voted for what) or Anonymous (only the counts, for everyone, leads included). Whoever posted a poll, or a lead, can now edit it; if an answer changes or goes, its votes are cleared and the poll says so.",
+      // ---- Suggestions (S14–S17) ----
+      "💡 Approving a suggestion now asks how important it is, from 1 (most important) to 5. The priority shows on the card, and approved ideas are listed most important first.",
+      "✏️ You can edit your suggestion while it's pending or approved. Edited ones say \"edited\".",
+      "📋 \"Copy suggestions\" copies every suggestion, one per line with its priority and replies, ready to paste anywhere.",
+      "🧹 The ChatGPT helper box is gone from the Suggestions page.",
+      // ---- Tasks (S18) ----
+      "🗂️ \"Sides of the team\" on a task now lists all of your team's boards by their current names, new boards included. Rename a board and its side follows; delete it and the side goes away.",
+      "🔒 Only leads can reopen a completed task, or move a signed-off task back from 100%, so a sign-off can't be undone by accident.",
+      // ---- Roles, Org Chart and scouting (S7, S8, S19) ----
+      "🎤 New Presentation team: Presentation Lead, Co-Lead and Member roles, with their own section on the Org Chart.",
+      "🏭 New Manufacturing role under Mechanical on the Org Chart.",
+      "🎵 Pit scouting asks a new, optional question: \"What song best defines your team?\" The answers are included in exports and sync.",
+      "📖 Leads can write their own team's description for each role in Settings › Role descriptions.",
+      // ---- Team privacy and safety (team-isolation-all, fix-notice-ownership, fix-chat-sender, 37 audit) ----
+      "🛡️ Your team's space is now its own: each team has its own settings, Quick Chat's All channel is just your team, other teams see only your name, team and picture, and your Daily Pulse is seen only by you and your team's leads.",
+      "📝 Only you, or a lead taking attendance, can change or withdraw your absence notice.",
+      "📅 Only leads, Outreach and Finance add, change or remove calendar events (and whoever added an event can still change it); everyone else sends a request.",
+      "🧾 The server now keeps a record of who changed or deleted what, and bulk deletes are limited.",
+    ],
+  },
+  {
     version: '1.7.1',
     date: '2026-12-10',
     items: [
