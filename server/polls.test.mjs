@@ -271,6 +271,32 @@ test('anonymous polls never give back a voter: not to admins, not by filter, not
   await as('lead')('DELETE', `/polls?id=in.(${anon.id},${tracked.id})`)
 })
 
+test('a voter renaming themselves does not un-anonymize their vote (security review)', async () => {
+  const anon = (await newPoll('lead', { question: 'Rename-proof?', options: ['Y', 'N'] , anonymous: true })).body[0]
+  assert.equal((await as('ben')('POST', '/poll_votes', { poll_id: anon.id, option: 'Y' })).status, 201)
+  const c = new RealtimeClient(`ws://127.0.0.1:${appPort}/scrum/api/realtime/v1`, { params: { apikey: 'anon' } })
+  c.setAuth(U.ana.token)
+  const heard = []
+  c.channel('rename-ana').on('postgres_changes', { event: '*', schema: 'public', table: 'poll_votes' }, (p) => heard.push(p)).subscribe()
+  await sleep(800)
+  assert.equal((await as('ben')('PATCH', `/profiles?id=eq.${U.ben.id}`, { display_name: 'Ben Renamed' })).status, 200)
+  await sleep(600)
+  c.disconnect()
+  const said = JSON.stringify(heard)
+  assert.ok(!said.includes(U.ben.id) && !said.includes('Ben Renamed') && !said.includes('Ben Member'), `a rename publishes nothing naming Ben: ${said.slice(0, 200)}`)
+  for (const who of ['ana', 'lead', 'boss']) {
+    const text = JSON.stringify((await as(who)('GET', `/poll_votes?poll_id=eq.${anon.id}&select=*`)).body)
+    assert.ok(!text.includes(U.ben.id) && !/Ben/.test(text), `${who}'s read names nobody: ${text}`)
+  }
+  // Ben's own read: his vote, marked his, still with no name stored on it.
+  const own = (await as('ben')('GET', `/poll_votes?poll_id=eq.${anon.id}`)).body
+  assert.equal(own.length, 1)
+  assert.equal(own[0].user_id, U.ben.id)
+  assert.equal(own[0].voter_name, undefined)
+  assert.equal((await as('ben')('PATCH', `/profiles?id=eq.${U.ben.id}`, { display_name: 'Ben Member' })).status, 200)
+  await as('lead')('DELETE', `/polls?id=eq.${anon.id}`)
+})
+
 test('the poster or an admin edits a poll; votes on a changed or removed option are cleared, none moves', async () => {
   const p = (await newPoll('lead', { question: 'Colour?', options: ['Red', 'Blue', 'Green'] })).body[0]
   assert.equal(p.created_by_id, U.lead.id)
