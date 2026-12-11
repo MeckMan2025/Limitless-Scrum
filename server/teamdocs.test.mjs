@@ -7,6 +7,7 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { start } from './test-harness.mjs'
 import { mergePatch, diffPatch } from '../src/lib/mergePatch.js'
+import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 
 let captain, h, lead, pm, member, visitor, finance, cad, guest, cf2
 const ON = ['home', 'calendar', 'attendance', 'onlineNow']
@@ -231,4 +232,62 @@ test("a Team Lead changes the team's settings, like any lead", async () => {
   assert.ok(r.status === 200 || r.status === 201, `${r.status} ${JSON.stringify(r.body)}`)
   assert.equal((await doc()).calendar, false)
   assert.equal((await save(captain, { calendar: true })).status < 300, true)
+})
+
+// ---- per-team documents: role descriptions --------------------------------------
+
+const HOME_ROLES = `role_descriptions:${HOME_TEAM_NUMBER}`
+const VISIT_ROLES = 'role_descriptions:1234'
+
+test('role descriptions: each team keeps its own copy, changed by its own leads only', async () => {
+  // Our leads and account admins change ours.
+  assert.equal((await save(lead, { CAD: { desc: 'Draws the robot.' } }, HOME_ROLES)).status, 201)
+  assert.equal((await save(pm, { Finance: { summary: 'Money.', objectives: ['Budget', 'Receipts'] } }, HOME_ROLES)).status, 201)
+  assert.deepEqual(await doc(HOME_ROLES), { CAD: { desc: 'Draws the robot.' }, Finance: { summary: 'Money.', objectives: ['Budget', 'Receipts'] } })
+  // A member, a visiting team's lead: not ours.
+  assert.equal((await save(member, { CAD: { desc: 'x' } }, HOME_ROLES)).status, 403)
+  assert.equal((await save(visitor, { CAD: { desc: 'x' } }, HOME_ROLES)).status, 403)
+  assert.equal((await h.rest(visitor.token, 'PATCH', `/scouting_schedule?id=eq.${HOME_ROLES}`, { body: { data: { CAD: null } } })).status, 403)
+  // The visiting team's lead changes theirs; our leads don't.
+  assert.equal((await save(visitor, { CAD: { desc: 'Their CAD.' } }, VISIT_ROLES)).status, 201)
+  assert.equal((await save(lead, { CAD: { desc: 'ours?' } }, VISIT_ROLES)).status, 403)
+  assert.equal((await save(member, { CAD: { desc: 'x' } }, VISIT_ROLES)).status, 403)
+  assert.deepEqual(await doc(VISIT_ROLES), { CAD: { desc: 'Their CAD.' } })
+  assert.equal((await doc(HOME_ROLES)).CAD.desc, 'Draws the robot.', 'ours untouched')
+  // Never deleted.
+  assert.equal((await h.rest(lead.token, 'DELETE', `/scouting_schedule?id=eq.${HOME_ROLES}`)).status, 403)
+})
+
+test("role descriptions: a change merges; null puts a role back to its default", async () => {
+  await save(lead, { Outreach: { desc: 'Events.' } }, HOME_ROLES)
+  assert.equal((await save(lead, { Outreach: { summary: 'Community.' } }, HOME_ROLES)).status, 201)
+  assert.deepEqual((await doc(HOME_ROLES)).Outreach, { desc: 'Events.', summary: 'Community.' })
+  assert.equal((await save(lead, { Outreach: null }, HOME_ROLES)).status, 201)
+  assert.equal((await doc(HOME_ROLES)).Outreach, undefined)
+  assert.ok((await doc(HOME_ROLES)).CAD, 'the others stay')
+})
+
+test('role descriptions: only text, of sensible size', async () => {
+  const bad = [
+    [{ CAD: 'just text' }, 400], [{ CAD: { desc: 5 } }, 400], [{ CAD: { desc: 'x'.repeat(601) } }, 400],
+    [{ CAD: { objectives: 'one line' } }, 400], [{ CAD: { objectives: Array(21).fill('a') } }, 400],
+    [{ CAD: { owner: 'me' } }, 400], [{ ['x'.repeat(61)]: { desc: 'a' } }, 400], [{ '  ': { desc: 'a' } }, 400],
+  ]
+  for (const [change, status] of bad) assert.equal((await save(lead, change, HOME_ROLES)).status, status, JSON.stringify(change).slice(0, 60))
+  assert.equal((await h.rest(lead.token, 'PATCH', `/scouting_schedule?id=eq.${HOME_ROLES}`, { body: { data: { CAD: { sources: [1] } } } })).status, 400)
+  assert.equal((await doc(HOME_ROLES)).CAD.desc, 'Draws the robot.', 'nothing bad stored')
+  // Saved alongside another row: refused, as for the other settings.
+  const mixed = await h.rest(lead.token, 'POST', '/scouting_schedule', { body: [{ id: HOME_ROLES, data: {} }, { id: 'other-row', data: {} }] })
+  assert.equal(mixed.status, 400)
+})
+
+test("role descriptions: a visiting team's controlling login runs its own team's copy", async () => {
+  const ctl = await h.signup('ctl@example.org', 'Programming')
+  await h.rest(ctl.token, 'POST', '/profiles', { body: { id: ctl.id, display_name: 'Cal Control' } })
+  await h.rest(lead.token, 'PATCH', `/profiles?id=eq.${ctl.id}`, { body: { team_number: '1234' } })
+  assert.equal((await save(ctl, { CAD: { desc: 'x' } }, VISIT_ROLES)).status, 403, 'not yet a controller')
+  assert.equal((await h.rest(lead.token, 'POST', '/team_accounts', { body: { user_id: ctl.id, team_number: '1234', full_access: true } })).status, 201)
+  assert.equal((await save(ctl, { Finance: { desc: 'Their money.' } }, VISIT_ROLES)).status, 201)
+  assert.equal((await save(ctl, { Finance: { desc: 'x' } }, HOME_ROLES)).status, 403, 'not ours')
+  assert.equal((await save(ctl, { Finance: { desc: 'x' } }, 'role_descriptions:5555')).status, 403, 'nor a third team')
 })
