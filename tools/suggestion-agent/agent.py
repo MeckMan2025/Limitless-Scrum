@@ -5,6 +5,10 @@ Approved suggestion -> Claude's plan, shown on the Suggestions page -> an approv
 the app -> build, push to main, tag, merge the team-website-9082 pull request (the preview) ->
 the approver presses Go live in the app -> website release tag (live) -> checked live.
 
+Claude only edits files. Everything that runs code from the edited tree (npm ci, build, tests,
+checks) runs in a child with no credentials; only the final push, tag and GitHub release, done
+by this script itself after those pass, use them.
+
 Every step is a move of the suggestion's plan on the server (server/planRules.js), which decides
 who may make it: the agent's key can only take the agent's own steps, never approve a plan or ask
 for a release to go live. Runs every 10 minutes from launchd (install.sh). See README.txt.
@@ -14,12 +18,13 @@ for a release to go live. Runs every 10 minutes from launchd (install.sh). See R
 """
 import datetime
 import fcntl
-import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -45,9 +50,18 @@ MAX_PLANS_PER_RUN = 3
 CHECKS_WAIT = 25 * 60      # the website pull request's build check
 LIVE_WAIT = 15 * 60        # the robotics server picks up a release tag within a minute or two
 # The agent may never change these: its own tooling, the server's key, approval and sign-in code,
-# CI, how the server builds and runs the app, secrets.
-PROTECTED = (".github/", "tools/", "server/agent.js", "server/cli.js", "server/auth.js", "server/planRules.js",
-             "Dockerfile", "compose.yaml", "robotics.yml", "CLAUDE.md", "dist/")
+# CI, how the server builds and runs the app, anything that runs during npm ci / build (scripts,
+# configs, dependencies), secrets. Any dotfile or dot-directory anywhere is refused as well.
+PROTECTED = (".github/", "tools/", "scripts/", "server/agent.js", "server/cli.js", "server/auth.js",
+             "server/planRules.js", "server/package.json", "server/package-lock.json",
+             "package.json", "package-lock.json", "vite.config.", "postcss.config.", "tailwind.config.",
+             "tailwind.theme.", "Dockerfile", "compose.yaml", "compose.yml", "docker-compose", "robotics.yml",
+             "CLAUDE.md", "dist/", "node_modules/")
+MAX_SUGGESTION = 4000      # characters of user text put into a prompt
+MAX_FIELD = 20000          # the server's own cap on a plan field
+# Tags our prompts wrap untrusted text in; user text may not open or close them.
+WRAPPER_TAG = re.compile(r"<(\s*/?\s*)(suggestion|reply|approved-plan|previous-plan|approver-feedback)\b",
+                         re.IGNORECASE)
 TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
 PLAN_SCHEMA = {
@@ -167,6 +181,57 @@ def alert(title, body):
             log(f"phone push failed: {e}")
 
 
+def protected(path):
+    """True if the agent may not change this path."""
+    return path.startswith(PROTECTED) or any(part.startswith(".") for part in path.split("/"))
+
+
+def neutralise(text, limit=MAX_SUGGESTION):
+    """Untrusted text for a prompt: capped, and unable to open or close the tags it is wrapped in."""
+    text = str(text or "")
+    if len(text) > limit:
+        text = text[:limit] + "\n[cut: too long]"
+    return WRAPPER_TAG.sub(lambda m: "&lt;" + m.group(1) + m.group(2), text)
+
+
+def fill(template, **vals):
+    """Fill {name} placeholders in one pass, so a value can't smuggle in another placeholder."""
+    return re.sub(r"\{(\w+)\}", lambda m: str(vals[m.group(1)]) if m.group(1) in vals else m.group(0), template)
+
+
+def sandbox_env(tmp):
+    """The whole environment for npm ci, build and tests: no tokens, no gh or git config, no real HOME."""
+    home, gh = os.path.join(tmp, "home"), os.path.join(tmp, "gh")
+    os.makedirs(home, exist_ok=True)
+    os.makedirs(gh, exist_ok=True)
+    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home,
+            "LANG": os.environ.get("LANG", "en_US.UTF-8"), "CI": "1",
+            "GH_CONFIG_DIR": gh, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+
+
+def sandboxed(cmds, cwd, timeout=900):
+    """Run commands (each [argv, subdir]) from the edited tree with the sandbox environment."""
+    with tempfile.TemporaryDirectory(prefix="limitless-agent-") as tmp:
+        env = sandbox_env(tmp)
+        return [run(c, cwd=os.path.join(cwd, sub), timeout=timeout, env=env) for c, sub in cmds]
+
+
+def git(args, cwd, **kw):
+    """git that never runs hooks or an fsmonitor from the checkout."""
+    return run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"] + args, cwd=cwd, **kw)
+
+
+def read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def reset_hooks(path):
+    hooks = os.path.join(path, ".git", "hooks")
+    shutil.rmtree(hooks, ignore_errors=True)
+    os.makedirs(hooks)
+
+
 def claude(prompt, allow, deny):
     env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
     cmd = ["claude", "-p", prompt, "--output-format", "json",
@@ -180,26 +245,15 @@ def sync(repo, path):
     if not os.path.isdir(os.path.join(path, ".git")):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         run(["gh", "repo", "clone", repo, path, "--", "-q"], timeout=600)
-    run(["git", "fetch", "-q", "--tags", "--force", "origin"], cwd=path, timeout=300)
-    run(["git", "checkout", "-q", "-f", "main"], cwd=path)
-    run(["git", "reset", "-q", "--hard", "origin/main"], cwd=path)
-    run(["git", "clean", "-q", "-fd"], cwd=path)       # keeps ignored files such as node_modules
+    reset_hooks(path)
+    git(["fetch", "-q", "--tags", "--force", "origin"], cwd=path, timeout=300)
+    git(["checkout", "-q", "-f", "main"], cwd=path)
+    git(["reset", "-q", "--hard", "origin/main"], cwd=path)
+    git(["clean", "-q", "-ffdx"], cwd=path)    # ignored files too: no reused or planted node_modules
 
 
 def sync_clone():
     sync(CODE, CLONE)
-
-
-def ensure_deps():
-    for sub in ("", "server"):
-        d = os.path.join(CLONE, sub)
-        lock = os.path.join(d, "package-lock.json")
-        stamp = os.path.join(d, "node_modules", ".limitless-agent-lock-sha")
-        sha_ = hashlib.sha256(open(lock, "rb").read()).hexdigest()
-        if not os.path.exists(stamp) or open(stamp).read() != sha_:
-            log(f"npm ci in ./{sub}")
-            run(["npm", "ci", "--no-audit", "--no-fund"], cwd=d, timeout=1200)
-            open(stamp, "w").write(sha_)
 
 
 # ---------------------------------------------------------------- 1. plans
@@ -209,14 +263,12 @@ def plan_prompt(row, previous=None):
         old = "\n\n".join(f"{k.title()}:\n{previous.get(k) or ''}" for k in ("problem", "opportunity", "plan"))
         rb = ("## Revision\n\nYou already wrote the plan below. A plan approver (a trusted reviewer) asked "
               "for changes. Rewrite the whole plan to address them.\n\n"
-              f"<previous-plan>\n{old}\n</previous-plan>\n\n"
-              f"<approver-feedback>\n{previous['feedback']}\n</approver-feedback>")
+              f"<previous-plan>\n{neutralise(old, MAX_FIELD)}\n</previous-plan>\n\n"
+              f"<approver-feedback>\n{neutralise(previous['feedback'])}\n</approver-feedback>")
     t = open(os.path.join(PROMPTS, "triage.md")).read()
-    return (t.replace("{created_at}", str(row.get("created_at") or "")[:10])
-             .replace("{id}", str(row["id"]))
-             .replace("{reply}", str(row.get("reply") or ""))
-             .replace("{revision_block}", rb)
-             .replace("{text}", str(row["text"])))
+    return fill(t, created_at=neutralise(str(row.get("created_at") or "")[:10]).replace('"', ""),
+                id=neutralise(str(row["id"]), 100).replace('"', ""),
+                reply=neutralise(row.get("reply")), revision_block=rb, text=neutralise(row["text"]))
 
 
 def write_plan(st, sid, previous=None):
@@ -250,89 +302,142 @@ def write_plan(st, sid, previous=None):
 
 
 # ---------------------------------------------------------------- 2. build and preview
-def changed_paths():
-    out = run(["git", "status", "--porcelain", "-uall"], cwd=CLONE)
-    paths = []
-    for ln in out.splitlines():
-        p = ln[3:]
-        paths += p.split(" -> ") if " -> " in p else [p]
-    return [p.strip('"') for p in paths]
+def changed_paths(base, cwd=None):
+    """Every path that differs from the base commit: changed, deleted, renamed, new, even ignored."""
+    cwd = cwd or CLONE
+    diff = git(["diff", "--name-only", "--no-renames", "-z", base], cwd=cwd)
+    others = git(["ls-files", "--others", "-z"], cwd=cwd)    # untracked, ignored ones included
+    return sorted({p for p in (diff + others).split("\0") if p})
 
 
-def check():
-    """What CI checks on every push (.github/workflows): the app builds, the server's code loads."""
-    run(["npm", "run", "build"], cwd=CLONE, timeout=900)
+def refuse_protected(base, git_config):
+    """Stop before anything runs from the edited tree if Claude touched what it may not."""
+    paths = changed_paths(base)
+    bad = [p for p in paths if protected(p)]
+    if read_bytes(os.path.join(CLONE, ".git", "config")) != git_config:
+        bad.append(".git/config")
+    if bad:
+        raise RuntimeError("Touched protected files, so nothing was built or pushed: " + ", ".join(bad))
+    reset_hooks(CLONE)
+    return paths
+
+
+def check(version):
+    """What CI checks (.github/workflows), always from a fresh npm ci, with no secrets in reach."""
     srv = os.path.join(CLONE, "server")
-    for f in sorted(os.listdir(srv)):
-        if f.endswith(".js"):
-            run(["node", "--check", f], cwd=srv)
+    server_js = [f for f in sorted(os.listdir(srv)) if f.endswith(".js")]
+    sandboxed([(["npm", "ci", "--no-audit", "--no-fund"], ""),
+               (["npm", "ci", "--no-audit", "--no-fund"], "server"),
+               (["node", "scripts/check-changelog.mjs", f"v{version}"], ""),
+               (["npm", "run", "build"], ""),
+               (["npm", "run", "test:server"], "")]
+              + [(["node", "--check", f], "server") for f in server_js], CLONE, timeout=1200)
+
+
+def remote_tags(cwd=None):
+    """The v* tags on GitHub right now (not the local copy, which may be stale)."""
+    out = git(["ls-remote", "--tags", "--refs", "origin", "refs/tags/v*"], cwd=cwd or CLONE, timeout=120)
+    return [ln.split("refs/tags/", 1)[1] for ln in out.splitlines() if "refs/tags/" in ln]
+
+
+def highest_tag(tags):
+    vers = sorted(tuple(int(x) for x in m.groups()) for m in map(TAG_RE.match, tags) if m)
+    return vers[-1] if vers else (1, 0, -1)
 
 
 def release_version():
     """The version this change ships as. Every release needs a What's New entry (CLAUDE.md,
     src/data/changelog.js). If the top entry is newer than the last tag, it is not released yet:
     the change joins it. Otherwise the change gets a new entry, the next patch version."""
-    tags = run(["git", "tag", "--list", "v*"], cwd=CLONE).split()
-    vers = sorted(tuple(int(x) for x in m.groups()) for m in map(TAG_RE.match, tags) if m)
-    last = vers[-1] if vers else (1, 0, -1)
-    top = run(["node", "--input-type=module", "-e",
-               "import('./src/data/changelog.js').then(m => console.log(m.CHANGELOG[0].version))"], cwd=CLONE).strip()
+    last = highest_tag(remote_tags())
+    top = sandboxed([(["node", "--input-type=module", "-e",
+                       "import('./src/data/changelog.js').then(m => console.log(m.CHANGELOG[0].version))"], "")],
+                    CLONE)[0].strip()
     if vtuple(top) > last:
         return top, True
     return f"{last[0]}.{last[1]}.{last[2] + 1}", False
 
 
 def plan_text(ap):
-    files = "\n".join(f"- {f}" for f in ap.get("files") or [])
-    return (f"Title: {ap.get('title')}\n\nProblem:\n{ap.get('problem')}\n\nOpportunity:\n{ap.get('opportunity')}\n\n"
-            f"Plan:\n{ap.get('plan')}\n\nFiles:\n{files}\n\nWhat's New item:\n{ap.get('whats_new')}")
+    """The approved plan as prompt text. Claude wrote it from user text, so it is neutralised too."""
+    n = lambda k: neutralise(ap.get(k), MAX_FIELD)
+    files = "\n".join(f"- {neutralise(f, 300)}" for f in (ap.get("files") or [])[:100])
+    return (f"Title: {n('title')}\n\nProblem:\n{n('problem')}\n\nOpportunity:\n{n('opportunity')}\n\n"
+            f"Plan:\n{n('plan')}\n\nFiles:\n{files}\n\nWhat's New item:\n{n('whats_new')}")
 
 
 def implement(sid, ap, who):
-    """Claude builds exactly the approved plan; the script checks it, pushes main and tags it.
-    Returns (tag, commit, summary)."""
+    """Claude edits exactly the approved plan; the script checks it with no credentials in reach,
+    then pushes main and tags it. Returns (tag, commit, summary)."""
     sync_clone()
-    ensure_deps()
+    base = git(["rev-parse", "HEAD"], cwd=CLONE).strip()
+    git_config = read_bytes(os.path.join(CLONE, ".git", "config"))
     version, joins = release_version()
     entry = (f"The newest What's New entry, {version}, is not released yet: add your item to it."
              if joins else f"Add a new entry for version {version}, dated "
              f"{datetime.date.today():%Y-%m-%d}, at the top.")
-    prompt = (open(os.path.join(PROMPTS, "implement.md")).read()
-              .replace("{title}", ap.get("title") or "").replace("{proposal}", plan_text(ap))
-              .replace("{whats_new}", entry))
-    cmd, env = claude(prompt,
-                      ["Read", "Grep", "Glob", "Edit", "Write",
-                       "Bash(npm run build)", "Bash(git diff:*)", "Bash(git status:*)"],
-                      ["WebFetch", "WebSearch", "Agent", "NotebookEdit", "Read(**/.env)", "Read(**/.env.*)"])
+    title = neutralise(ap.get("title"), 300).replace('"', "'")
+    prompt = fill(open(os.path.join(PROMPTS, "implement.md")).read(),
+                  title=title, proposal=plan_text(ap), whats_new=entry)
+    # Edit and Write only: no Bash at all, so nothing Claude writes runs while it works.
+    cmd, env = claude(prompt, ["Read", "Grep", "Glob", "Edit", "Write"],
+                      ["Bash", "WebFetch", "WebSearch", "Agent", "NotebookEdit", "Read(**/.env)", "Read(**/.env.*)",
+                       "Edit(.git/**)", "Write(.git/**)"])
     out = json.loads(run(cmd, cwd=CLONE, timeout=2700, env=env))
     summary = str(out.get("result") or "")[:3000]
     if out.get("is_error"):
         raise RuntimeError(f"Claude stopped with an error: {summary[:800]}")
-    paths = changed_paths()
-    if not paths:
+    if not refuse_protected(base, git_config):
         raise RuntimeError(f"Claude made no changes. Its note:\n\n{summary}")
-    bad = [p for p in paths if p.startswith(PROTECTED) or os.path.basename(p).startswith(".env")]
-    if bad:
-        raise RuntimeError("Touched protected files, so nothing was pushed: " + ", ".join(bad))
-    check()
-    run(["node", "scripts/check-changelog.mjs", f"v{version}"], cwd=CLONE)
-    run(["git", "add", "-A"], cwd=CLONE)
+    check(version)
+    git(["add", "-A"], cwd=CLONE)
     # The code repository is public: the commit names the change, never the suggestion's text.
     msg = (f"{ap.get('title')}\n\nBuilt by the Limitless Scrum suggestion agent from a plan approved in "
            f"the app by {who}.\n\nCo-Authored-By: Claude <noreply@anthropic.com>")
-    run(["git", "commit", "-q", "-F", "-"], cwd=CLONE, inp=msg)
-    run(["git", "fetch", "-q", "--tags", "--force", "origin"], cwd=CLONE)
-    if run(["git", "rev-list", "--count", "HEAD..origin/main"], cwd=CLONE).strip() != "0":
-        p = subprocess.run(["git", "rebase", "-q", "origin/main"], cwd=CLONE, capture_output=True, text=True)
+    git(["commit", "-q", "--no-verify", "-F", "-"], cwd=CLONE, inp=msg)
+    git(["fetch", "-q", "--tags", "--force", "origin"], cwd=CLONE)
+    if git(["rev-list", "--count", "HEAD..origin/main"], cwd=CLONE).strip() != "0":
+        p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+                            "rebase", "-q", "origin/main"], cwd=CLONE, capture_output=True, text=True)
         if p.returncode != 0:
-            run(["git", "rebase", "--abort"], cwd=CLONE, check=False)
+            git(["rebase", "--abort"], cwd=CLONE, check=False)
             raise RuntimeError("main changed while building and the change no longer applies cleanly.")
-        check()
-    run(["git", "push", "-q", "origin", "HEAD:main"], cwd=CLONE)
-    commit = run(["git", "rev-parse", "--short", "HEAD"], cwd=CLONE).strip()
-    # npm run release (CLAUDE.md): tags v<top What's New entry>, pushes it, makes the GitHub release.
-    run(["npm", "run", "release"], cwd=CLONE, timeout=300)
+        check(version)
+    commit = release(version)
     return f"v{version}", commit, summary
+
+
+def changelog_top():
+    """The newest What's New entry, read by node in the sandbox (changelog.js is code Claude edited)."""
+    out = sandboxed([(["node", "--input-type=module", "-e",
+                       "import('./src/data/changelog.js').then(m => console.log(JSON.stringify(m.CHANGELOG[0])))"],
+                      "")], CLONE)[0]
+    return json.loads(out)
+
+
+def release(version):
+    """The only step with credentials, after every check passed. It runs no code from the tree: the
+    agent pushes main, tags and makes the GitHub release itself (what npm run release does), so
+    scripts/release.mjs and changelog.js never run with push rights."""
+    tag = f"v{version}"
+    top = changelog_top()
+    if top.get("version") != version:
+        raise RuntimeError(f"The newest What's New entry is {top.get('version')}, not {version}.")
+    taken = remote_tags()
+    if tag in taken or vtuple(version) <= highest_tag(taken):
+        raise RuntimeError(f"{tag} is no longer free (GitHub's highest tag is "
+                           f"v{'.'.join(map(str, highest_tag(taken)))}). Press Try again to build it as the next one.")
+    git(["push", "-q", "origin", "HEAD:main"], cwd=CLONE, timeout=300)
+    commit = git(["rev-parse", "--short", "HEAD"], cwd=CLONE).strip()
+    git(["tag", "-a", tag, "-m", f"Limitless Scrum {tag}"], cwd=CLONE)
+    git(["push", "-q", "origin", f"refs/tags/{tag}"], cwd=CLONE, timeout=300)
+    notes = "\n".join(f"- {i}" for i in top.get("items") or [])
+    try:
+        run(["gh", "release", "create", tag, "--repo", CODE, "--verify-tag", "--title", tag, "--notes-file", "-"],
+            inp=notes)
+    except RuntimeError as e:
+        log(f"tagged and pushed {tag}, but the GitHub release wasn't made: {e}")
+    return commit
 
 
 def bump_site(st, tag, title):
@@ -350,10 +455,10 @@ def bump_site(st, tag, title):
                                "--json", "number,url"]))
     bump = st.get("bump") if open_prs else None
     included = (bump or {}).get("included", []) + [{"tag": tag, "title": title}]
-    run(["git", "checkout", "-q", "-B", BUMP_BRANCH], cwd=SITE_CLONE)
+    git(["checkout", "-q", "-B", BUMP_BRANCH], cwd=SITE_CLONE)
     open(compose, "w").write(new)
-    run(["git", "commit", "-q", "-am", f"Limitless Scrum {tag}: {title}"], cwd=SITE_CLONE)
-    run(["git", "push", "-q", "--force", "origin", f"HEAD:refs/heads/{BUMP_BRANCH}"], cwd=SITE_CLONE)
+    git(["commit", "-q", "-am", f"Limitless Scrum {tag}: {title}"], cwd=SITE_CLONE)
+    git(["push", "-q", "--force", "origin", f"HEAD:refs/heads/{BUMP_BRANCH}"], cwd=SITE_CLONE)
     pr_title = f"Limitless Scrum {tag}" + (f": {title}" if len(included) == 1 else f" ({len(included)} changes)")
     lines = "\n".join(f"- `{i['tag']}`: {i['title']}" for i in included)
     body = (f"Moves Limitless Scrum (`/scrum`) to **{tag}** in `compose.yaml`. Nothing else changes.\n\n"
@@ -434,7 +539,7 @@ def build(st, plan):
 
 # ---------------------------------------------------------------- 3. go live
 def next_site_tag():
-    tags = run(["git", "tag", "--list", "v*"], cwd=SITE_CLONE).split()
+    tags = git(["tag", "--list", "v*"], cwd=SITE_CLONE).split()
     vers = sorted(vtuple(t) for t in tags if TAG_RE.match(t))
     last = vers[-1] if vers else (0, 0, 0)
     return f"v{last[0]}.{last[1]}.{last[2] + 1}"

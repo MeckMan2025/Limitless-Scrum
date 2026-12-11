@@ -22,11 +22,23 @@ buttons approve a plan or ask for a release to go live.
      Reject             drop it
    An approval is for the exact revision on screen; if the plan changed meanwhile it is refused.
    The server keeps a frozen copy of the approved plan, and that copy is what gets built.
-3. Build. In its own checkout (~/Limitless-agent/Limitless-Scrum), Claude implements exactly the
-   approved plan and adds its What's New item (src/data/changelog.js). The script checks: no
-   protected files touched (.github/, tools/, server/agent.js, server/cli.js, server/auth.js,
-   server/planRules.js, Dockerfile, compose.yaml, robotics.yml, .env*), `npm run build` passes and
-   every server/*.js loads. Then it pushes Limitless-Scrum main and runs `npm run release`.
+3. Build. In its own checkout (~/Limitless-agent/Limitless-Scrum, reset with `git clean -ffdx`
+   and emptied .git/hooks), Claude implements exactly the approved plan and adds its What's New
+   item (src/data/changelog.js). Claude can only read and edit files: no Bash, no commands.
+   The script then compares the tree with the base commit (`git diff --name-only` plus every
+   untracked or ignored file) and refuses the run if any protected path changed (PROTECTED in
+   agent.py: .github/, tools/, scripts/, package.json, package-lock.json, server/package*.json,
+   vite/postcss/tailwind configs, Dockerfile, compose files, robotics.yml, server/agent.js,
+   server/cli.js, server/auth.js, server/planRules.js, CLAUDE.md, any dotfile, .git/config).
+   Only then does it run `npm ci` (always fresh), the What's New check, `npm run build`,
+   `npm run test:server` and `node --check` on server/*.js, in a child with only PATH, LANG,
+   CI=1, a temporary HOME and an empty GH_CONFIG_DIR: no GitHub token, no secrets.
+   Only after all of that passes does the agent use credentials, and only for its own git and gh
+   commands (no hooks, no code from the tree): it pushes Limitless-Scrum main, tags it and makes
+   the GitHub release itself (what `npm run release` does). The version is the next free patch
+   above the highest v* tag on GitHub (`git ls-remote --tags`), checked again just before
+   tagging; if another release took it meanwhile, the plan needs attention and Try again
+   rebuilds it as the next version.
 4. Preview. It opens the team-website-9082 pull request that moves the Scrum tag in compose.yaml,
    waits for its build check and merges it. About a minute later the release is on the preview,
    https://dev-9082.firstpvrobotics.com/scrum/ (mentor password). The plan shows "On the preview".
@@ -51,7 +63,8 @@ reviewers' (Co-Founder) view of the Suggestions page.
 
 SAFETY
 - Suggestion text comes from any app user, so it is treated as untrusted data. Only the plan step
-  sees it, and that step can only read files. The build step only sees the approved plan.
+  sees it, and that step can only read files. The build step only sees the approved plan. Both
+  prompts cap the text and escape tags like </suggestion> inside it, so it can't close its wrapper.
 - The data key can only list suggestions, move plans through the agent's own steps, and send
   in-app notifications (server/agent.js). Only a SHA-256 of it is on the server; on the Mac it is
   in the Keychain.
@@ -67,8 +80,16 @@ INSTALL / UPDATE (from the repo root, on the Mac that stays on)
        security add-generic-password -U -s limitless-scrum-suggestion-agent -a agent-key -w
      Making a new key turns the old one off; `agent-key off` removes it.
   2. bash tools/suggestion-agent/install.sh --run-now
-Needs: claude (claude.ai login), gh (logged in as MeckMan2025, with admin on team-website-9082 to
-merge and release), git, node/npm, python3.
+Needs: claude (claude.ai login), gh, git, node/npm, python3.
+The gh token must be a fine-grained personal access token scoped to only the
+MeckMan2025/Limitless-Scrum repository, with Contents: read and write and Pull requests: read and
+write (Metadata: read is added automatically), and nothing else: no other repositories, no admin,
+no workflows. Log gh in with it: `gh auth login --with-token` (paste it; it is not shown). Don't use
+a classic token or a full `gh auth login` session.
+Note: the preview and Go live steps also open, merge and release in
+Pleasant-Valley-Robotics/team-website-9082. A Limitless-Scrum-only token can't do those, so they
+need a second fine-grained token for that repository alone (Contents and Pull requests write),
+or they fail with "Needs attention" until the release manager does them.
 
 USE
   Log:       ~/Library/Logs/Limitless-suggestion-agent.log
