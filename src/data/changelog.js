@@ -11,6 +11,15 @@
 
 export const CHANGELOG = [
   {
+    version: '1.7.0',
+    date: '2026-12-10',
+    items: [
+      '💡 Approved suggestions now get a plan from Claude: the problem, the opportunity and what would change. It shows up under Plans and releases on the Suggestions page.',
+      '✅ Plan approvers approve a plan, ask for changes or reject it right in the app. Approved plans are built and put on the preview, and go live when an approver presses Go live.',
+      '🏷️ If you made a suggestion, you can see where it is: plan ready, being built, on the preview, or live.',
+    ],
+  },
+  {
     version: '1.6.1',
     date: '2026-12-10',
     items: [

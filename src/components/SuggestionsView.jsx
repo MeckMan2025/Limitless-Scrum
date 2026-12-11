@@ -9,6 +9,7 @@ import { usePermissions } from '../hooks/usePermissions'
 import { triggerPush } from '../utils/pushHelper'
 import { ideaReviewerIds } from '../lib/cofounders'
 import NotificationBell from './NotificationBell'
+import { usePlans, PlanBadge, PlansPanel } from './SuggestionPlans'
 
 const STATUS_STYLES = {
   pending: 'bg-yellow-100 text-yellow-700',
@@ -43,6 +44,9 @@ function SuggestionsView() {
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
   const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
   const headers = restHeaders()
+  // Claude's plans for approved ideas, and whether this person approves them.
+  const { plans, canApprove, act } = usePlans(!!username)
+  const [planError, setPlanError] = useState('')
 
   // Load suggestions
   const [loadError, setLoadError] = useState('')
@@ -373,6 +377,8 @@ After you've asked enough questions, write me a final polished feature suggestio
             {submitForm}
             {loadError && <p className="text-sm text-red-500 text-center">{loadError}</p>}
 
+            <PlansPanel plans={plans} suggestions={suggestions} canApprove={canApprove} act={act} formatDate={formatDate} />
+
             {[
               // Anything not yet decided counts as pending. Dismissing an idea
               // from the bell's 💡 panel sets status 'reviewed', which matched
@@ -432,9 +438,25 @@ After you've asked enough questions, write me a final polished feature suggestio
                         ) : (
                           <ReplyBubble s={s} formatDate={formatDate} />
                         )}
-                        {s.status === 'approved' && (
-                          <p className="mt-2 text-[11px] text-gray-400">Sent to the suggestion agent, which writes a proposal for the app&apos;s maintainer.</p>
-                        )}
+                        {s.status === 'approved' && (plans[s.id] ? (
+                          <div className="mt-2 flex items-center gap-2 flex-wrap">
+                            <PlanBadge plan={plans[s.id]} />
+                            <span className="text-[11px] text-gray-400">{plans[s.id].title ? `Plan: ${plans[s.id].title}` : 'Details under Plans and releases'}</span>
+                          </div>
+                        ) : (
+                          <div className="mt-2 flex items-center gap-2 flex-wrap">
+                            <p className="text-[11px] text-gray-400">Claude writes a plan for approved ideas; it shows up under Plans and releases.</p>
+                            {canApprove && (
+                              <button
+                                onClick={async () => { setPlanError(''); const e = await act('request_plan', s.id); if (e) setPlanError(e) }}
+                                className="text-[11px] px-2 py-0.5 rounded-full bg-brand-yellow/30 hover:bg-brand-yellow/50 text-gray-700 font-medium"
+                              >
+                                Ask Claude for a plan
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                        {planError && s.status === 'approved' && !plans[s.id] && <p className="mt-1 text-[11px] text-red-500">{planError}</p>}
                         <div className="flex items-center gap-2 mt-3">
                           {(!s.status || s.status === 'pending') && (
                             <>
@@ -501,6 +523,8 @@ After you've asked enough questions, write me a final polished feature suggestio
                       <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${STATUS_STYLES[s.status] || STATUS_STYLES.pending}`}>
                         {s.status === 'approved' ? 'Approved' : s.status === 'denied' ? 'Denied' : 'Pending'}
                       </span>
+                      {/* Where an approved idea is on its way into the app. */}
+                      {s.status === 'approved' && <PlanBadge plan={plans[s.id]} />}
                       <span className="text-xs text-gray-400">{s.created_at ? formatDate(s.created_at) : 'Just now'}</span>
                     </div>
                     <p className="text-sm text-gray-700 whitespace-pre-wrap break-words mt-1">{s.text}</p>

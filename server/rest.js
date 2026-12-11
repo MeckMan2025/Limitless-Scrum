@@ -9,7 +9,8 @@
 // the sign-up screen asks before an account exists: is this email invited?
 //
 // Every table is open to everyone signed in, except direct_messages: who may
-// read and write those is decided in dm.js, and nowhere else.
+// read and write those is decided in dm.js, and nowhere else. And
+// suggestion_plans, which is read-only here (planRules.js).
 
 import { randomUUID } from 'node:crypto'
 import { looseEq, filterRows, orderRows, project } from '../src/lib/restQuery.js'
@@ -31,6 +32,7 @@ import { signoffCaller, stampTask, notifySignoff } from './taskSignoff.js'
 import { NOTIFICATIONS, guardNotifications } from './notificationsRule.js'
 import { teamScoped, callerScope, mayReach, teamWriteRefusal, movesTeam } from './teamScope.js'
 import { guardSuggestionReview } from './suggestionReview.js'
+import { PLAN_TABLE, guardPlans } from './planRules.js'
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 
@@ -77,6 +79,8 @@ export async function handleRest(method, path, query, body, req, claims) {
   const refusedTeamAccount = table === 'team_accounts' && await guardTeamAccounts(method, query, body, req, claims); if (refusedTeamAccount) return refusedTeamAccount
   const refusedNotification = table === NOTIFICATIONS && await guardNotifications(method, query, body, req, claims); if (refusedNotification) return refusedNotification
   const refusedReview = table === 'suggestions' && await guardSuggestionReview(method, query, body, req, claims); if (refusedReview) return refusedReview
+  // Plans: read here, written only through planRules.js (an approver's buttons, the agent's key).
+  const refusedPlan = table === PLAN_TABLE && guardPlans(method); if (refusedPlan) return refusedPlan
   const teamDocAnswer = table === 'scouting_schedule' && await guardTeamDocs(method, query, body, req, claims); if (teamDocAnswer) return teamDocAnswer
   if (POLL_TABLES.includes(table)) return handlePolls(method, table, query, body, req, claims)
   if (table === ANNOUNCEMENT_TABLE) return handleAnnouncements(method, table, query, body, req, claims)

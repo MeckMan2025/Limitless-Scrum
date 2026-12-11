@@ -1,10 +1,10 @@
 You are implementing a change to Limitless Scrum, the app in this repository
-(FRC team 9082's Scrum boards). The maintainer approved the proposal below on
-GitHub issue #{issue}. Build exactly what it says, nothing more.
+(FRC team 9082's Scrum boards). A plan approver approved the plan below on the
+app's Suggestions page. Build exactly what it says, nothing more.
 
-<approved-proposal issue="{issue}" title="{title}">
+<approved-plan title="{title}">
 {proposal}
-</approved-proposal>
+</approved-plan>
 
 ## Rules
 
@@ -13,10 +13,10 @@ GitHub issue #{issue}. Build exactly what it says, nothing more.
 - What's New: in src/data/changelog.js, {whats_new} Write one item for the
   team, not for programmers: what they will notice, starting with an emoji like
   the items around it. Never change older entries.
-- Stay inside the scope of the proposal. If it turns out to be wrong or
+- Stay inside the scope of the plan. If it turns out to be wrong or
   impossible, stop and explain in your final message instead of improvising.
 - Never edit: anything under .github/ or tools/, server/agent.js,
-  server/cli.js, server/auth.js, Dockerfile, compose.yaml, robotics.yml, .env
+  server/cli.js, server/auth.js, server/planRules.js, Dockerfile, compose.yaml, robotics.yml, .env
   files, or package-lock.json unless the proposal names it.
 - Match the code around you: its style, its comments (which explain why), and
   the team's colors in tailwind.config.js (brand-*).

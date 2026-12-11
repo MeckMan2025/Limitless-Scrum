@@ -12,6 +12,7 @@ import { publish } from './realtime.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 import { accountRoles } from '../src/lib/inviteRoles.js'
 import { newUnknownRoles, unknownMessage } from '../src/lib/roleCatalog.js'
+import { handlePlanAction } from './planRules.js'
 
 // Must match ACCOUNT_ADMIN_TAGS in src/hooks/usePermissions.js.
 export const ADMIN_TAGS = [
@@ -181,6 +182,9 @@ export async function handleFunction(method, name, body, claims) {
     if (name === 'admin-reset-password') return adminResetPassword(who, body)
     return adminDeleteUser(who, claims, body)
   }
+
+  // A plan approver's buttons on the Suggestions page (planRules.js).
+  if (name === 'suggestion-plan') return handlePlanAction(claims, body)
 
   if (name === 'send-push' || name === 'process-scheduled') return { status: 200, body: { ok: true, sent: 0 } }
   return fail(404, `No function named ${name}`)

@@ -3,11 +3,11 @@
 #   - copies agent.py and the prompts to ~/Library/Application Support/Limitless-Suggestion-Agent/
 #     (the job runs that copy, so nothing it pushes to GitHub can change its own rules)
 #   - makes the agent's own checkouts in ~/Limitless-agent/ (never your working copy)
-#   - makes the private issues repository and the labels it uses, if missing
 #   - runs every 10 minutes (LaunchAgent org.meckman.limitless-suggestion-agent)
 #
 # Usage, from the repo root:
 #   bash tools/suggestion-agent/install.sh [--alert-email you@example.org]... [--run-now]
+# The plan approvers (server/planRules.js) always get the alerts; --alert-email adds more accounts.
 # Turn off:  launchctl bootout gui/$(id -u)/org.meckman.limitless-suggestion-agent
 # Run it again after pulling changes to anything in this folder.
 set -e
@@ -15,7 +15,6 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$HOME/Library/Application Support/Limitless-Suggestion-Agent"
 AGENT="$HOME/Library/LaunchAgents/org.meckman.limitless-suggestion-agent.plist"
 LABEL="gui/$(id -u)/org.meckman.limitless-suggestion-agent"
-ISSUES="MeckMan2025/Limitless-Scrum-Suggestions"
 KEYCHAIN="limitless-scrum-suggestion-agent"
 ETS_CONF="$HOME/Library/Application Support/ETS-Suggestion-Agent/config.json"
 ETS_ANDREW="b542283c-d781-4024-82e4-b77972de3b68"   # Andrew's ETS account, for the phone push
@@ -58,18 +57,8 @@ conf = {"alert_emails": emails}
 if ets_main:
     conf["ets_push"] = {"main_repo": ets_main, "user_id": ets_user}
 json.dump(conf, open(out, "w"), indent=1)
-print("Alerts:", ", ".join(emails) or "no in-app alerts", "|", "phone push through ETS" if ets_main else "no phone push (ETS agent not installed here)")
+print("Alerts: the plan approvers" + (", " + ", ".join(emails) if emails else ""), "|", "phone push through ETS" if ets_main else "no phone push (ETS agent not installed here)")
 PY
-
-gh repo view "$ISSUES" >/dev/null 2>&1 || gh repo create "$ISSUES" --private \
-  --description "Proposals from approved Limitless Scrum suggestions (private: holds teammates' suggestion text)" >/dev/null
-for l in "proposal:0e8a16:Claude proposal waiting for review" "no-change:cfd3d7:Claude suggests no code change" \
-         "needs-info:d876e3:Claude needs more information" "approved:1d76db:Approved; being built" \
-         "implemented:5319e7:Built, tagged, bump PR opened" \
-         "needs-attention:d73a4a:Build failed; nothing pushed" "rejected:000000:Dropped by a reviewer"; do
-  IFS=: read -r n c d <<<"$l"
-  gh label create "$n" --repo "$ISSUES" --color "$c" --description "$d" --force >/dev/null
-done
 
 sed -e "s#__HOME__#$HOME#g" -e "s#__PATH__#$PATH#g" "$HERE/org.meckman.limitless-suggestion-agent.plist.template" > "$AGENT"
 plutil -lint "$AGENT" >/dev/null

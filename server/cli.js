@@ -12,6 +12,8 @@
 //   node server/cli.js list                      accounts and invitations
 //   node server/cli.js agent-key                 a new key for the suggestion agent, printed once
 //                                                (the old one stops working); `agent-key off` removes it
+//   node server/cli.js plan-approver [list | add <email> | remove <email>]
+//                                                who approves plans and presses Go live (planRules.js)
 //
 // On the robotics server, inside the running container:
 //   sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js create-user someone@example.org "Pat Lead" Co-Founder
@@ -22,6 +24,7 @@ import { pool, migrate, readTable, lockTable, putRow, transaction } from './db.j
 import { createUser, findUserByEmail, hashPassword, signupAllowed } from './auth.js'
 import { makeAgentKey, removeAgentKey } from './agent.js'
 import { KNOWN_TAGS as KNOWN_ROLES, newUnknownRoles, unknownMessage } from '../src/lib/roleCatalog.js'
+import { BUILT_IN_APPROVERS, addedApprovers, setAddedApprovers, allApprovers } from './planRules.js'
 
 const [cmd, emailArg, ...rest] = process.argv.slice(2)
 const email = String(emailArg || '').trim().toLowerCase()
@@ -106,6 +109,23 @@ async function main() {
     for (const a of await readTable(pool, 'approved_emails')) console.log(`  ${a.email}  ${a.role || 'member'}`)
     return
   }
+  if (cmd === 'plan-approver') {
+    // emailArg is the verb here: plan-approver [list | add <email> | remove <email>]
+    const verb = email || 'list'
+    const addr = String(roles || '').trim().toLowerCase()
+    const added = await addedApprovers()
+    if ((verb === 'add' || verb === 'remove') && !addr.includes('@')) {
+      console.error(`Usage: node server/cli.js plan-approver ${verb} <email>`); process.exitCode = 1; return
+    }
+    if (verb === 'add') await setAddedApprovers([...added, addr])
+    else if (verb === 'remove') {
+      if (BUILT_IN_APPROVERS.includes(addr)) console.log(`${addr} is built in (server/planRules.js); it stays.`)
+      await setAddedApprovers(added.filter((e) => e !== addr))
+    } else if (verb !== 'list') { console.error('Usage: node server/cli.js plan-approver [list | add <email> | remove <email>]'); process.exitCode = 1; return }
+    console.log('Plan approvers (they approve plans and put releases live on the Suggestions page):')
+    for (const e of await allApprovers()) console.log(`  ${e}${BUILT_IN_APPROVERS.includes(e) ? '  (built in)' : ''}${(await findUserByEmail(e)) ? '' : '  (no account yet)'}`)
+    return
+  }
   if (cmd === 'agent-key') {
     if (emailArg === 'off') {
       await removeAgentKey()
@@ -116,7 +136,7 @@ async function main() {
     console.log('Put it in the Keychain of the Mac that runs the agent (tools/suggestion-agent/README.txt).')
     return
   }
-  console.log('Usage: node server/cli.js create-user <email> "<name>" [roles] | reset <email> | list | approve <email> [roles] | agent-key [off]')
+  console.log('Usage: node server/cli.js create-user <email> "<name>" [roles] | reset <email> | list | approve <email> [roles] | agent-key [off] | plan-approver [list | add <email> | remove <email>]')
   process.exitCode = 1
 }
 
