@@ -339,9 +339,10 @@ test("reminder rows: an event's maker (who may add events) or a lead; one waitin
   assert.equal((await add('olly', {})).status, 403, 'one waiting per event')
   assert.equal((await add('lead', {})).status, 403, 'a lead too')
   assert.equal((await add('olly', { id: row.id }, { Prefer: 'resolution=merge-duplicates' })).status, 403, 'no upserts')
-  // A member who made an event anyway (not one who may add events) can't have it announced.
-  const own = await event('alice')
-  assert.equal((await h.rest(P.alice.token, 'POST', '/scheduled_notifications', { body: { event_id: own.id, send_at: new Date().toISOString() } })).status, 403)
+  // A member (not one who may add events) can't make an event to announce:
+  // since fix-chat-sender they send a request instead.
+  const own = await h.rest(P.alice.token, 'POST', '/calendar_events', { body: { id: randomUUID(), name: 'Mine', category: 'meeting', date_key: '2030-05-06', start_time: '18:00' } })
+  assert.equal(own.status, 403, JSON.stringify(own.body))
 
   const patch = (who, body) => h.rest(P[who].token, 'PATCH', `/scheduled_notifications?id=eq.${row.id}`, { body, headers: { Prefer: 'return=representation' } })
   for (const body of [{ status: 'pending' }, { status: 'sent' }, { send_at: '2020-01-01T00:00:00Z' }, { status: 'cancelled', send_at: '2020-01-01T00:00:00Z' }]) {
