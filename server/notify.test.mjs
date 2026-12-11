@@ -298,7 +298,7 @@ test('calendar reminders: fired by the server once, from the event as stored', a
   assert.ok([200, 201].includes((await h.rest(P.lead.token, 'POST', '/calendar_events', { body: ev })).status))
   const sched = (who, row) => h.rest(P[who].token, 'POST', '/scheduled_notifications', { body: { id: randomUUID(), status: 'pending', send_at: new Date(Date.now() - 1000).toISOString(), ...row } })
   await sched('lead', { event_id: ev.id, title: 'FREE PIZZA', body: 'forged' })
-  await sched('alice', { event_id: randomUUID(), title: 'no event' })
+  assert.equal((await sched('alice', { event_id: randomUUID(), title: 'no event' })).status, 403, 'not stored at all')
   const far = { ...ev, id: randomUUID(), date_key: '2030-01-01' }
   await h.rest(P.lead.token, 'POST', '/calendar_events', { body: far })
   await sched('alice', { event_id: far.id, title: 'years early' })
@@ -312,5 +312,28 @@ test('calendar reminders: fired by the server once, from the event as stored', a
   assert.deepEqual(await inbox('vic'), [], 'another team')
   assert.equal((await h.api('POST', '/functions/v1/process-scheduled', { auth: P.ana.token, body: {} })).body.sent, 0, 'fired once')
   const rows = (await h.rest(P.lead.token, 'GET', '/scheduled_notifications')).body
-  assert.deepEqual(rows.map((r) => r.status).sort(), ['cancelled', 'expired', 'sent'])
+  assert.deepEqual(rows.map((r) => r.status).sort(), ['expired', 'sent'])
+})
+
+test("reminder rows: your team's events only, stamped as yours; only cancelled, by their maker or a lead", async () => {
+  const ev = { id: randomUUID(), name: 'Pit practice', category: 'meeting', date_key: '2030-05-05', start_time: '18:00' }
+  assert.ok([200, 201].includes((await h.rest(P.lead.token, 'POST', '/calendar_events', { body: ev })).status))
+  const add = (who, row, headers) => h.rest(P[who].token, 'POST', '/scheduled_notifications', { body: { id: randomUUID(), event_id: ev.id, send_at: '2030-05-05T17:00:00Z', ...row }, headers: { Prefer: 'return=representation', ...headers } })
+  const r = await add('alice', { status: 'sent', created_by_user_id: P.lead.id, team_number: '1234', fired_at: 'x' })
+  assert.equal(r.status, 201)
+  const row = r.body[0]
+  assert.deepEqual([row.status, row.created_by_user_id, row.team_number ?? null, row.fired_at], ['pending', P.alice.id, null, undefined], 'stamped')
+  assert.equal((await add('vic', {})).status, 403, "another team's event")
+  assert.equal((await add('alice', { event_id: randomUUID() })).status, 403, 'no such event')
+  assert.equal((await add('alice', { id: row.id }, { Prefer: 'resolution=merge-duplicates' })).status, 403, 'no upserts')
+  const patch = (who, body) => h.rest(P[who].token, 'PATCH', `/scheduled_notifications?id=eq.${row.id}`, { body, headers: { Prefer: 'return=representation' } })
+  for (const body of [{ status: 'pending' }, { status: 'sent' }, { send_at: '2020-01-01T00:00:00Z' }, { status: 'cancelled', send_at: '2020-01-01T00:00:00Z' }]) {
+    assert.equal((await patch('alice', body)).status, 403, JSON.stringify(body))
+  }
+  assert.deepEqual((await patch('ben', { status: 'cancelled' })).body, [], "a member can't cancel someone else's")
+  assert.equal((await patch('alice', { status: 'cancelled' })).body[0]?.status, 'cancelled', 'its maker can')
+  assert.deepEqual((await patch('alice', { status: 'cancelled' })).body, [], 'only while pending')
+  const other = (await add('alice', {})).body[0]
+  assert.deepEqual((await h.rest(P.ben.token, 'DELETE', `/scheduled_notifications?id=eq.${other.id}`, { headers: { Prefer: 'return=representation' } })).body, [], "a member can't delete someone else's")
+  assert.equal((await h.rest(P.lead.token, 'DELETE', `/scheduled_notifications?id=eq.${other.id}`, { headers: { Prefer: 'return=representation' } })).body.length, 1, 'a lead can')
 })

@@ -35,6 +35,7 @@ import { teamScoped, callerScope, mayReach, shapeRow, matchRows, teamWriteRefusa
 import { guardSuggestionReview } from './suggestionReview.js'
 import { guardSuggestions } from './suggestionRules.js'
 import { PLAN_TABLE, guardPlans } from './planRules.js'
+import { SCHEDULED, guardScheduled } from './scheduledRule.js'
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 
@@ -85,6 +86,7 @@ export async function handleRest(method, path, query, body, req, claims) {
   const refusedReview = table === 'suggestions' && await guardSuggestionReview(method, query, body, req, claims); if (refusedReview) return refusedReview
   // Plans: read here, written only through planRules.js (an approver's buttons, the agent's key).
   const refusedPlan = table === PLAN_TABLE && guardPlans(method); if (refusedPlan) return refusedPlan
+  const refusedScheduled = table === SCHEDULED && await guardScheduled(method, query, body, req, claims); if (refusedScheduled) return refusedScheduled
   const teamDocAnswer = table === 'scouting_schedule' && await guardTeamDocs(method, query, body, req, claims); if (teamDocAnswer) return teamDocAnswer
   if (POLL_TABLES.includes(table)) return handlePolls(method, table, query, body, req, claims)
   if (table === ANNOUNCEMENT_TABLE) return handleAnnouncements(method, table, query, body, req, claims)
