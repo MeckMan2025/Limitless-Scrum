@@ -239,19 +239,79 @@ def fill(template, **vals):
 
 def sandbox_env(tmp):
     """The whole environment for npm ci, build and tests: no tokens, no gh or git config, no real HOME."""
-    home, gh_dir = os.path.join(tmp, "home"), os.path.join(tmp, "gh")
-    os.makedirs(home, exist_ok=True)
-    os.makedirs(gh_dir, exist_ok=True)
-    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home,
+    home, gh_dir, tmpdir = os.path.join(tmp, "home"), os.path.join(tmp, "gh"), os.path.join(tmp, "tmp")
+    for d in (home, gh_dir, tmpdir):
+        os.makedirs(d, exist_ok=True)
+    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home, "TMPDIR": tmpdir,
             "LANG": os.environ.get("LANG", "en_US.UTF-8"), "CI": "1",
             "GH_CONFIG_DIR": gh_dir, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
 
 
+# The build child also runs inside macOS's sandbox (sandbox-exec): code from an approved plan runs
+# there as this same macOS user, so a clean environment alone would still let it read the login
+# Keychain (`security`), ~/.ssh or the gh login straight from disk. Network stays open: npm ci
+# needs it. Without sandbox-exec nothing is built at all.
+SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+# Read by nothing in the build, so never readable from it. ~/Library is the Keychains, the agent's
+# own config and state, and every app's data; the rest are logins and keys.
+SANDBOX_NO_READ_DIRS = ("Library", ".ssh", ".config/gh", ".aws", ".gnupg", ".docker", ".kube", ".claude")
+SANDBOX_NO_READ_FILES = (".npmrc", ".netrc", ".git-credentials", ".gitconfig", ".pypirc")
+# The Keychain's own services: without them `security` and the Security framework reach no keychain,
+# wherever it is kept.
+SANDBOX_NO_MACH = ("com.apple.SecurityServer", "com.apple.securityd", "com.apple.securityd.xpc",
+                   "com.apple.secd", "com.apple.security.agent", "com.apple.security.authhost",
+                   "com.apple.security.keychain-circle-notification")
+
+
+def sb_str(path):
+    """A path as a sandbox-profile string literal."""
+    return '"' + str(path).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def ets_env_file():
+    return os.path.join(ETS_PUSH["main_repo"], "project-tracker/.env.local") if ETS_PUSH else None
+
+
+def sandbox_profile(checkout, tmp, home=HOME, extra_files=()):
+    """The sandbox for the build child: everything a build needs, but no secrets, and writes only
+    in the checkout and the child's own temporary directory (its HOME and TMPDIR)."""
+    real = lambda p: os.path.realpath(p)
+    home = real(home)
+    dirs = [os.path.join(home, d) for d in SANDBOX_NO_READ_DIRS] + ["/Library/Keychains"]
+    files = [os.path.join(home, f) for f in SANDBOX_NO_READ_FILES] + [real(f) for f in extra_files if f]
+    lines = ["(version 1)", "(allow default)",
+             ";; secrets: never readable",
+             "(deny file-read* " + " ".join(f"(subpath {sb_str(d)})" for d in dirs) + ")",
+             "(deny file-read* " + " ".join(f"(literal {sb_str(f)})" for f in files) + ")",
+             ";; the Keychain's services",
+             "(deny mach-lookup " + " ".join(f"(global-name {sb_str(n)})" for n in SANDBOX_NO_MACH) + ")",
+             ";; writes: the checkout, the child's own temporary directory, and devices",
+             "(deny file-write* (require-not (require-any "
+             f"(subpath {sb_str(real(checkout))}) (subpath {sb_str(real(tmp))}) (subpath \"/dev\"))))"]
+    return "\n".join(lines) + "\n"
+
+
+def sandbox_cmd(cmd, profile_path):
+    """argv for running cmd inside the sandbox profile at profile_path."""
+    return [SANDBOX_EXEC, "-f", profile_path] + list(cmd)
+
+
+def require_sandbox():
+    """Refuse to build at all rather than build unsandboxed."""
+    if not (os.path.isfile(SANDBOX_EXEC) and os.access(SANDBOX_EXEC, os.X_OK)):
+        raise RuntimeError(f"{SANDBOX_EXEC} is not available: refusing to run the build unsandboxed")
+
+
 def sandboxed(cmds, cwd, timeout=900):
-    """Run commands (each [argv, subdir]) from the edited tree with the sandbox environment."""
+    """Run commands (each [argv, subdir]) from the edited tree with the sandbox environment, inside
+    macOS's sandbox (sandbox_profile). The credentialed push stays outside, in this script."""
+    require_sandbox()
     with tempfile.TemporaryDirectory(prefix="limitless-agent-") as tmp:
         env = sandbox_env(tmp)
-        return [run(c, cwd=os.path.join(cwd, sub), timeout=timeout, env=env) for c, sub in cmds]
+        profile = os.path.join(tmp, "build.sb")
+        with open(profile, "w") as f:
+            f.write(sandbox_profile(cwd, tmp, extra_files=[ets_env_file()]))
+        return [run(sandbox_cmd(c, profile), cwd=os.path.join(cwd, sub), timeout=timeout, env=env) for c, sub in cmds]
 
 
 def git(args, cwd, **kw):

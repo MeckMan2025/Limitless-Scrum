@@ -105,9 +105,10 @@ class SandboxEnv(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.dict(os.environ, {"GH_TOKEN": "fake", "ANTHROPIC_API_KEY": "fake", "FAKE_SECRET": "x"}):
             env = agent.sandbox_env(tmp)
-            self.assertEqual(set(env), {"PATH", "HOME", "LANG", "CI", "GH_CONFIG_DIR",
+            self.assertEqual(set(env), {"PATH", "HOME", "TMPDIR", "LANG", "CI", "GH_CONFIG_DIR",
                                         "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"})
             self.assertTrue(env["HOME"].startswith(tmp))
+            self.assertTrue(env["TMPDIR"].startswith(tmp))
             self.assertNotEqual(env["HOME"], os.path.expanduser("~"))
             self.assertEqual(os.listdir(env["GH_CONFIG_DIR"]), [])
             self.assertEqual(env["CI"], "1")
@@ -120,6 +121,109 @@ class SandboxEnv(unittest.TestCase):
         self.assertNotIn("GH_TOKEN", names)
         self.assertNotIn("FAKE_SECRET", names)
         self.assertIn("CI", names)
+
+
+class MacSandbox(unittest.TestCase):
+    """The build child runs inside sandbox-exec (agent.sandbox_profile)."""
+
+    def profile(self, **kw):
+        with mock.patch.object(agent, "HOME", "/Users/someone"):
+            return agent.sandbox_profile("/work/checkout", "/work/tmp", home="/Users/someone", **kw)
+
+    def test_profile_text(self):
+        p = self.profile(extra_files=["/work/ets/project-tracker/.env.local"])
+        self.assertTrue(p.startswith("(version 1)\n(allow default)\n"))
+        for d in ["Library", ".ssh", ".config/gh", ".aws"]:
+            self.assertIn(f'(subpath "/Users/someone/{d}")', p, d)
+        self.assertIn('(subpath "/Library/Keychains")', p)
+        self.assertIn('(literal "/Users/someone/.npmrc")', p)
+        self.assertIn('(literal "/work/ets/project-tracker/.env.local")', p, "the ETS .env.local")
+        for n in ["com.apple.SecurityServer", "com.apple.securityd"]:
+            self.assertIn(f'(global-name "{n}")', p)
+        self.assertIn('(deny file-write* (require-not (require-any (subpath "/work/checkout") (subpath "/work/tmp") (subpath "/dev"))))', p)
+        self.assertNotIn("network", p, "network stays open: npm ci needs it")
+
+    def test_profile_quotes_paths(self):
+        p = agent.sandbox_profile('/w/a"b\\c', "/w/tmp", home="/Users/x")
+        self.assertIn('(subpath "/w/a\\"b\\\\c")', p)
+
+    def test_no_ets_file_when_unconfigured(self):
+        self.assertNotIn(".env.local", self.profile(extra_files=[None]))
+
+    def test_command_wrapping(self):
+        self.assertEqual(agent.sandbox_cmd(["npm", "ci"], "/t/build.sb"), [agent.SANDBOX_EXEC, "-f", "/t/build.sb", "npm", "ci"])
+        seen = []
+        with mock.patch.object(agent, "require_sandbox"), \
+                mock.patch.object(agent, "run", side_effect=lambda cmd, **kw: seen.append((cmd, kw)) or ""):
+            agent.sandboxed([(["npm", "ci"], ""), (["node", "--check", "x.js"], "server")], "/repo")
+        self.assertEqual(len(seen), 2)
+        for (cmd, kw), want in zip(seen, [["npm", "ci"], ["node", "--check", "x.js"]]):
+            self.assertEqual(cmd[:2], [agent.SANDBOX_EXEC, "-f"])
+            self.assertTrue(cmd[2].endswith("build.sb"))
+            self.assertEqual(cmd[3:], want)
+            self.assertNotIn("GH_TOKEN", kw["env"])
+
+    def test_refuses_without_sandbox_exec(self):
+        ran = []
+        with mock.patch.object(agent, "SANDBOX_EXEC", "/nonexistent/sandbox-exec"), \
+                mock.patch.object(agent, "run", side_effect=lambda *a, **kw: ran.append(a)):
+            with self.assertRaisesRegex(RuntimeError, "refusing to run the build unsandboxed"):
+                agent.sandboxed([(["npm", "ci"], "")], "/repo")
+        self.assertEqual(ran, [], "nothing ran unsandboxed")
+
+
+@unittest.skipUnless(sys.platform == "darwin" and os.access(agent.SANDBOX_EXEC, os.X_OK), "macOS sandbox-exec only")
+class MacSandboxForReal(unittest.TestCase):
+    """The real sandbox on this Mac. Only exit codes are looked at, and the keychain is asked only
+    for an item that doesn't exist: no secret is ever read, even if the sandbox failed."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="limitless-sb-")
+        self.checkout = os.path.join(self.tmp, "checkout")
+        self.child = os.path.join(self.tmp, "child")
+        os.makedirs(self.checkout)
+        os.makedirs(self.child)
+        self.sb = os.path.join(self.child, "build.sb")
+        with open(self.sb, "w") as f:
+            f.write(agent.sandbox_profile(self.checkout, self.child))
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def code(self, *cmd, sandbox=True):
+        argv = agent.sandbox_cmd(cmd, self.sb) if sandbox else list(cmd)
+        return subprocess.run(argv, cwd=self.checkout, capture_output=True, timeout=60).returncode
+
+    def test_keychain_unreachable(self):
+        # Metadata only, never an item: the keychain list and the login keychain's lock settings
+        # answer outside and not inside. (A search for an item that doesn't exist says "not found",
+        # 44, either way: inside it is because no keychain can be opened at all.)
+        login = os.path.expanduser("~/Library/Keychains/login.keychain-db")
+        self.assertEqual(self.code("security", "list-keychains", sandbox=False), 0)
+        self.assertNotEqual(self.code("security", "list-keychains"), 0, "the keychain list")
+        if os.path.exists(login):
+            self.assertEqual(self.code("security", "show-keychain-info", login, sandbox=False), 0)
+            self.assertNotEqual(self.code("security", "show-keychain-info", login), 0, "the login keychain")
+        missing = f"limitless-sandbox-test-{os.getpid()}-{os.urandom(4).hex()}"
+        self.assertNotEqual(self.code("security", "find-generic-password", "-s", missing), 0)
+        self.assertNotEqual(self.code("/bin/ls", os.path.expanduser("~/Library/Keychains")), 0)
+
+    def test_ssh_and_logins_unreadable(self):
+        for d in ["~/.ssh", "~/.config/gh", "~/.aws"]:
+            path = os.path.expanduser(d)
+            if os.path.exists(path):
+                self.assertNotEqual(self.code("/bin/ls", path), 0, d)
+
+    def test_writes_only_in_the_checkout_and_its_tmp(self):
+        self.assertEqual(self.code("/usr/bin/touch", os.path.join(self.checkout, "ok")), 0)
+        self.assertEqual(self.code("/usr/bin/touch", os.path.join(self.child, "ok")), 0)
+        outside = os.path.join(os.path.expanduser("~"), f".limitless-sandbox-probe-{os.urandom(4).hex()}")
+        self.assertNotEqual(self.code("/usr/bin/touch", outside), 0)
+        self.assertFalse(os.path.exists(outside))
+
+    def test_node_runs(self):
+        self.assertEqual(self.code("node", "-e", "require('fs').writeFileSync('x.txt', 'ok')"), 0)
 
 
 class Versions(unittest.TestCase):
