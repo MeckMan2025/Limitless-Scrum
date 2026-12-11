@@ -8,13 +8,14 @@
 //    old copy, can't undo what others did, and two people saving at once both
 //    keep their change. Items in lists go one at a time and only ever leave
 //    when a change says so, even from a browser still on the old code.
-// 2. Who may write each one is below (WRITERS). Always someone on our own
-//    team: these rows have one id for everyone, so a visiting team's write
-//    would land on ours. Never a guest. Nobody deletes a known document.
-// 3. Reading stays open: every screen needs them.
+// 2. Who may write each one is below (WRITERS), always someone on the
+//    document's own team. Each team has its own copy: ours keep their plain
+//    ids, a visiting team's carry theirs ('app_settings@1234', teamScope.js
+//    docTeam). Never a guest or a team login. Nobody deletes a known document.
+// 3. Each team reads its own (teamScope.js).
 //
 // Any other id in the table: written whole, as before, by non-guest members
-// of our own team.
+// of its own team.
 
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { publish } from './realtime.js'
@@ -24,6 +25,7 @@ import { mergePatch } from '../src/lib/mergePatch.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 // The lead roles, the same list the app uses (usePermissions), Team Lead included.
 import { LEAD_TAGS } from '../src/lib/leadTags.js'
+import { callerScope, docTeam } from './teamScope.js'
 
 const TABLE = 'scouting_schedule'
 
@@ -59,7 +61,8 @@ const WRITERS = {
 }
 const CONTRACT = 'team_contract_v1::' // + the user's id: only that user
 
-const known = (id) => Object.hasOwn(WRITERS, id) || String(id).startsWith(CONTRACT)
+// Known by its base id: 'app_settings' and a visiting team's 'app_settings@1234' alike.
+const known = (id) => { const { base } = docTeam(id); return Object.hasOwn(WRITERS, base) || base.startsWith(CONTRACT) }
 const json = (status, body) => ({ status, body, headers: {} })
 const refuse = (status, code, message) => json(status, { code, message, details: null, hint: null })
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -70,16 +73,18 @@ async function profileOf(claims) {
     .find((r) => String(r.id) === String(claims.sub)) || null
 }
 
-// Why this person may not write this document, or null.
-function refusal(p, claims, id) {
-  if (!p) return 'Make your profile first'
-  const team = String(p.team_number ?? '').trim()
-  if ((team && team !== HOME_TEAM_NUMBER) || tagsOf(p).includes('Team')) return "Only our own team's members can change this"
+// Why this person may not write this document, or null. A document is its
+// own team's (docTeam): only that team's members write it, by WRITERS.
+function refusal(p, claims, id, scope) {
+  if (!p || !scope) return 'Make your profile first'
+  const { base, team } = docTeam(id)
+  if (scope.team !== team) return team === null ? "Only our own team's members can change this" : "That is another team's document"
+  if (tagsOf(p).includes('Team') || /@teams\.radical$/i.test(String(claims.email || ''))) return "A team login can't change this"
   if (p.authority_tier === 'guest' || tagsOf(p).includes('Guest')) return "Guests can't change this"
-  if (String(id).startsWith(CONTRACT)) return id === CONTRACT + claims.sub ? null : 'You can only answer for yourself'
-  const may = WRITERS[id]
-  if (may && !may(p)) return id === 'idea_votes' ? 'Only a co-founder votes on ideas'
-    : (id === 'feature_switches' || id === 'home_screen') ? "Only a lead can change the team's settings"
+  if (base.startsWith(CONTRACT)) return base === CONTRACT + claims.sub ? null : 'You can only answer for yourself'
+  const may = WRITERS[base]
+  if (may && !may(p)) return base === 'idea_votes' ? 'Only a co-founder votes on ideas'
+    : (base === 'feature_switches' || base === 'home_screen') ? "Only a lead can change the team's settings"
       : "Only a lead, or someone in this role, can change this"
   return null
 }
@@ -147,8 +152,9 @@ export async function guardTeamDocs(method, query, body, req, claims) {
   }
 
   const p = await profileOf(claims)
+  const scope = await callerScope(claims)
   for (const t of targets) {
-    const why = refusal(p, claims, t.id)
+    const why = refusal(p, claims, t.id, scope)
     if (why) return refuse(403, '42501', why)
   }
   const ours = targets.filter((t) => known(t.id))
@@ -162,8 +168,9 @@ export async function guardTeamDocs(method, query, body, req, claims) {
 
   const name = p.display_name || claims.email || ''
   const result = await merge(ours, (id, before, change) => {
-    const after = id === 'idea_votes' ? votes(before, change, name) : mergePatch(before, change)
-    if (id === 'role_trackers') {
+    const { base } = docTeam(id)
+    const after = base === 'idea_votes' ? votes(before, change, name) : mergePatch(before, change)
+    if (base === 'role_trackers') {
       const why = trackersRefusal(p, before, after)
       if (why) { const e = new Error(why); e.refuse = refuse(403, '42501', why); throw e }
     }
@@ -189,6 +196,9 @@ async function merge(items, apply) {
       const { data, id: _id, team_number: _team, ...cols } = patch
       const before = isPlain(old?.data) ? old.data : {}
       const next = { ...(old || { created_at: now }), ...cols, id, data: apply(id, before, data ?? {}), updated_at: now }
+      // A visiting team's copy carries its team, as every team-owned row does.
+      const { team } = docTeam(id)
+      if (team) next.team_number = team; else delete next.team_number
       await putRow(db, TABLE, next)
       changes.push(old ? { table: TABLE, type: 'UPDATE', record: next, old_record: old } : { table: TABLE, type: 'INSERT', record: next })
       if (old) rows[rows.indexOf(old)] = next; else rows.push(next)

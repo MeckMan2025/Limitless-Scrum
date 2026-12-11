@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { storedTeamScope } from '../lib/teamScope'
+import { storedTeamScope, storedDocId } from '../lib/teamScope'
 import { restHeaders } from '../lib/restHeaders'
 import { saveTeamDocChange } from '../lib/teamDocSave'
 import { supabase } from '../supabase'
@@ -22,7 +22,7 @@ export function useRoleTrackers() {
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch(`${url}/rest/v1/scouting_schedule?${storedTeamScope()}&id=eq.${DOC_ID}&select=data`, { headers })
+        const res = await fetch(`${url}/rest/v1/scouting_schedule?${storedTeamScope()}&id=eq.${storedDocId(DOC_ID)}&select=data`, { headers })
         if (res.ok) {
           const rows = await res.json()
           stored.current = rows?.[0]?.data || {}
@@ -61,7 +61,7 @@ export function useRoleTrackers() {
     const ch = supabase
       .channel('role-trackers')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule' }, (p) => {
-        if (p.new?.id === DOC_ID && Array.isArray(p.new?.data?.trackers)) { stored.current = p.new.data; apply(p.new.data.trackers) }
+        if (p.new?.id === storedDocId(DOC_ID) && Array.isArray(p.new?.data?.trackers)) { stored.current = p.new.data; apply(p.new.data.trackers) }
       })
       .subscribe()
     return () => supabase.removeChannel(ch)

@@ -218,3 +218,28 @@ test('an upsert may only be keyed on the columns the app uses (defence in depth)
   assert.equal(ok.status, 201)
   assert.equal((await as('ben')('POST', '/fun_quotes?on_conflict=id', { body: { id: 'q-by-id', text: 'x' }, headers: { Prefer: 'resolution=merge-duplicates' } })).status, 201, 'id always')
 })
+
+test("shared documents: each team its own copy, ours under the plain ids", async () => {
+  const save = (who, id, data) => as(who)('POST', '/scouting_schedule', { body: { id, data }, headers: { Prefer: 'resolution=merge-duplicates, return=representation' } })
+  assert.equal((await save('lead', 'feature_switches', { calendar: true })).status, 201, 'ours')
+  const theirs = await save('vic', 'feature_switches@1234', { calendar: false })
+  assert.equal(theirs.status, 201, JSON.stringify(theirs.body))
+  assert.equal(theirs.body[0].team_number, '1234', 'their copy carries their team')
+  // Nobody writes another team's copy, nor ours from outside.
+  assert.equal((await save('vic', 'feature_switches', { calendar: false })).status, 403, 'a visitor and ours')
+  assert.equal((await save('lead', 'feature_switches@1234', { x: 1 })).status, 403, 'us and theirs')
+  assert.equal((await save('zed', 'feature_switches@1234', { x: 1 })).status, 403, 'a third team and theirs')
+  // Each reads its own; ours keeps its value.
+  assert.deepEqual(ids(await as('vic')('GET', '/scouting_schedule?id=eq.feature_switches')), [], 'they do not read ours')
+  assert.deepEqual(ids(await as('ben')('GET', '/scouting_schedule?id=eq.feature_switches@1234')), [], 'we do not read theirs')
+  assert.equal((await as('vic')('GET', '/scouting_schedule?id=eq.feature_switches@1234&team_number=eq.1234')).body[0]?.data?.calendar, false)
+  assert.equal((await as('ben')('GET', '/scouting_schedule?id=eq.feature_switches&team_number=is.null')).body[0]?.data?.calendar, true)
+  // Within their team, the same rules: a lead's settings, a member's own contract.
+  assert.equal((await as('lead')('POST', '/approved_emails', { body: { email: 'val@example.org', role: 'Programming', team_number: '1234' } })).status, 201)
+  const s = await h.api('POST', '/auth/v1/signup', { body: { email: 'val@example.org', password: 'test-password-1' } })
+  P.val = { token: s.body.access_token, id: s.body.user.id }
+  assert.equal((await as('val')('POST', '/profiles', { body: { id: P.val.id, display_name: 'Val Visitor' } })).status, 201)
+  assert.equal((await save('val', 'feature_switches@1234', { x: 1 })).status, 403, "their member isn't their lead")
+  assert.equal((await save('val', `team_contract_v1::${P.val.id}@1234`, { answers: {} })).status, 201, 'their own contract')
+  assert.equal((await save('val', `team_contract_v1::${P.vic.id}@1234`, { answers: {} })).status, 403, "not someone else's")
+})

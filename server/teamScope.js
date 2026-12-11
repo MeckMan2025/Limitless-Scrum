@@ -36,6 +36,9 @@ export const TEAM_COLUMN = {
   // no team, so they read as home's, and only our team reads them, over REST
   // and realtime. Writes stay planRules.js's (guardPlans refuses REST writes).
   suggestion_plans: 'team_number',
+  // The team's shared documents: whose is in the id (docTeam); teamDocs.js
+  // decides who writes the known ones.
+  scouting_schedule: 'team_number',
 }
 
 // Tables a person owns by user_id (no team): only they reach their rows; a
@@ -76,7 +79,17 @@ export async function callerScope(claims, db = pool) {
   }
 }
 
-const own = (table, row, s) => keyOf(row?.[TEAM_COLUMN[table]]) === s.team
+// A shared document's id says whose it is: 'feature_switches' is ours,
+// 'feature_switches@1234' team 1234's own copy (Andrew: each team its own
+// settings). Home keeps the plain ids, so nothing stored moves.
+export function docTeam(id) {
+  const m = /^(.+)@(\d+)$/.exec(String(id ?? ''))
+  return m && keyOf(m[2]) !== null ? { base: m[1], team: m[2] } : { base: String(id ?? ''), team: null }
+}
+
+const own = (table, row, s) => (table === 'scouting_schedule'
+  ? (docTeam(row?.id).team ?? keyOf(row?.team_number)) === s.team
+  : keyOf(row?.[TEAM_COLUMN[table]]) === s.team)
 const mine = (row, s) => String(row?.user_id ?? '') === s.id
 // The teams a hub message belongs to, stamped on it when it was posted (prepareInsert).
 const inHub = (row, s) => Array.isArray(row?.hub_teams) && row.hub_teams.some((t) => keyOf(t) === s.team)

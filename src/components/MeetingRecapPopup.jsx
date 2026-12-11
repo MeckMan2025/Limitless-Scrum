@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { storedTeamScope } from '../lib/teamScope'
+import { storedTeamScope, storedDocId } from '../lib/teamScope'
 import { lazyRestHeaders } from '../lib/restHeaders'
 import { X, Clock } from 'lucide-react'
 import { supabase } from '../supabase'
@@ -31,7 +31,7 @@ export default function MeetingRecapPopup() {
     // Catch up on a meeting that ended while the app was closed…
     ;(async () => {
       try {
-        const res = await fetch(`${supabaseUrl}/rest/v1/scouting_schedule?${storedTeamScope()}&id=eq.meeting_log&select=data`, { headers })
+        const res = await fetch(`${supabaseUrl}/rest/v1/scouting_schedule?${storedTeamScope()}&id=eq.${storedDocId('meeting_log')}&select=data`, { headers })
         if (res.ok) {
           const rows = await res.json()
           consider(rows?.[0]?.data)
@@ -42,7 +42,7 @@ export default function MeetingRecapPopup() {
     const ch = supabase
       .channel('meeting-recap')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'scouting_schedule' }, (p) => {
-        if (p.new?.id === 'meeting_log' && p.new?.data) consider(p.new.data)
+        if (p.new?.id === storedDocId('meeting_log') && p.new?.data) consider(p.new.data)
       })
       .subscribe()
     return () => supabase.removeChannel(ch)

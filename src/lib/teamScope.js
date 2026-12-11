@@ -36,6 +36,15 @@ export function storedTeamScope(column = 'team_number') {
   return teamScope(n, column)
 }
 
+// A team's own copy of one of the shared settings documents (server/teamDocs.js,
+// teamScope.js docTeam): ours keep their plain ids, a visiting team's carry
+// its number ('app_settings@1234'). Read when called, so it follows sign-in.
+export function storedDocId(id) {
+  let n = ''
+  try { n = (window.localStorage.getItem('scrum-team-number') || '').trim() } catch { n = '' }
+  return n && n !== HOME ? `${id}@${n}` : id
+}
+
 // Stamp a row with its owner on the way in, so the filter above has something
 // to match next time. Radical rows are left unstamped, matching NULL.
 // `column` is 'team_number' except where a table keeps its owner elsewhere:
