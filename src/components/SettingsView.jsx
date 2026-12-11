@@ -1,12 +1,10 @@
 import { useState, useEffect, useRef } from 'react'
 import { restHeaders } from '../lib/restHeaders'
-import { Settings, Bell, Lock, Sparkles, LayoutGrid, SunMoon, Sun, Moon, Monitor, Pencil } from 'lucide-react'
+import { Settings, Bell, Lock, LayoutGrid, SunMoon, Sun, Moon, Monitor, Pencil } from 'lucide-react'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { usePushNotifications } from '../hooks/usePushNotifications'
 import PasswordInput from './PasswordInput'
-import { ChangelogModal } from './ChangelogPopup'
-import { LATEST_VERSION } from '../data/changelog'
 import { FEATURES, useFeatures, setFeature, useFeaturesStatus } from '../lib/features'
 import { usePermissions } from '../hooks/usePermissions'
 import { THEME_CHOICES, useTheme, setThemeChoice } from '../lib/theme'
@@ -27,7 +25,6 @@ export default function SettingsView({ onTabChange }) {
     setFeature(key, !features[key])?.catch?.((e) => setSwitchError(e?.message || 'Could not save that switch. Try again.'))
   }
   const { isSupported: pushSupported, isSubscribed: pushSubscribed, permission: pushPermission, subscribe: pushSubscribe, unsubscribe: pushUnsubscribe } = usePushNotifications()
-  const [showChangelog, setShowChangelog] = useState(false)
   const { choice: themeChoice } = useTheme()
   const [notifPrefs, setNotifPrefs] = useState({ enabled: true, calendar: true, chat: true })
   const [pushBusy, setPushBusy] = useState(false)
@@ -286,25 +283,6 @@ export default function SettingsView({ onTabChange }) {
         </div>
       </section>
       )}
-
-      {/* ─── What's New ─── */}
-      <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 mb-6">
-        <h3 className="font-semibold text-gray-700 mb-3 flex items-center gap-2">
-          <Sparkles size={16} className="text-brand-silver-dark" />
-          What's New
-        </h3>
-        <p className="text-sm text-gray-500 mb-3">
-          You're on version {LATEST_VERSION}. The popup shows each new version once; read every one here.
-        </p>
-        <button
-          onClick={() => setShowChangelog(true)}
-          className="px-4 py-2 rounded-lg text-sm font-semibold text-gray-700 bg-brand-silver/40 hover:bg-brand-silver transition-colors"
-        >
-          See all updates
-        </button>
-      </section>
-
-      {showChangelog && <ChangelogModal onClose={() => setShowChangelog(false)} />}
 
       {/* ─── Change Password ─── */}
       <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 mb-6">
