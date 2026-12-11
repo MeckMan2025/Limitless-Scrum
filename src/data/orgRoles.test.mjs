@@ -17,5 +17,6 @@ test('"Technical", not "Mechanical", for the department and its leads (1.8.0)', 
   assert.equal(DEPARTMENTS.find(d => d.key === 'hardware').label, 'Technical')
   assert.equal(roleLabel('Technical Lead'), 'Technical Lead')
   assert.equal(roleLabel('Co-Technical Lead'), 'Co-Technical Lead')
+  assert.equal(roleLabel('Assembly/Building'), 'Building/Assembly')
   assert.match(ROLE_DESC['Co-Technical Lead'], /Technical Lead/)
 })

@@ -9,7 +9,7 @@
 // in profiles.function_tags, and several of those strings are checked by
 // usePermissions and server/functions.js, so they never change. What changed
 // for FRC is only what people see, through ROLE_LABELS below:
-//   'Co-Founder' shows as Admin, 'Assembly/Building' as Mechanical, 'Wiring' as Electrical,
+//   'Co-Founder' shows as Admin, 'Assembly/Building' as Building/Assembly, 'Wiring' as Electrical,
 //   'Scouting' as Strategy/Scouting and 'Programming Lead' as Software Lead
 //   (and its Co- version). The Technical department and its lead show as
 //   they are stored (1.8.0: "Technical" everywhere, no longer "Mechanical").
@@ -18,7 +18,7 @@
 export const ROLE_LABELS = {
   // Shown as Admin; the stored tag (and every permission check) stays 'Co-Founder'.
   'Co-Founder': 'Admin',
-  'Assembly/Building': 'Mechanical',
+  'Assembly/Building': 'Building/Assembly',
   'Wiring': 'Electrical',
   'Scouting': 'Strategy/Scouting',
   'Programming Lead': 'Software Lead',
