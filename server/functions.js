@@ -213,6 +213,9 @@ export async function handleFunction(method, name, body, claims) {
   if (name === 'send-push') return { status: 200, body: { ok: true, sent: 0 } }
   // The server fires these itself every minute (scheduled.js); a poke only
   // fires what is already due, early.
-  if (name === 'process-scheduled') return { status: 200, body: { ok: true, sent: await fireDue() } }
+  if (name === 'process-scheduled') {
+    if (!(await authorizeAdmin(claims))) return { status: 200, body: { ok: true, sent: 0 } }
+    return { status: 200, body: { ok: true, sent: await fireDue() } }
+  }
   return fail(404, `No function named ${name}`)
 }

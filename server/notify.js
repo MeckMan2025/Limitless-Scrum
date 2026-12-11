@@ -29,6 +29,9 @@ import { getSession } from '../src/lib/matrixSession.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 
 export const WINDOW_MS = 10 * 60 * 1000
+// At most PER_PAIR_MAX notifications from one person to another per PER_PAIR_MS.
+export const PER_PAIR_MAX = 20
+const PER_PAIR_MS = 10 * 60 * 1000
 const TABLE = 'notifications'
 
 const ok = (body) => ({ status: 200, body })
@@ -76,9 +79,11 @@ async function suggestionFor(ref) {
 const reviewersFor = (all, s) => all.filter((p) => hasTag(p, [REVIEWER_TAG])
   && (teamKey(p.team_number) === null || teamKey(p.team_number) === teamKey(s.team_number)))
 // Whoever wrote it: by account id when it has one, else by name on its team.
-const authorOf = (all, s) => byId(all, s.author_id || s.user_id) || byNames(all, teamKey(s.team_number), [s.author])[0]
+const authorOf = (all, s) => byId(all, s.author_id || s.user_id)
 
 // Requests: who reviews which kind. Any lead: the app's own list (leadTags.js).
+// Who may put events on the calendar (usePermissions canAddEventsFromTags).
+export const canAddEvents = (p) => hasTag(p, ['Co-Founder', ...LEAD_TAGS, 'Outreach', 'Finance'])
 const FULL_LEADS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager']
 const reviews = (type, p) => (type === 'expense'
   ? hasTag(p, ['Finance', 'Business Lead', ...FULL_LEADS])
@@ -103,7 +108,7 @@ const STAGE2 = {
     const team = s.team_number ? ` (team ${s.team_number})` : ''
     return {
       notes: reviewersFor(all, s).map((p) => ({
-        to: p, type: 'suggestion', title: '💡 New suggestion', body: `${s.author}${team}: "${clip(s.text, 90)}"`, key: `suggestion_new:${s.id}`,
+        to: p, type: 'suggestion', title: '💡 New suggestion', body: `${who.me.display_name}${team}: "${clip(s.text, 90)}"`, key: `suggestion_new:${s.id}`,
       })),
       who,
     }
@@ -116,6 +121,7 @@ const STAGE2 = {
     const f = await suggestionFor(ref); if (f.refuse) return f
     const { s } = f
     if (s.status !== 'approved' && s.status !== 'denied') return { refuse: fail(409, "That suggestion isn't decided") }
+    if (lower(s.decided_by) !== lower(who.me.display_name)) return { refuse: fail(403, 'Only whoever decided it tells its author') }
     const to = authorOf(all, s)
     return {
       notes: to ? [{
@@ -194,7 +200,7 @@ const STAGE2 = {
     const body = clip(r.data.notify_message, 300) || `New event: ${clip(r.data.name, 80)} on ${clip(r.data.date_key, 20)}`
     return {
       notes: onTeam(all, who.team).filter((p) => String(p.id) !== String(r.requested_by_user_id)).map((p) => ({
-        to: p, type: 'calendar_event', title: `Calendar: ${clip(r.data.name, 80)}`, body, force: !!r.data.force_notify, key: `request_calendar:${r.id}`,
+        to: p, type: 'calendar_event', title: `Calendar: ${clip(r.data.name, 80)}`, body, key: `request_calendar:${r.id}`,
       })),
       who,
     }
@@ -278,9 +284,9 @@ const STAGE3 = {
       notes: onTeam(all, who.team).filter((p) => hasTag(p, LATE_TAGS)).map((p) => ({
         to: p, type: 'late_absence_notice', title: '⏰ Late absence notice',
         body: `${who.me.display_name} filed ${hrs}h before ${prettyDay(n.meeting_date)} — under 24, so it counts absent. ${when}. Reason: "${clip(n.reason, 200)}"`,
-        key: `late_notice:${n.id}:${n.hours_before}:${n.kind}`,
+        key: `late_notice:${who.me.id}:${n.meeting_date}`,
       })),
-      who,
+      who, windowMs: 24 * 60 * 60 * 1000, // once a day per meeting, however often it's re-filed
     }
   },
 
@@ -384,12 +390,25 @@ export async function writeNotificationsIn(db, notes, { sender = null, team = nu
     [TABLE, [...new Set(keep.map((n) => n.key))]],
   )
   const recent = found.map((x) => x.data).filter((r) => Date.parse(r.created_at) >= since)
+  // How many each recipient already has from this sender lately: past
+  // PER_PAIR_MAX, no more (a bulk write, many reminders, …), whatever the path.
+  const sent = new Map()
+  if (sender != null) {
+    const { rows: counts } = await db.query(
+      "select data->>'user_id' as u, count(*)::int as n from rows where tbl = $1 and data->>'sender_id' = $2 and data->>'created_at' >= $3 group by 1",
+      [TABLE, String(sender), new Date(now.getTime() - PER_PAIR_MS).toISOString()],
+    )
+    for (const c of counts) sent.set(String(c.u), c.n)
+  }
   const rows = []
   const seen = new Set()
   for (const n of keep) {
     const once = `${n.key}|${n.to.id}`
     if (seen.has(once) || recent.some((r) => r.dedupe === n.key && String(r.user_id) === String(n.to.id))) continue
     seen.add(once)
+    const had = sent.get(String(n.to.id)) || 0
+    if (had >= PER_PAIR_MAX) continue
+    sent.set(String(n.to.id), had + 1)
     const row = {
       id: randomUUID(), user_id: n.to.id, type: n.type, title: n.title, body: n.body,
       ...(n.data ? { data: n.data } : {}), ...(n.force ? { force: true } : {}),

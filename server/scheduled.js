@@ -46,9 +46,12 @@ export async function fireDue(now = Date.now()) {
       changes.push({ table: TABLE, type: 'UPDATE', record: { ...row, status }, old_record: row })
       if (status !== 'sent') continue
       const { title, body } = reminderText(event)
+      // Sent as the event's maker (or, for an older event, whoever set the
+      // reminder): counted against them like anything else they send.
+      const sender = event.added_by_user_id ?? row.created_by_user_id ?? null
       const out = await writeNotificationsIn(db, onTeam(people, team).map((p) => ({
-        to: p, type: 'calendar_event', title, body, key: `reminder:${event.id}:${event.date_key}`,
-      })), { sender: null, team, kind: 'calendar_reminder', ref: String(event.id), windowMs: 6 * 60 * 60 * 1000 })
+        to: p, type: 'calendar_event', title, body, key: `reminder:${event.id}:${event.date_key}`, self: true,
+      })), { sender, team, kind: 'calendar_reminder', ref: String(event.id), windowMs: 6 * 60 * 60 * 1000 })
       changes = changes.concat(out.changes)
       written = written.concat(out.rows)
     }
