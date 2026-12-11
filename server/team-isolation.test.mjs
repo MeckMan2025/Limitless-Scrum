@@ -91,6 +91,24 @@ test("suggestions: our Co-Founders read and answer every team's; other home memb
   assert.equal((await as('lead')('DELETE', '/suggestions?id=eq.idea-v')).body.length, 1, 'a Co-Founder deletes one')
 })
 
+test("a team login is its address's team, even if its profile carries none", async () => {
+  const email = 'team1234@teams.radical'
+  assert.equal((await as('lead')('POST', '/approved_emails', { body: { email, role: 'Team', team_number: '1234' } })).status, 201)
+  const s = await h.api('POST', '/auth/v1/signup', { body: { email, password: 'test-password-1' } })
+  assert.ok(s.body.access_token, JSON.stringify(s.body))
+  P.tl = { token: s.body.access_token, id: s.body.user.id }
+  assert.equal((await as('tl')('POST', '/profiles', { body: { id: P.tl.id, display_name: 'Team 1234' } })).status, 201)
+  // A profile without its team (old data): the address still says 1234.
+  Object.assign(process.env, { PGHOST: h.env.PGHOST, PGPORT: h.env.PGPORT, PGUSER: h.env.PGUSER, PGDATABASE: h.env.PGDATABASE })
+  const db = await import('./db.js')
+  await db.pool.query("update rows set data = data - 'team_number' where tbl = 'profiles' and id = $1", [String(P.tl.id)])
+  assert.equal((await as('lead')('POST', '/tasks', { body: row('tasks', 'tl-home') })).status, 201)
+  assert.deepEqual((await as('tl')('GET', '/tasks?id=eq.tl-home')).body, [], "not ours to see")
+  const made = await as('tl')('POST', '/tasks', { body: row('tasks', 'tl-theirs') })
+  assert.equal(made.body[0]?.owner_team, '1234', 'stamped with the address\'s team')
+  await db.pool.end()
+})
+
 test('realtime: each socket hears only its own team\'s tasks, suggestions and requests', async () => {
   const { RealtimeClient } = await import('../node_modules/@supabase/realtime-js/dist/main/index.js')
   const clients = []
