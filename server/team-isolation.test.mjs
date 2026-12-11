@@ -66,7 +66,8 @@ for (const [table, col] of Object.entries(TABLES)) {
     assert.equal(mine.status, 201, JSON.stringify(mine.body))
     assert.equal(mine.body[0][col], '1234', 'stamped with their team')
     assert.equal((await as('vic')('POST', `/${table}`, { body: row(table, `${table}-v2`, { [col]: '9082' }) })).status, 403)
-    assert.equal((await as('vic')('POST', `/${table}`, { body: row(table, `${table}-v3`, { [col]: '' }) })).body[0][col], '1234')
+    // Theirs, by them (a suggestion may be withdrawn by its author while pending: suggestionReview.js).
+    assert.equal((await as('vic')('POST', `/${table}`, { body: row(table, `${table}-v3`, { [col]: '', author: 'Vic Visitor' }) })).body[0][col], '1234')
     assert.deepEqual((await as('vic')('GET', `/${table}?id=eq.${table}-v1`)).body.map((x) => x.id), [`${table}-v1`])
     assert.deepEqual((await as('ben')('GET', `/${table}?id=eq.${table}-v1`)).body, [], "home doesn't see theirs")
     assert.equal((await as('ben')('POST', `/${table}`, { body: row(table, `${table}-b1`, { [col]: '1234' }) })).status, 403, 'home writing into their team')
