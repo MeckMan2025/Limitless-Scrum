@@ -5,7 +5,7 @@
 // builds and releases the ones a plan approver approves there, and puts a
 // release live when the approver presses Go live. It needs very little from here:
 //
-//   GET  /suggestions?status=approved   approved suggestions: id, text, team, date, status, reply
+//   GET  /suggestions?status=approved   approved suggestions: id, text, team, date, status, priority, reply
 //   GET  /suggestions/<id>              one suggestion, the same fields
 //   GET  /plans[?status=a,b]            the plans (planRules.js)
 //   POST /plans/<suggestion id>         move a plan along, only the agent's own steps (planRules.js)
@@ -61,6 +61,7 @@ const view = (s) => ({
   team_number: s.team_number ?? null,
   created_at: s.created_at ?? null,
   status: s.status || 'pending',
+  priority: s.priority ?? null,
   reply: s.reply ?? null,
 })
 

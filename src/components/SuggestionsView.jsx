@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { onlyMyTeam, stampStored, teamScope } from '../lib/teamScope'
 import { likeLiteral } from '../lib/pgrstValue'
 import { restHeaders } from '../lib/restHeaders'
-import { Send, Trash2, Check, Clock, X, MessageCircle } from 'lucide-react'
+import { Send, Trash2, Check, Clock, X, MessageCircle, Pencil, Copy } from 'lucide-react'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
@@ -10,6 +10,81 @@ import { triggerPush } from '../utils/pushHelper'
 import { ideaReviewerIds } from '../lib/cofounders'
 import NotificationBell from './NotificationBell'
 import { usePlans, PlanBadge, PlansPanel } from './SuggestionPlans'
+import { suggestionsText, byPriority } from '../lib/suggestionCopy'
+
+const PRIORITIES = [1, 2, 3, 4, 5]
+
+// Priority 1 is the most important. Set by an approver; shown to everyone who sees the card.
+function PriorityBadge({ p }) {
+  if (!p) return null
+  return <span className="text-[11px] px-2 py-0.5 rounded-full bg-brand-black text-brand-yellow font-semibold" title="Priority: 1 is the most important">P{p}</span>
+}
+
+// The text of a suggestion, editable in place by whoever may (the server checks).
+function SuggestionText({ s, canEdit, onSave }) {
+  const [editing, setEditing] = useState(false)
+  const [text, setText] = useState(s.text || '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  if (!editing) {
+    return (
+      <>
+        <p className="text-sm text-gray-700 whitespace-pre-wrap break-words mt-1">{s.text}</p>
+        {canEdit && (
+          <button type="button" onClick={() => { setText(s.text || ''); setError(''); setEditing(true) }}
+            className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-gray-700">
+            <Pencil size={12} /> Edit
+          </button>
+        )}
+      </>
+    )
+  }
+  const save = async () => {
+    if (!text.trim() || saving) return
+    setSaving(true); setError('')
+    const err = await onSave(text.trim())
+    setSaving(false)
+    if (err) setError(err); else setEditing(false)
+  }
+  return (
+    <div className="mt-1 space-y-2">
+      <textarea value={text} onChange={e => setText(e.target.value)} rows={3} maxLength={5000} aria-label="Edit suggestion" autoFocus
+        className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-brand-yellow focus:border-transparent resize-none text-sm" />
+      {error && <p className="text-xs text-red-500">{error}</p>}
+      <div className="flex gap-2">
+        <button type="button" onClick={save} disabled={!text.trim() || saving}
+          className="px-3 py-1.5 rounded-lg bg-brand-yellow hover:bg-brand-yellow-dark disabled:opacity-40 text-gray-700 text-xs font-semibold">
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+        <button type="button" onClick={() => setEditing(false)} className="px-3 py-1.5 rounded-lg bg-gray-50 hover:bg-gray-100 text-gray-500 text-xs font-medium">Cancel</button>
+      </div>
+    </div>
+  )
+}
+
+// One suggestion per line, with its replies and priority, to the clipboard.
+function CopySuggestions({ list }) {
+  const [done, setDone] = useState('')
+  if (!list.length) return null
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(suggestionsText(list))
+      setDone(`Copied ${list.length} ${list.length === 1 ? 'suggestion' : 'suggestions'}`)
+    } catch {
+      setDone("Couldn't copy. Your browser may not allow it here.")
+    }
+    setTimeout(() => setDone(''), 4000)
+  }
+  return (
+    <div className="flex items-center justify-end gap-2">
+      {done && <span className="text-xs text-gray-500" role="status">{done}</span>}
+      <button type="button" onClick={copy}
+        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 text-xs font-medium">
+        <Copy size={13} /> Copy suggestions
+      </button>
+    </div>
+  )
+}
 
 const STATUS_STYLES = {
   pending: 'bg-yellow-100 text-yellow-700',
@@ -171,11 +246,12 @@ function SuggestionsView() {
     }
   }
 
-  const handleSetStatus = async (id, status) => {
+  const handleSetStatus = async (id, status, priority) => {
     const suggestion = suggestions.find(s => s.id === id)
     if (!suggestion) return
     setSubmitError('')
-    setSuggestions(prev => prev.map(s => s.id === id ? { ...s, status } : s))
+    const change = priority !== undefined ? { status, priority } : { status }
+    setSuggestions(prev => prev.map(s => s.id === id ? { ...s, ...change } : s))
 
     // Checked: an approval that never saved would never reach the suggestion
     // agent, and used to look approved until the page reloaded.
@@ -183,7 +259,7 @@ function SuggestionsView() {
       const res = await fetch(`${supabaseUrl}/rest/v1/suggestions?id=eq.${id}&select=id`, {
         method: 'PATCH',
         headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=representation' },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify(change),
       })
       const rows = res.ok ? await res.json() : []
       if (!res.ok || !rows.length) throw new Error(res.ok ? 'it was not found' : await res.text())
@@ -200,6 +276,27 @@ function SuggestionsView() {
       body: `Your suggestion "${preview(suggestion.text)}" was ${status} by ${username}.`,
     })
   }
+
+  // An approver changing the priority later, or an author/approver editing the text.
+  const saveFields = async (id, fields) => {
+    try {
+      const res = await fetch(`${supabaseUrl}/rest/v1/suggestions?id=eq.${id}`, {
+        method: 'PATCH',
+        headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=representation' },
+        body: JSON.stringify(fields),
+      })
+      const rows = res.ok ? await res.json() : []
+      if (!res.ok || !rows.length) {
+        const body = res.ok ? null : await res.json().catch(() => null)
+        return body?.message || 'That didn\'t save. Try again.'
+      }
+      setSuggestions(prev => prev.map(s => s.id === id ? { ...s, ...rows[0] } : s))
+      return null
+    } catch {
+      return 'That didn\'t save. Try again.'
+    }
+  }
+  const [approving, setApproving] = useState(null) // suggestion id picking a priority
 
   const preview = (text) => `${String(text || '').slice(0, 50)}${String(text || '').length > 50 ? '...' : ''}`
 
@@ -297,43 +394,6 @@ function SuggestionsView() {
       <h2 className="text-xl font-semibold text-gray-700 text-center">
         What would make this app better?
       </h2>
-      <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 text-sm text-blue-700">
-        <p className="font-semibold mb-1">💡 Having trouble explaining your idea?</p>
-        <p className="text-blue-600">
-          If your feature idea is complex or hard to put into words, try pasting
-          {' '}<a
-            href="https://chatgpt.com"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="underline font-medium hover:text-blue-800"
-          >this prompt into ChatGPT</a>{' '}
-          and it will ask you questions to help you write a clear, detailed suggestion:
-        </p>
-        <details className="mt-2">
-          <summary className="cursor-pointer font-medium text-blue-700 hover:text-blue-900">
-            Click to see the prompt to copy
-          </summary>
-          <div className="mt-2 bg-white border border-blue-100 rounded-lg p-3 text-xs text-gray-700 whitespace-pre-wrap select-all">
-{`I have an idea for a feature I want added to my team's app, but I'm having trouble explaining it clearly. I need your help turning my idea into a detailed, well-written feature request.
-
-Please ask me questions one at a time to understand my idea. Keep going until you have enough detail. Here are some things to ask about:
-
-1. What is the feature? (Get me to describe the basic idea)
-2. What problem does it solve? (Why do I want this?)
-3. Who would use it? (Just me, my whole team, leads only, etc.)
-4. How should it look/work? (Where in the app, what buttons, what happens when you click them)
-5. Are there any edge cases? (What if someone does X, what should happen?)
-6. Any examples of something similar? (Other apps that do this)
-
-After you've asked enough questions, write me a final polished feature suggestion that I can copy and paste directly into the suggestion box. Make it clear, specific, and easy for a developer to understand. Format it like:
-
-**Feature:** [Name]
-**Problem:** [What it solves]
-**How it works:** [Step by step description]
-**Details:** [Any extra info]`}
-          </div>
-        </details>
-      </div>
       <textarea
         value={newSuggestion}
         onChange={(e) => setNewSuggestion(e.target.value)}
@@ -376,6 +436,7 @@ After you've asked enough questions, write me a final polished feature suggestio
             {/* Submit form for reviewers too */}
             {submitForm}
             {loadError && <p className="text-sm text-red-500 text-center">{loadError}</p>}
+            <CopySuggestions list={suggestions} />
 
             <PlansPanel plans={plans} suggestions={suggestions} canApprove={canApprove} act={act} formatDate={formatDate} />
 
@@ -387,7 +448,7 @@ After you've asked enough questions, write me a final polished feature suggestio
               // "not approved and not denied" so a new status can never
               // silently disappear again.
               { key: 'pending', label: 'Pending', color: 'bg-amber-200', items: suggestions.filter(s => s.status !== 'approved' && s.status !== 'denied') },
-              { key: 'approved', label: 'Approved', color: 'bg-green-200', items: suggestions.filter(s => s.status === 'approved') },
+              { key: 'approved', label: 'Approved', color: 'bg-green-200', items: suggestions.filter(s => s.status === 'approved').sort(byPriority) },
               { key: 'denied', label: 'Denied', color: 'bg-red-200', items: suggestions.filter(s => s.status === 'denied') },
             ].map(section => (
               <div key={section.key} className="flex flex-col">
@@ -409,9 +470,10 @@ After you've asked enough questions, write me a final polished feature suggestio
                           {s.team_number && (
                             <span className="text-[11px] px-2 py-0.5 rounded-full bg-brand-blue/30 text-gray-600 font-medium">Team {s.team_number}</span>
                           )}
-                          <span className="text-xs text-gray-400">{formatDate(s.created_at)}</span>
+                          <span className="text-xs text-gray-400">{formatDate(s.created_at)}{s.edited_at ? ' · edited' : ''}</span>
+                          <PriorityBadge p={s.priority} />
                         </div>
-                        <p className="text-sm text-gray-700 whitespace-pre-wrap break-words">{s.text}</p>
+                        <SuggestionText s={s} canEdit onSave={(text) => saveFields(s.id, { text })} />
                         {replyOpen === s.id ? (
                           <div className="mt-2 space-y-2">
                             <textarea
@@ -457,11 +519,37 @@ After you've asked enough questions, write me a final polished feature suggestio
                           </div>
                         ))}
                         {planError && s.status === 'approved' && !plans[s.id] && <p className="mt-1 text-[11px] text-red-500">{planError}</p>}
+                        {s.status === 'approved' && (
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <label className="flex items-center gap-1.5 text-xs text-gray-600">
+                              Priority
+                              <select value={s.priority ?? ''} aria-label="Priority"
+                                onChange={async (e) => { const err = await saveFields(s.id, { priority: e.target.value ? Number(e.target.value) : null }); if (err) setSubmitError(err) }}
+                                className="px-1.5 py-0.5 rounded border border-gray-300 text-xs bg-white">
+                                <option value="">None</option>
+                                {PRIORITIES.map(p => <option key={p} value={p}>{p}{p === 1 ? ' (most important)' : ''}</option>)}
+                              </select>
+                            </label>
+                          </div>
+                        )}
+                        {approving === s.id && (
+                          <div className="mt-3 rounded-lg bg-green-50 border border-green-200 p-2" role="group" aria-label="Choose a priority">
+                            <p className="text-xs text-green-800 mb-1.5">Approve with priority (1 is the most important):</p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {PRIORITIES.map(p => (
+                                <button key={p} type="button" onClick={() => { setApproving(null); handleSetStatus(s.id, 'approved', p) }}
+                                  aria-label={`Approve with priority ${p}`}
+                                  className="w-9 h-9 rounded-lg bg-white border border-green-300 hover:bg-green-100 text-sm font-semibold text-green-800">{p}</button>
+                              ))}
+                              <button type="button" onClick={() => setApproving(null)} className="px-3 h-9 rounded-lg text-xs text-gray-500 hover:bg-gray-100">Cancel</button>
+                            </div>
+                          </div>
+                        )}
                         <div className="flex items-center gap-2 mt-3">
-                          {(!s.status || s.status === 'pending') && (
+                          {(!s.status || s.status === 'pending') && approving !== s.id && (
                             <>
                               <button
-                                onClick={() => handleSetStatus(s.id, 'approved')}
+                                onClick={() => setApproving(s.id)}
                                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-green-50 hover:bg-green-100 transition-colors text-green-600 text-xs font-medium"
                               >
                                 <Check size={14} />
@@ -516,7 +604,10 @@ After you've asked enough questions, write me a final polished feature suggestio
 
             {suggestions.length > 0 && (
               <div className="space-y-3">
-                <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wide">Your Suggestions</h3>
+                <div className="flex items-center gap-2">
+                  <h3 className="flex-1 text-sm font-semibold text-gray-500 uppercase tracking-wide">Your Suggestions</h3>
+                  <CopySuggestions list={suggestions} />
+                </div>
                 {suggestions.map((s) => (
                   <div key={s.id} className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
                     <div className="flex items-center gap-2">
@@ -525,9 +616,10 @@ After you've asked enough questions, write me a final polished feature suggestio
                       </span>
                       {/* Where an approved idea is on its way into the app. */}
                       {s.status === 'approved' && <PlanBadge plan={plans[s.id]} />}
-                      <span className="text-xs text-gray-400">{s.created_at ? formatDate(s.created_at) : 'Just now'}</span>
+                      <span className="text-xs text-gray-400">{s.created_at ? formatDate(s.created_at) : 'Just now'}{s.edited_at ? ' · edited' : ''}</span>
+                      <PriorityBadge p={s.priority} />
                     </div>
-                    <p className="text-sm text-gray-700 whitespace-pre-wrap break-words mt-1">{s.text}</p>
+                    <SuggestionText s={s} canEdit={s.status !== 'denied'} onSave={(text) => saveFields(s.id, { text })} />
                     <ReplyBubble s={s} formatDate={formatDate} />
                   </div>
                 ))}

@@ -33,6 +33,7 @@ import { NOTIFICATIONS, guardNotifications } from './notificationsRule.js'
 import { teamScoped, callerScope, mayReach, teamWriteRefusal, movesTeam } from './teamScope.js'
 import { guardSuggestionReview } from './suggestionReview.js'
 import { PLAN_TABLE, guardPlans } from './planRules.js'
+import { guardSuggestions } from './suggestionRules.js'
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 
@@ -85,6 +86,7 @@ export async function handleRest(method, path, query, body, req, claims) {
   if (POLL_TABLES.includes(table)) return handlePolls(method, table, query, body, req, claims)
   if (table === ANNOUNCEMENT_TABLE) return handleAnnouncements(method, table, query, body, req, claims)
   const trashAnswer = table === 'tasks' && await guardTasks(method, query, body, req, claims); if (trashAnswer) return trashAnswer
+  const refusedSuggestion = table === 'suggestions' && await guardSuggestions(method, query, body, req, claims); if (refusedSuggestion) return refusedSuggestion
 
   const prefer = String(req.headers.prefer || '')
   const accept = String(req.headers.accept || '')
