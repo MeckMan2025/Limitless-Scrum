@@ -27,6 +27,7 @@ import { guardTeamDocs } from './teamDocs.js'
 import { POLL_TABLES, handlePolls } from './pollRules.js'
 import { ANNOUNCEMENT_TABLE, handleAnnouncements } from './announcementRules.js'
 import { teamScoped, callerScope, mayReach, teamWriteRefusal, movesTeam } from './teamScope.js'
+import { guardSuggestionReview } from './suggestionReview.js'
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 
@@ -71,6 +72,7 @@ export async function handleRest(method, path, query, body, req, claims) {
   const refusedInvite = table === 'approved_emails' && await guardInvites(method, query, body, req, claims); if (refusedInvite) return refusedInvite
   const attendanceRefusal = await attendanceWriteRefusal(method, table, claims); if (attendanceRefusal) return attendanceRefusal
   const refusedTeamAccount = table === 'team_accounts' && await guardTeamAccounts(method, query, body, req, claims); if (refusedTeamAccount) return refusedTeamAccount
+  const refusedReview = table === 'suggestions' && await guardSuggestionReview(method, query, body, req, claims); if (refusedReview) return refusedReview
   const teamDocAnswer = table === 'scouting_schedule' && await guardTeamDocs(method, query, body, req, claims); if (teamDocAnswer) return teamDocAnswer
   if (POLL_TABLES.includes(table)) return handlePolls(method, table, query, body, req, claims)
   if (table === ANNOUNCEMENT_TABLE) return handleAnnouncements(method, table, query, body, req, claims)
