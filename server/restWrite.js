@@ -7,6 +7,7 @@
 // past the rules.
 
 import { looseEq } from '../src/lib/restQuery.js'
+import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 
 // Columns that were UNIQUE in the Supabase schema, where the app relies on it.
 // Compared without regard to case or surrounding spaces, and an email is
@@ -39,9 +40,24 @@ export const conflictColumns = (query) => (query.get('on_conflict') || 'id').spl
 const sameText = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase()
 const sameValue = (table, col, a, b) => ((UNIQUE[table] || []).includes(col) ? sameText(a, b) : looseEq(a, b))
 
+// The column naming the team that owns a row, where upserts match on it. The
+// app leaves it out for the home team (src/lib/teamScope.js stampTeam), so a
+// home row has none: here a missing, blank or 9082 team all mean home, the
+// way the database's NULL-safe unique index did. Without this every home save
+// of a notice added another copy instead of changing the one there.
+// (considered_teams.team_number is the team being considered, not the owner.)
+const OWNER_TEAM = { absence_notices: 'team_number', standing_notices: 'team_number', considered_teams: 'owner_team' }
+const homeKey = (t) => {
+  const s = String(t ?? '').trim()
+  return s === '' || s === HOME_TEAM_NUMBER ? '' : s
+}
+
 // The index in `rows` of the row an upsert of `row` lands on, or -1.
 export function upsertTarget(table, rows, row, cols) {
-  return rows.findIndex((x) => cols.every((c) => row?.[c] !== undefined && sameValue(table, c, x[c], row[c])))
+  const owner = OWNER_TEAM[table]
+  return rows.findIndex((x) => cols.every((c) => (c === owner
+    ? homeKey(x[c]) === homeKey(row?.[c])
+    : row?.[c] !== undefined && sameValue(table, c, x[c], row[c]))))
 }
 
 // Does inserting `row` clash with a stored row (same id, or a UNIQUE column)?
