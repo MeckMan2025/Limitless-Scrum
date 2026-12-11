@@ -22,7 +22,9 @@ before(async () => {
     P[k] = await h.signup(`${k}@example.org`, roles)
     assert.equal((await as(k)('POST', '/profiles', { body: { id: P[k].id, display_name: name } })).status, 201)
   }
-  assert.equal((await as('lead')('POST', '/approved_emails', { body: { email: 'vic@example.org', role: 'teammate', team_number: '1234' } })).status, 201)
+  // The visitor leads their own team: the strongest visitor, and one who may
+  // delete tasks for good where only leads can (the 1.7 Trash).
+  assert.equal((await as('lead')('POST', '/approved_emails', { body: { email: 'vic@example.org', role: 'Team Lead', team_number: '1234' } })).status, 201)
   const s = await h.api('POST', '/auth/v1/signup', { body: { email: 'vic@example.org', password: 'test-password-1' } })
   P.vic = { token: s.body.access_token, id: s.body.user.id }
   assert.equal((await as('vic')('POST', '/profiles', { body: { id: P.vic.id, display_name: 'Vic Visitor' } })).status, 201)
@@ -54,7 +56,7 @@ for (const [table, col] of Object.entries(TABLES)) {
     const patched = await as('ben')('PATCH', `/${table}?id=eq.${table}-h1`, { body: { title: 'edited at home' } })
     assert.equal(patched.body[0]?.title, 'edited at home')
     assert.equal(patched.body[0][col], null, 'a home row keeps its blank team')
-    assert.deepEqual((await as('ben')('DELETE', `/${table}?id=eq.${table}-h2`)).body.map((x) => x.id), [`${table}-h2`])
+    assert.deepEqual((await as('lead')('DELETE', `/${table}?id=eq.${table}-h2`)).body.map((x) => x.id), [`${table}-h2`])
   })
 
   test(`${table}: a visitor's own rows are theirs; nobody moves rows between teams`, async () => {
