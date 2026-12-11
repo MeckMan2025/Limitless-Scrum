@@ -34,6 +34,7 @@ import { teamScoped, callerScope, mayReach, shapeRow, matchRows, teamWriteRefusa
 import { guardSuggestionReview } from './suggestionReview.js'
 import { guardSuggestions } from './suggestionRules.js'
 import { PLAN_TABLE, guardPlans } from './planRules.js'
+import { guardSuggestions } from './suggestionRules.js'
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 

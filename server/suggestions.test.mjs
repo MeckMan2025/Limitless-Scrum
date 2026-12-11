@@ -4,6 +4,7 @@
 //   npm run test:server:db
 
 import { test, before, after } from 'node:test'
+import pg from 'pg'
 import assert from 'node:assert/strict'
 import { start } from './test-harness.mjs'
 
@@ -108,4 +109,26 @@ test('a filter reaching someone else\'s suggestion refuses the whole edit', asyn
   assert.equal(r.status, 403)
   assert.equal((await row(mine.id)).text, 'Mine A')
   assert.equal((await row(theirs.id)).text, 'Theirs B')
+})
+
+test('a suggestion sent as the page sends it (no status) starts pending, and the Ideas panel lists it and older ones with none', async () => {
+  // SuggestionsView posts { id, author, text, team_number } with no status.
+  const s = await suggest('ana', 'Bring spare bumpers')
+  assert.equal(s.status, 'pending')
+  assert.equal((await row(s.id)).status, 'pending')
+  // A row from before, stored with no status, still counts as waiting.
+  const old = `s-old-${Date.now()}`
+  const db = new pg.Client({ host: '127.0.0.1', port: Number(h.env.PGPORT), user: 'scrum', database: 'postgres' })
+  await db.connect()
+  await db.query('insert into scrum.rows (tbl, id, data) values ($1, $2, $3)', ['suggestions', old, { id: old, author: P.ana.name, text: 'From before', created_at: new Date().toISOString() }])
+  await db.end()
+  // The Ideas panel's own query (useIdeasPanel.jsx), as the Co-Founder.
+  const panel = (await h.rest(P.cof.token, 'GET', `${T}?team_number=is.null&or=(status.is.null,status.eq.pending)&order=created_at.desc&limit=20&select=id,author,text,created_at`)).body
+  const ids = panel.map((x) => x.id)
+  assert.ok(ids.includes(s.id), 'the new one')
+  assert.ok(ids.includes(old), 'the one with no status')
+  // Reviewed from the bell: it leaves the panel.
+  assert.equal((await patch('cof', s.id, { status: 'approved' })).status, 200)
+  const after = (await h.rest(P.cof.token, 'GET', `${T}?team_number=is.null&or=(status.is.null,status.eq.pending)&select=id`)).body.map((x) => x.id)
+  assert.ok(!after.includes(s.id))
 })

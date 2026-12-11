@@ -439,3 +439,43 @@ test('tasks: done_signoffs can\'t be forged and no upsert completes a task', asy
   assert.equal((await h.rest(P.rec.token, 'PATCH', `/tasks?id=eq.${t.id}&title=eq.Edge%20sign-off`, { body: { status: 'completed' } })).status, 400)
   assert.equal((await taskRow(t.id)).status, 'done')
 })
+
+// ---- suggestions (suggestionRules.js) --------------------------------------------------
+
+test('suggestions: no Prefer variant, on_conflict or forged field gives a member priority, authorship or another\'s text', async () => {
+  const mine = (await post(P.member2, '/suggestions', { id: 'edge-s-mia', author: P.member2.name, text: 'Mia idea', author_id: P.lead.id })).body[0]
+  assert.equal(mine.author_id, P.member2.id, 'author_id from the sign-in, not the body')
+  const theirs = (await post(P.member, '/suggestions', { id: 'edge-s-mo', author: P.member.name, text: 'Mo idea' })).body[0]
+  // A priority on a new one, however Prefer is dressed up.
+  for (const prefer of ['return=representation', MERGE, `${MERGE},x-ignore-duplicates`, 'return=representation,x-ignore-duplicates']) {
+    const r = await post(P.member2, '/suggestions', { id: `edge-s-p-${prefer.length}`, author: P.member2.name, text: 'Me first', priority: 1 }, prefer)
+    assert.equal(r.status, 403, prefer)
+  }
+  // Upserts onto Mo's, by id or by another column: no text, no priority, no author change.
+  for (const [why, path, body] of [
+    ['on id', '/suggestions', { id: theirs.id, text: 'Hijacked' }],
+    ['on text', '/suggestions?on_conflict=text', { text: 'Mo idea', priority: 1 }],
+    ['on author', '/suggestions?on_conflict=author', { author: P.member.name, text: 'Hijacked' }],
+    ['author_id and edit stamps', '/suggestions', { id: theirs.id, author_id: P.member2.id, edited_by: 'Mo Member', edited_at: '2020-01-01' }],
+  ]) {
+    for (const prefer of [MERGE, `${MERGE},x-ignore-duplicates`]) {
+      const r = await post(P.member2, path, body, prefer)
+      assert.ok([403, 409].includes(r.status) || r.status === 201, `${why} ${prefer}: ${r.status}`)
+    }
+  }
+  const after = (await h.rest(P.lead.token, 'GET', `/suggestions?id=eq.${theirs.id}`)).body[0]
+  assert.equal(after.text, 'Mo idea')
+  assert.equal(after.priority ?? null, null)
+  assert.equal(after.author_id, P.member.id)
+  assert.equal(after.edited_at, undefined)
+  // PATCH: forged stamps are dropped; a member's priority is refused, also through or=().
+  assert.equal((await h.rest(P.member2.token, 'PATCH', `/suggestions?id=eq.${mine.id}`, { body: { author_id: P.lead.id, edited_by: 'Pat Lead', edited_at: '2020-01-01' } })).status, 200)
+  const m2 = (await h.rest(P.lead.token, 'GET', `/suggestions?id=eq.${mine.id}`)).body[0]
+  assert.equal(m2.author_id, P.member2.id)
+  assert.equal(m2.edited_by, undefined)
+  assert.equal((await h.rest(P.member2.token, 'PATCH', `/suggestions?or=(id.eq.${mine.id})`, { body: { priority: 2 } })).status, 403)
+  assert.equal((await h.rest(P.member2.token, 'PATCH', `/suggestions?id=in.(${mine.id},${theirs.id})`, { body: { text: 'Both' } })).status, 403)
+  // A lead who is not an approver (Project Manager) sets no priority either; the Co-Founder does.
+  assert.equal((await h.rest(P.pm.token, 'PATCH', `/suggestions?id=eq.${mine.id}`, { body: { priority: 2 } })).status, 403)
+  assert.equal((await h.rest(P.lead.token, 'PATCH', `/suggestions?id=eq.${mine.id}`, { body: { status: 'approved', priority: 2 } })).status, 200)
+})

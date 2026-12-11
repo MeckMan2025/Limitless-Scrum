@@ -85,6 +85,81 @@ function CopySuggestions({ list }) {
   )
 }
 import { usePlans, PlanBadge, PlansPanel } from './SuggestionPlans'
+import { suggestionsText, byPriority } from '../lib/suggestionCopy'
+
+const PRIORITIES = [1, 2, 3, 4, 5]
+
+// Priority 1 is the most important. Set by an approver; shown to everyone who sees the card.
+function PriorityBadge({ p }) {
+  if (!p) return null
+  return <span className="text-[11px] px-2 py-0.5 rounded-full bg-brand-black text-brand-yellow font-semibold" title="Priority: 1 is the most important">P{p}</span>
+}
+
+// The text of a suggestion, editable in place by whoever may (the server checks).
+function SuggestionText({ s, canEdit, onSave }) {
+  const [editing, setEditing] = useState(false)
+  const [text, setText] = useState(s.text || '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  if (!editing) {
+    return (
+      <>
+        <p className="text-sm text-gray-700 whitespace-pre-wrap break-words mt-1">{s.text}</p>
+        {canEdit && (
+          <button type="button" onClick={() => { setText(s.text || ''); setError(''); setEditing(true) }}
+            className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-gray-700">
+            <Pencil size={12} /> Edit
+          </button>
+        )}
+      </>
+    )
+  }
+  const save = async () => {
+    if (!text.trim() || saving) return
+    setSaving(true); setError('')
+    const err = await onSave(text.trim())
+    setSaving(false)
+    if (err) setError(err); else setEditing(false)
+  }
+  return (
+    <div className="mt-1 space-y-2">
+      <textarea value={text} onChange={e => setText(e.target.value)} rows={3} maxLength={5000} aria-label="Edit suggestion" autoFocus
+        className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-brand-yellow focus:border-transparent resize-none text-sm" />
+      {error && <p className="text-xs text-red-500">{error}</p>}
+      <div className="flex gap-2">
+        <button type="button" onClick={save} disabled={!text.trim() || saving}
+          className="px-3 py-1.5 rounded-lg bg-brand-yellow hover:bg-brand-yellow-dark disabled:opacity-40 text-gray-700 text-xs font-semibold">
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+        <button type="button" onClick={() => setEditing(false)} className="px-3 py-1.5 rounded-lg bg-gray-50 hover:bg-gray-100 text-gray-500 text-xs font-medium">Cancel</button>
+      </div>
+    </div>
+  )
+}
+
+// One suggestion per line, with its replies and priority, to the clipboard.
+function CopySuggestions({ list }) {
+  const [done, setDone] = useState('')
+  if (!list.length) return null
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(suggestionsText(list))
+      setDone(`Copied ${list.length} ${list.length === 1 ? 'suggestion' : 'suggestions'}`)
+    } catch {
+      setDone("Couldn't copy. Your browser may not allow it here.")
+    }
+    setTimeout(() => setDone(''), 4000)
+  }
+  return (
+    <div className="flex items-center justify-end gap-2">
+      {done && <span className="text-xs text-gray-500" role="status">{done}</span>}
+      <button type="button" onClick={copy}
+        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 text-xs font-medium">
+        <Copy size={13} /> Copy suggestions
+      </button>
+    </div>
+  )
+}
 
 const STATUS_STYLES = {
   pending: 'bg-yellow-100 text-yellow-700',
@@ -545,6 +620,32 @@ function SuggestionsView() {
                           </div>
                         ))}
                         {planError && s.status === 'approved' && !plans[s.id] && <p className="mt-1 text-[11px] text-red-500">{planError}</p>}
+                        {s.status === 'approved' && (
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <label className="flex items-center gap-1.5 text-xs text-gray-600">
+                              Priority
+                              <select value={s.priority ?? ''} aria-label="Priority"
+                                onChange={async (e) => { const err = await saveFields(s.id, { priority: e.target.value ? Number(e.target.value) : null }); if (err) setSubmitError(err) }}
+                                className="px-1.5 py-0.5 rounded border border-gray-300 text-xs bg-white">
+                                <option value="">None</option>
+                                {PRIORITIES.map(p => <option key={p} value={p}>{p}{p === 1 ? ' (most important)' : ''}</option>)}
+                              </select>
+                            </label>
+                          </div>
+                        )}
+                        {approving === s.id && (
+                          <div className="mt-3 rounded-lg bg-green-50 border border-green-200 p-2" role="group" aria-label="Choose a priority">
+                            <p className="text-xs text-green-800 mb-1.5">Approve with priority (1 is the most important):</p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {PRIORITIES.map(p => (
+                                <button key={p} type="button" onClick={() => { setApproving(null); handleSetStatus(s.id, 'approved', p) }}
+                                  aria-label={`Approve with priority ${p}`}
+                                  className="w-9 h-9 rounded-lg bg-white border border-green-300 hover:bg-green-100 text-sm font-semibold text-green-800">{p}</button>
+                              ))}
+                              <button type="button" onClick={() => setApproving(null)} className="px-3 h-9 rounded-lg text-xs text-gray-500 hover:bg-gray-100">Cancel</button>
+                            </div>
+                          </div>
+                        )}
                         <div className="flex items-center gap-2 mt-3">
                           {(!s.status || s.status === 'pending') && approving !== s.id && (
                             <>
