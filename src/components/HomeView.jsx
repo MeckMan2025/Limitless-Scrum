@@ -415,7 +415,7 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
               Home Page
             </h1>
             <p className="text-sm text-gray-300">
-              Welcome back{username ? `, ${username}` : ''}! <span title="Season kickoff">🐝</span>
+              Welcome back{username ? `, ${username}` : ''}!
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -425,7 +425,7 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
       </header>
 
       <main
-        className="flex-1 p-4 overflow-y-auto space-y-4"
+        className="flex-1 p-4 overflow-y-auto flex flex-col gap-4"
         style={backgroundStyle(background, theme)}
       >
         {editing && <BackgroundEditor background={background} onDone={() => setEditing(false)} />}
@@ -433,11 +433,16 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
         {/* What you haven't read yet, spelled out (not just a number on the bell). */}
         {features.notifications && !editing && !isGuest && <HomeNotifications />}
 
-        {/* Announcements from the leads, for everyone or for your position. */}
-        {features.announcements && !editing && <AnnouncementsCard />}
+        {/* Announcements and polls: side by side on a wide screen, stacked on a
+            phone. Either card may draw nothing; then the other takes the row,
+            and with neither the row is hidden (empty:) and takes no gap. */}
+        <div className="flex flex-col lg:flex-row lg:items-start gap-4 lg:[&>*]:flex-1 [&>*]:min-w-0 empty:hidden">
+          {/* Announcements from the leads, for everyone or for your position. */}
+          {features.announcements && !editing && <AnnouncementsCard />}
 
-        {/* Polls: a feature switch of their own (on unless a lead turns it off). */}
-        {features.polls && !editing && <PollsCard />}
+          {/* Polls: a feature switch of their own (on unless a lead turns it off). */}
+          {features.polls && !editing && <PollsCard />}
+        </div>
 
         {/* Mini Week Calendar */}
 
