@@ -5,7 +5,7 @@ import { Pencil, Check as CheckIcon, Trash2, ArrowLeft, CalendarX, Clock, Check,
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { defaultDurationForDate, defaultStartForDate, WEEKDAY_NAMES, weekdayOf, loadStandingNotices } from '../lib/attendanceTiming'
-import { alertLeadsOfLateNotice } from '../lib/lateNoticeAlert'
+import { notify } from '../lib/notify'
 import { shownOnCalendar } from '../lib/calendarShown'
 
 const REST_URL = import.meta.env.VITE_SUPABASE_URL
@@ -239,15 +239,8 @@ export default function AbsenceNotice({ onBack, embedded = false }) {
       // Only once it's actually stored, and only when it's late — an in-time
       // notice is seen when attendance is taken, which is soon enough.
       if (!inTime) {
-        alertLeadsOfLateNotice({
-          actor: username,
-          date,
-          hoursBefore: hoursAhead,
-          outAll,
-          reason: reason.trim(),
-          arriveAt,
-          leaveAt,
-        })
+        // The leads hear it: the server reads the notice as saved (server/notify.js).
+        notify('late_notice', date)
       }
       setDone({ date, inTime, outAll })
       setReason('')

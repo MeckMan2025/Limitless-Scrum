@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
 import { restHeaders, ensureUserToken, AUTH_STORAGE_KEY } from '../lib/restHeaders'
-import { notifyLeadOfCoLeadAction } from '../lib/coLeadNotice'
 import { fetchMyTasks } from '../lib/taskTeams'
 import { likeLiteral } from '../lib/pgrstValue'
 import { User, ChevronDown, AlertTriangle, CheckCircle, Clock, Lock, XCircle, Wrench, Shield, MessageCircle, Camera } from 'lucide-react'
@@ -14,7 +13,6 @@ import { inviteRoles } from '../lib/inviteRoles'
 import NotificationBell from './NotificationBell'
 import { taskLabel } from '../lib/taskProject'
 import { getSideStyle, getSideLabel, getSides, SIDE_HEX, SIDE_LABEL } from '../utils/sideColors'
-import { notify } from '../lib/notify'
 import { presencePct } from '../lib/attendanceTiming'
 import { PICKER_ROLES, roleLabel } from '../data/orgRoles'
 
@@ -220,14 +218,8 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
       if (!res.ok) throw new Error(await res.text() || res.statusText)
       const rows = await res.json()
       if (!rows || rows.length === 0) throw new Error('Update did not affect any rows')
-      // Changing someone's roles is lead business; if a co-lead did it, the
-      // lead they share the job with hears about it.
-      notifyLeadOfCoLeadAction({
-        actor: username, tags: functionTags, type: 'role_request',
-        detail: `${wasAdded ? 'gave' : 'removed'} ${roleName}${viewedProfile?.display_name ? ` \u2014 ${viewedProfile.display_name}` : ''}`,
-      })
-      // Tell them: the server reads their roles as saved and writes it (lib/notify.js).
-      notify('role_change', viewingProfileId, { role: roleName })
+      // They, and (if a co-lead did it) the lead that co-lead shares the job
+      // with, are told by the server from the change as saved (server/notify.js).
     } catch (err) {
       // Rollback
       setViewedProfile(prev => ({ ...prev, function_tags: current }))

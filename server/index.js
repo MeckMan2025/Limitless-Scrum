@@ -19,6 +19,7 @@
 //   node server/index.js                 run it (PG* variables say which database)
 //   node server/cli.js approve <email>   invite someone (the first account, mostly)
 
+import { startScheduler } from './scheduled.js'
 import http from 'node:http'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -193,6 +194,8 @@ const purge = () => purgeTrash().then((n) => { if (n) console.log(`Trash: remove
 await purge()
 setInterval(purge, 3 * 60 * 60 * 1000).unref()
 server.listen(PORT, LISTEN_HOST, () => console.log(`Limitless Scrum on :${PORT}${BASE}/`))
+// Calendar reminders, every minute (scheduled.js).
+startScheduler()
 
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, () => {

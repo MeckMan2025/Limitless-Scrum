@@ -14,6 +14,7 @@ import { accountRoles } from '../src/lib/inviteRoles.js'
 import { newUnknownRoles, unknownMessage } from '../src/lib/roleCatalog.js'
 import { handlePlanAction, isApproverAccountOrEmail } from './planRules.js'
 import { handleNotify } from './notify.js'
+import { fireDue } from './scheduled.js'
 
 // Must match ACCOUNT_ADMIN_TAGS in src/hooks/usePermissions.js.
 export const ADMIN_TAGS = [
@@ -209,6 +210,9 @@ export async function handleFunction(method, name, body, claims) {
   // Notifications are made by the server from the event they are about (notify.js).
   if (name === 'notify') return handleNotify(body, claims)
 
-  if (name === 'send-push' || name === 'process-scheduled') return { status: 200, body: { ok: true, sent: 0 } }
+  if (name === 'send-push') return { status: 200, body: { ok: true, sent: 0 } }
+  // The server fires these itself every minute (scheduled.js); a poke only
+  // fires what is already due, early.
+  if (name === 'process-scheduled') return { status: 200, body: { ok: true, sent: await fireDue() } }
   return fail(404, `No function named ${name}`)
 }

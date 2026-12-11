@@ -1,33 +1,32 @@
 // Notifications are made here, by the server, never written by a browser.
 //
-//   POST /functions/v1/notify  { kind, ref, to?, role? }
-//
-// The browser says WHAT happened (a kind, and the id of the row it happened
-// to); the server reads that row and decides the rest:
-//   - who hears about it: from the row itself (a task's assignees and lead,
-//     its team). `to` can only narrow that list, e.g. to the assignees just
-//     added; a name not on the row is refused;
-//   - what it says: built here from stored rows (the caller's name, the
-//     task's title), never text from the request;
-//   - who sent it, when, and for which team: stamped here.
-// The caller must be on the row's team and able to have made the change
-// (not a guest, a team login or another team's member); a role change needs
-// an admin over that person.
+// Two ways in:
+//   - a stored change (rest.js calls notifyStoredChanges after a write): task
+//     assignments and leads, role changes, a co-lead's changes. Made from the
+//     change itself, by whoever wrote it (see the end of this file);
+//   - POST /functions/v1/notify { kind, ref }: the browser says WHAT happened
+//     and the id of the row; the server reads that row and decides who hears,
+//     what it says (built from stored rows, never text from the request) and
+//     stamps who sent it. The caller must be the one the row says acted (its
+//     author, whoever asked, whoever decided), on its team; not a guest or a
+//     team's shared login. At most RATE_MAX calls a minute each.
 //
 // The same notification to the same person for the same thing is made once
-// within WINDOW_MS, so a replayed request adds nothing, while a real repeat
-// later (unassigned and assigned again, completed again) still tells them.
+// within WINDOW_MS (or the kind's own window), so a replay adds nothing.
 //
 // Push: rows are handed to pushRows() as they are written. Push isn't wired
 // on this server (send-push is a stub in functions.js); that is the one
 // place to wire it.
 
 import { randomUUID } from 'node:crypto'
+import { LEAD_TAGS } from '../src/lib/leadTags.js'
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { publish } from './realtime.js'
 import { authorizeAdmin, teamKey, isTeamLogin } from './functions.js'
 import { taskLabel } from '../src/lib/taskProject.js'
 import { roleLabel } from '../src/data/orgRoles.js'
+import { getSession } from '../src/lib/matrixSession.js'
+import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 
 export const WINDOW_MS = 10 * 60 * 1000
 const TABLE = 'notifications'
@@ -50,29 +49,14 @@ async function actor(claims, all) {
   const me = all.find((p) => String(p.id) === String(claims.sub))
   if (!me) return { refuse: fail(403, 'Make your profile first') }
   if (isGuest(me)) return { refuse: fail(403, "Guests can't send notifications") }
-  return { me, team: teamKey(me.team_number), teamLogin: isTeamLogin(tagsOf(me), claims.email) }
+  if (isTeamLogin(tagsOf(me), claims.email)) return { refuse: fail(403, "A team's shared login can't send notifications") }
+  return { me, team: teamKey(me.team_number) }
 }
 
 // People on `team` with one of these names (display names are unique per team).
 const byNames = (all, team, names) => {
   const want = new Set(names.map(lower).filter(Boolean))
   return all.filter((p) => teamKey(p.team_number) === team && want.has(lower(p.display_name)))
-}
-
-// Narrow the row's own recipients to `to`, if given; a name not among them is refused.
-function narrow(names, to) {
-  if (to == null) return { names }
-  const asked = (Array.isArray(to) ? to : [to]).map(String)
-  const mine = new Set(names.map(lower))
-  if (asked.some((n) => !mine.has(lower(n)))) return { refuse: fail(403, "That person isn't on it") }
-  return { names: asked }
-}
-
-async function taskFor(ref, who) {
-  const task = (await readTable(pool, 'tasks')).find((t) => String(t.id) === String(ref))
-  if (!task) return { refuse: fail(404, 'No such task') }
-  if (teamKey(task.owner_team) !== who.team) return { refuse: fail(403, "That task isn't your team's") }
-  return { task }
 }
 
 // ---- stage 2: suggestions, requests, announcements ----------------------------
@@ -88,12 +72,13 @@ async function suggestionFor(ref) {
   const s = (await readTable(pool, 'suggestions')).find((x) => String(x.id) === String(ref))
   return s ? { s } : { refuse: fail(404, 'No such suggestion') }
 }
+// The Co-Founders who can see a suggestion: ours, and its own team's.
+const reviewersFor = (all, s) => all.filter((p) => hasTag(p, [REVIEWER_TAG])
+  && (teamKey(p.team_number) === null || teamKey(p.team_number) === teamKey(s.team_number)))
 // Whoever wrote it: by account id when it has one, else by name on its team.
 const authorOf = (all, s) => byId(all, s.author_id || s.user_id) || byNames(all, teamKey(s.team_number), [s.author])[0]
 
-// Requests: who reviews which kind (src/utils/requestRouting.js).
-const LEAD_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
-  'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
+// Requests: who reviews which kind. Any lead: the app's own list (leadTags.js).
 const FULL_LEADS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager']
 const reviews = (type, p) => (type === 'expense'
   ? hasTag(p, ['Finance', 'Business Lead', ...FULL_LEADS])
@@ -117,7 +102,7 @@ const STAGE2 = {
     if (authorOf(all, s)?.id !== who.me.id) return { refuse: fail(403, 'Only its author tells the reviewers') }
     const team = s.team_number ? ` (team ${s.team_number})` : ''
     return {
-      notes: all.filter((p) => hasTag(p, [REVIEWER_TAG])).map((p) => ({
+      notes: reviewersFor(all, s).map((p) => ({
         to: p, type: 'suggestion', title: '💡 New suggestion', body: `${s.author}${team}: "${clip(s.text, 90)}"`, key: `suggestion_new:${s.id}`,
       })),
       who,
@@ -252,89 +237,112 @@ const STAGE2 = {
   },
 }
 
-// Each kind: (input, claims, people) -> { notes: [{ to, type, title, body, data?, key }] } or { refuse }.
-const KINDS = {
-  async task_assigned({ ref, to }, claims, all) {
+// ---- stage 3: co-leads, late notices, decisions, ideas --------------
+
+// Each co-lead tag, and the lead whose job it shares (src/lib/coLeadNotice.js).
+const CO_LEAD_PAIRS = {
+  'Co-Project Manager': 'Project Manager', 'Co-Business Lead': 'Business Lead',
+  'Co-Technical Lead': 'Technical Lead', 'Co-Programming Lead': 'Programming Lead',
+  'Co-Presentation Lead': 'Presentation Lead',
+}
+// What a co-lead made, by the table it was stored in, and what to call it.
+const CO_LEAD_MADE = {
+  tasks: { did: 'created a task', name: (t) => taskLabel(t) },
+  boards: { did: 'made a new board', name: (b) => b.name },
+  calendar_events: { did: 'added a calendar event', name: (e) => e.name },
+}
+const rowTeam = (row) => teamKey(row?.owner_team ?? row?.team_number)
+// Leads to tell about a late absence notice.
+const LATE_TAGS = ['Co-Founder', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
+  'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead',
+  'Presentation Lead', 'Co-Presentation Lead']
+const prettyDay = (d) => {
+  const t = new Date(`${d}T00:00:00Z`)
+  return Number.isNaN(t.getTime()) ? String(d) : t.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' })
+}
+
+const STAGE3 = {
+  // A late absence notice (under 24 hours), as filed: ref is the meeting date.
+  async late_notice({ ref }, claims, all) {
     const who = await actor(claims, all); if (who.refuse) return who
-    const t = await taskFor(ref, who); if (t.refuse) return t
-    const { task } = t
-    const on = (task.assignees?.length ? task.assignees : [task.assignee]).filter((n) => n && n !== task.lead)
-    const n = narrow(on, to); if (n.refuse) return n
-    const label = taskLabel(task)
+    // Their latest notice for that day: filing again corrects the first.
+    const at = (x) => Date.parse(x.updated_at || x.created_at) || 0
+    const n = (await readTable(pool, 'absence_notices')).filter((x) => x.meeting_date === String(ref)
+      && lower(x.username) === lower(who.me.display_name) && teamKey(x.team_number) === who.team)
+      .sort((a, b) => at(b) - at(a))[0]
+    if (!n) return { refuse: fail(404, 'No notice of yours for that day') }
+    if (n.on_time !== false) return { refuse: fail(409, "That notice isn't late") }
+    const hrs = Math.max(0, Math.round((Number(n.hours_before) || 0) * 10) / 10)
+    const when = n.kind === 'out' ? 'out for the whole meeting' : `in ${n.arrive_at || '?'}–${n.leave_at || '?'}`
     return {
-      notes: byNames(all, who.team, n.names).map((p) => ({
-        to: p, type: 'task_assigned', title: 'Task Assigned', body: `${who.me.display_name} assigned you to "${label}"`, key: `task_assigned:${task.id}`,
+      notes: onTeam(all, who.team).filter((p) => hasTag(p, LATE_TAGS)).map((p) => ({
+        to: p, type: 'late_absence_notice', title: '⏰ Late absence notice',
+        body: `${who.me.display_name} filed ${hrs}h before ${prettyDay(n.meeting_date)} — under 24, so it counts absent. ${when}. Reason: "${clip(n.reason, 200)}"`,
+        key: `late_notice:${n.id}:${n.hours_before}:${n.kind}`,
       })),
       who,
     }
   },
 
-  async task_lead({ ref }, claims, all) {
+  // A decision matrix just opened for rating, by its host, to the people picked.
+  async decision_matrix({ ref }, claims, all) {
     const who = await actor(claims, all); if (who.refuse) return who
-    const t = await taskFor(ref, who); if (t.refuse) return t
-    const { task } = t
-    if (!task.lead) return { notes: [], who }
+    const m = (await readTable(pool, 'design_matrices')).find((x) => String(x.id) === String(ref))
+    if (!m) return { refuse: fail(404, 'No such decision') }
+    if (rowTeam(m) !== who.team) return { refuse: fail(403, "That decision isn't your team's") }
+    const session = getSession(m)
+    if (session?.status !== 'open') return { refuse: fail(409, "That decision isn't open for rating") }
+    if (lower(session.hostedBy) !== lower(who.me.display_name)) return { refuse: fail(403, 'Only its host asks for ratings') }
     return {
-      notes: byNames(all, who.team, [task.lead]).map((p) => ({
-        to: p, type: 'task_assigned', title: 'Task Lead', body: `${who.me.display_name} made you the lead of "${taskLabel(task)}"`, key: `task_lead:${task.id}`,
+      notes: byNames(all, who.team, session.participants || []).map((p) => ({
+        to: p, type: 'decision_matrix', title: '🗳️ Rate a decision',
+        body: `${who.me.display_name} needs your ratings on "${clip(m.title, 80)}"`, key: `decision_matrix:${m.id}:${session.hostedAt || ''}`,
       })),
       who,
     }
   },
 
-  // Everyone on the team, once the task really is completed. A team's shared
-  // login completing one tells nobody, as before.
-  async task_completed({ ref }, claims, all) {
+  // An idea from a "not built yet" box: stored as a suggestion "[Feature] text".
+  async idea({ ref }, claims, all) {
     const who = await actor(claims, all); if (who.refuse) return who
-    const t = await taskFor(ref, who); if (t.refuse) return t
-    const { task } = t
-    if (task.status !== 'completed') return { refuse: fail(409, "That task isn't completed") }
-    if (who.teamLogin) return { notes: [], who }
+    const f = await suggestionFor(ref); if (f.refuse) return f
+    const { s } = f
+    if (authorOf(all, s)?.id !== who.me.id) return { refuse: fail(403, 'Only its author tells the reviewers') }
+    const m = /^\[([^\]]{1,60})\]\s*([\s\S]*)$/.exec(String(s.text || ''))
+    if (!m) return { refuse: fail(409, "That isn't an idea") }
     return {
-      notes: all.filter((p) => teamKey(p.team_number) === who.team).map((p) => ({
-        to: p, type: 'task_completed', title: 'Task Completed', body: `${who.me.display_name} completed "${taskLabel(task)}"`,
-        key: `task_completed:${task.id}:${task.completed_at || task.completedAt || ''}`,
+      notes: reviewersFor(all, s).map((p) => ({
+        to: p, type: 'idea', title: `💡 Idea for ${m[1]}`, body: `${who.me.display_name}: ${clip(m[2], 200)}`, key: `idea:${s.id}`,
       })),
       who,
-    }
-  },
-
-  // A role given or taken away. Whether it was given or taken comes from the
-  // person's roles as they are now, not from the request; the person's open
-  // tabs re-read their profile when it arrives (UserContext).
-  async role_change({ ref, role }, claims, all) {
-    const admin = await authorizeAdmin(claims)
-    if (!admin) return { refuse: fail(403, 'Only leads can change roles') }
-    const target = all.find((p) => String(p.id) === String(ref))
-    if (!target) return { refuse: fail(404, 'No such person') }
-    if (admin.team && teamKey(target.team_number) !== admin.team) return { refuse: fail(403, "That person isn't on your team") }
-    if (!admin.team && teamKey(target.team_number) !== null) return { refuse: fail(403, "That person isn't on your team") }
-    const tag = String(role ?? '').trim()
-    if (!tag || tag.length > 60) return { refuse: fail(400, 'Which role?') }
-    const me = all.find((p) => String(p.id) === String(claims.sub))
-    const added = tagsOf(target).includes(tag)
-    return {
-      notes: [{
-        to: target, type: 'role_change',
-        title: added ? 'New Role Assigned!' : 'Role Removed',
-        body: added ? `You're now a ${roleLabel(tag)}!` : `You're no longer a ${roleLabel(tag)}.`,
-        data: JSON.stringify({ role: tag, action: added ? 'added' : 'removed' }),
-        key: `role_change:${target.id}:${tag}:${added ? 'added' : 'removed'}`,
-        always: true, // a role change reaches anyone, guests included: it is about their own account
-      }],
-      who: { me, team: teamKey(target.team_number) },
     }
   },
 }
 
-Object.assign(KINDS, STAGE2)
+// Each kind: (input, claims, people) -> { notes: [{ to, type, title, body, data?, key }] } or { refuse }.
+const KINDS = {}
+Object.assign(KINDS, STAGE2, STAGE3)
 export const NOTIFY_KINDS = Object.keys(KINDS)
+
+// At most RATE_MAX calls a minute from one person: what the app sends is a
+// handful; more than that is someone hammering the endpoint.
+const RATE_MAX = 30
+const calls = new Map()
+function allowed(sender, now = Date.now()) {
+  const recent = (calls.get(sender) || []).filter((t) => now - t < 60_000)
+  if (recent.length >= RATE_MAX) { calls.set(sender, recent); return false }
+  recent.push(now)
+  calls.set(sender, recent)
+  if (calls.size > 5000) for (const [k, v] of calls) if (!v.some((t) => now - t < 60_000)) calls.delete(k)
+  return true
+}
 
 export async function handleNotify(body, claims) {
   const kind = String(body?.kind ?? '')
   const make = KINDS[kind]
   if (!make) return fail(400, `Unknown kind: ${kind}`)
   if (body?.ref == null || String(body.ref).length > 200) return fail(400, 'Which one? (ref)')
+  if (!allowed(String(claims.sub))) return fail(429, 'Too many notifications at once — try again in a minute')
   const all = await profiles()
   const out = await make(body, claims, all)
   if (out.refuse) return out.refuse
@@ -350,34 +358,122 @@ export async function handleNotify(body, claims) {
 // sender, guests and team logins (unless `always`), and anyone who already has
 // this key within the window. Publishes over realtime and hands the rows to
 // push. Returns the rows written.
-export async function writeNotifications(notes, { sender = null, team = null, kind = null, ref = null, windowMs = WINDOW_MS } = {}) {
-  const keep = notes.filter((n) => n?.to && (n.always || reachable(n.to)) && String(n.to.id) !== String(sender))
-  if (!keep.length) return []
-  const now = new Date()
-  const changes = []
+export async function writeNotifications(notes, opts = {}) {
+  let changes = []
   const written = await transaction(async (db) => {
-    await lockTable(db, TABLE)
-    const since = now.getTime() - windowMs
-    const recent = (await readTable(db, TABLE)).filter((r) => r.dedupe && Date.parse(r.created_at) >= since)
-    const rows = []
-    const seen = new Set()
-    for (const n of keep) {
-      const once = `${n.key}|${n.to.id}`
-      if (seen.has(once) || recent.some((r) => r.dedupe === n.key && String(r.user_id) === String(n.to.id))) continue
-      seen.add(once)
-      const row = {
-        id: randomUUID(), user_id: n.to.id, type: n.type, title: n.title, body: n.body,
-        ...(n.data ? { data: n.data } : {}), ...(n.force ? { force: true } : {}),
-        read: false, created_at: now.toISOString(),
-        sender_id: sender, team_number: team, kind, ref, dedupe: n.key,
-      }
-      await putRow(db, TABLE, row)
-      changes.push({ table: TABLE, type: 'INSERT', record: row })
-      rows.push(row)
-    }
-    return rows
+    const out = await writeNotificationsIn(db, notes, opts)
+    changes = out.changes
+    return out.rows
   })
   publish(changes)
   pushRows(written)
   return written
+}
+
+// The same, inside the caller's transaction (db): nothing is published until
+// the caller has committed and calls publish(changes) and pushRows(rows).
+export async function writeNotificationsIn(db, notes, { sender = null, team = null, kind = null, ref = null, windowMs = WINDOW_MS } = {}) {
+  const keep = notes.filter((n) => n?.to && (n.always || reachable(n.to)) && (n.self || String(n.to.id) !== String(sender)))
+  if (!keep.length) return { rows: [], changes: [] }
+  const now = new Date()
+  const changes = []
+  await lockTable(db, TABLE)
+  const since = now.getTime() - windowMs
+  const { rows: found } = await db.query(
+    "select data from rows where tbl = $1 and data->>'dedupe' = any($2::text[])",
+    [TABLE, [...new Set(keep.map((n) => n.key))]],
+  )
+  const recent = found.map((x) => x.data).filter((r) => Date.parse(r.created_at) >= since)
+  const rows = []
+  const seen = new Set()
+  for (const n of keep) {
+    const once = `${n.key}|${n.to.id}`
+    if (seen.has(once) || recent.some((r) => r.dedupe === n.key && String(r.user_id) === String(n.to.id))) continue
+    seen.add(once)
+    const row = {
+      id: randomUUID(), user_id: n.to.id, type: n.type, title: n.title, body: n.body,
+      ...(n.data ? { data: n.data } : {}), ...(n.force ? { force: true } : {}),
+      read: false, created_at: now.toISOString(),
+      sender_id: sender, team_number: team, kind, ref, dedupe: n.key,
+    }
+    await putRow(db, TABLE, row)
+    changes.push({ table: TABLE, type: 'INSERT', record: row })
+    rows.push(row)
+  }
+  return { rows, changes }
+}
+export { pushRows, reachable, onTeam }
+
+// ---- made from a stored change ---------------------------------------------------
+//
+// Some notifications are about a change to a row, and are made right where the
+// change is stored (rest.js calls this after a write), by whoever wrote it:
+//   - tasks: the people just put on a task, and its new lead;
+//   - profiles: a role given or taken away, to that person (their open tabs
+//     re-read their profile when it arrives: UserContext);
+//   - a co-lead making a task, board or calendar event, or changing someone's
+//     roles: the lead they share the job with.
+// Nobody can claim a change they didn't make, or one that didn't happen.
+const asList = (t) => (t?.assignees?.length ? t.assignees : [t?.assignee]).filter(Boolean)
+const SYSTEM_TAGS = new Set(['Guest', 'Team'])
+
+export async function notifyStoredChanges(changes, claims) {
+  const relevant = changes.filter((c) => c.record && (
+    (c.table === 'tasks') || (c.table === 'profiles' && c.type === 'UPDATE') || (c.type === 'INSERT' && CO_LEAD_MADE[c.table])))
+  if (!relevant.length || !claims?.sub) return
+  const all = await profiles()
+  const me = byId(all, claims.sub)
+  if (!me || isGuest(me) || isTeamLogin(tagsOf(me), claims.email)) return
+  const sender = String(me.id)
+  const coLeads = tagsOf(me).filter((t) => CO_LEAD_PAIRS[t]).map((t) => CO_LEAD_PAIRS[t])
+  const toLeads = (team, did, detail, key) => onTeam(all, team).filter((p) => hasTag(p, coLeads)).map((p) => ({
+    to: p, type: 'co_lead_action', title: '👀 Your co-lead made a change',
+    body: `${me.display_name} ${did}${detail ? `: "${clip(detail, 100)}"` : ''}`, key,
+  }))
+  for (const c of relevant) {
+    const row = c.record
+    const old = c.type === 'UPDATE' ? c.old_record : null
+    const notes = []
+    let team
+    if (c.table === 'tasks') {
+      team = teamKey(row.owner_team)
+      const label = taskLabel(row)
+      const before = new Set(asList(old).map(lower))
+      const added = asList(row).filter((n) => !before.has(lower(n)) && lower(n) !== lower(row.lead))
+      for (const p of byNames(all, team, added)) {
+        notes.push({ to: p, type: 'task_assigned', title: 'Task Assigned', body: `${me.display_name} assigned you to "${label}"`, key: `task_assigned:${row.id}` })
+      }
+      if (row.lead && lower(row.lead) !== lower(old?.lead)) {
+        for (const p of byNames(all, team, [row.lead])) {
+          notes.push({ to: p, type: 'task_assigned', title: 'Task Lead', body: `${me.display_name} made you the lead of "${label}"`, key: `task_lead:${row.id}` })
+        }
+      }
+    }
+    if (c.table === 'profiles') {
+      team = teamKey(row.team_number)
+      const was = new Set(tagsOf(old)); const now = new Set(tagsOf(row))
+      const moved = [...[...now].filter((t) => !was.has(t)).map((t) => [t, 'added']), ...[...was].filter((t) => !now.has(t)).map((t) => [t, 'removed'])]
+        .filter(([t]) => !SYSTEM_TAGS.has(t) && String(t).length <= 60)
+      for (const [tag, action] of moved) {
+        const added = action === 'added'
+        notes.push({
+          to: row, type: 'role_change', title: added ? 'New Role Assigned!' : 'Role Removed',
+          body: added ? `You're now a ${roleLabel(tag)}!` : `You're no longer a ${roleLabel(tag)}.`,
+          data: JSON.stringify({ role: tag, action }), key: `role_change:${row.id}:${tag}:${action}`,
+          always: true, // about their own account: reaches them even as a guest
+        })
+        if (coLeads.length && String(row.id) !== sender) {
+          notes.push(...toLeads(team, 'changed a role', `${added ? 'gave' : 'removed'} ${roleLabel(tag)} — ${row.display_name}`, `co_lead_action:role:${row.id}:${tag}:${action}`))
+        }
+      }
+    }
+    if (c.type === 'INSERT' && CO_LEAD_MADE[c.table] && coLeads.length) {
+      team = teamKey(row.owner_team ?? row.team_number)
+      if (team === teamKey(me.team_number)) {
+        const m = CO_LEAD_MADE[c.table]
+        notes.push(...toLeads(team, m.did, m.name(row), `co_lead_action:${c.table}:${row.id}`))
+      }
+    }
+    if (notes.length) await writeNotifications(notes, { sender, team: team ?? null, kind: notes[0].type, ref: String(row.id) })
+  }
 }

@@ -1,11 +1,10 @@
 import { useState } from 'react'
 import { stampStored } from '../lib/teamScope'
-import { ideaReviewerIds } from '../lib/cofounders'
 import { lazyHeadersWith } from '../lib/restHeaders'
 import { Lightbulb, Send } from 'lucide-react'
 import NotificationBell from './NotificationBell'
 import { useUser } from '../contexts/UserContext'
-import { triggerPush } from '../utils/pushHelper'
+import { notify } from '../lib/notify'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -26,31 +25,21 @@ export default function WorkingOnIt({ title }) {
     setIdea(''); setSent(true)
     setTimeout(() => setSent(false), 4000)
     try {
-      await fetch(`${supabaseUrl}/rest/v1/suggestions`, {
+      const id = String(Date.now()) + Math.random().toString(36).slice(2)
+      const res = await fetch(`${supabaseUrl}/rest/v1/suggestions`, {
         method: 'POST', headers,
         // Stamped with the team, so the reviewers can see where it came from.
         body: JSON.stringify(stampStored({
-          id: String(Date.now()) + Math.random().toString(36).slice(2),
+          id,
           author: username || 'Anonymous',
           author_id: user?.id || null,
           text: `[${title}] ${text}`,
           status: 'pending',
         })),
       })
-      // Ping Kayden and Yukti so ideas don't sit unseen — from every team.
-      {
-        for (const id of await ideaReviewerIds(supabaseUrl, headers)) {
-          const notif = {
-            id: String(Date.now()) + Math.random().toString(36).slice(2) + id.slice(0, 4),
-            user_id: id,
-            type: 'idea',
-            title: `💡 Idea for ${title}`,
-            body: `${username}: ${text}`,
-          }
-          await fetch(`${supabaseUrl}/rest/v1/notifications`, { method: 'POST', headers, body: JSON.stringify(notif) })
-          triggerPush(notif)
-        }
-      }
+      // The reviewers hear about it, so ideas don't sit unseen: the server reads
+      // the stored idea and writes it (server/notify.js).
+      if (res.ok) notify('idea', id)
     } catch { /* ignore */ }
   }
 

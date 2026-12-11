@@ -8,12 +8,11 @@
 //     good as not there, as with a row policy);
 //   - deleting: your own; an account admin also clears the notifications of
 //     accounts that no longer exist (User Management's purge after removing one);
-//   - writing one for someone else stays open: that is how the app tells
-//     people things (making that server-side is for later).
+//   - writing one: nobody, from a browser. The server makes them (notify.js,
+//     scheduled.js, agent.js).
 // Realtime applies the same "your own" rule (readRules.js).
 
 import { pool, readTable } from './db.js'
-import { parsePrefer, conflictColumns, upsertTarget } from './restWrite.js'
 import { authorizeAdmin } from './functions.js'
 
 export const NOTIFICATIONS = 'notifications'
@@ -48,19 +47,9 @@ export async function guardNotifications(method, query, body, req, claims) {
     return null
   }
   if (method === 'POST') {
-    // A new one for anyone is fine; landing on someone else's existing one
-    // (an upsert) would rewrite it.
-    const pref = parsePrefer(req.headers.prefer)
-    if (!pref.upsert) return null
-    const incoming = Array.isArray(body) ? body : [body]
-    const all = await readTable(pool, NOTIFICATIONS)
-    const cols = conflictColumns(query)
-    for (const next of incoming) {
-      if (!next || typeof next !== 'object') continue
-      const at = upsertTarget(NOTIFICATIONS, all, next, cols)
-      if (at >= 0 && !mine(all[at], sub)) return deny("That is someone else's notification")
-    }
-    return null
+    // Notifications are written by the server only (notify.js): a browser
+    // can't make one, for anyone, upserts included.
+    return deny('Notifications are made by the server')
   }
   return null
 }

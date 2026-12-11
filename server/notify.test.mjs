@@ -46,79 +46,81 @@ before(async () => {
 })
 after(async () => { await h?.stop() })
 
-test('task_assigned: the task says who and what; the request cannot', async () => {
+const editTask = (who, id, body) => h.rest(P[who].token, 'PATCH', `/tasks?id=eq.${id}`, { body })
+
+test('a task: whoever is put on it, and its lead, hear it from the change itself', async () => {
   await clear()
   const t = await newTask('alice', { assignees: ['Ana Ortiz', 'ben hale', 'Cy Park'], lead: 'Cy Park' })
-  const r = await notify('alice', {
-    kind: 'task_assigned', ref: t.id,
-    title: 'FREE PIZZA', body: 'click here', user_id: P.lead.id, sender_id: P.lead.id, type: 'role_change',
-  })
-  assert.equal(r.status, 200, JSON.stringify(r.body))
-  assert.equal(r.body.sent, 2, 'Ana and Ben; Cy leads it, so is told that instead')
   for (const who of ['ana', 'ben']) {
     const [n, ...rest] = await inbox(who)
-    assert.equal(rest.length, 0)
+    assert.equal(rest.length, 0, who)
     assert.equal(n.type, 'task_assigned')
     assert.equal(n.title, 'Task Assigned')
     assert.equal(n.body, 'Alice Able assigned you to "Wire the arm"')
-    assert.equal(n.sender_id, P.alice.id, 'stamped with the real sender')
+    assert.equal(n.sender_id, P.alice.id, 'stamped with whoever wrote it')
     assert.equal(n.read, false)
   }
-  for (const who of ['lead', 'cy', 'alice']) assert.deepEqual(await inbox(who), [], `${who} gets nothing`)
+  const [lead, ...more] = await inbox('cy')
+  assert.equal(more.length, 0, 'the lead is told they lead it, not also that they are on it')
+  assert.equal(lead.body, 'Alice Able made you the lead of "Wire the arm"')
+  for (const who of ['lead', 'alice']) assert.deepEqual(await inbox(who), [], `${who} gets nothing`)
 
-  const lead = await notify('alice', { kind: 'task_lead', ref: t.id })
-  assert.equal(lead.body.sent, 1)
-  assert.equal((await inbox('cy'))[0].body, 'Alice Able made you the lead of "Wire the arm"')
-})
-
-test('to narrows the task\'s own list, and can name nobody else', async () => {
+  // Only the change: a due date tells nobody; someone added tells only them.
   await clear()
-  const t = await newTask('alice', { assignees: ['Ana Ortiz', 'Ben Hale'] })
-  assert.equal((await notify('alice', { kind: 'task_assigned', ref: t.id, to: ['Ben Hale'] })).body.sent, 1)
-  assert.equal((await inbox('ana')).length, 0)
-  assert.equal((await inbox('ben')).length, 1)
-  const outsider = await notify('alice', { kind: 'task_assigned', ref: t.id, to: ['Lena Lead'] })
-  assert.equal(outsider.status, 403)
-  assert.equal((await inbox('lead')).length, 0)
+  assert.equal((await editTask('ben', t.id, { due_date: '2027-01-01' })).status, 200)
+  for (const who of ['ana', 'ben', 'cy']) assert.deepEqual(await inbox(who), [], `${who}: an edit that adds nobody`)
+  assert.equal((await editTask('ben', t.id, { assignees: ['Ana Ortiz', 'Ben Hale', 'Cy Park', 'Lena Lead'] })).status, 200)
+  assert.equal((await inbox('lead'))[0]?.body, 'Ben Hale assigned you to "Wire the arm"', 'by whoever really did it')
+  assert.deepEqual(await inbox('ana'), [])
+  // A new lead.
+  assert.equal((await editTask('ben', t.id, { lead: 'Ana Ortiz' })).status, 200)
+  assert.equal((await inbox('ana'))[0]?.body, 'Ben Hale made you the lead of "Wire the arm"')
 })
 
-test('a replay adds nothing; a different task does', async () => {
-  await clear()
-  const t = await newTask('alice', { assignees: ['Ana Ortiz'] })
-  assert.equal((await notify('alice', { kind: 'task_assigned', ref: t.id })).body.sent, 1)
-  for (let i = 0; i < 3; i++) assert.equal((await notify('alice', { kind: 'task_assigned', ref: t.id })).body.sent, 0, 'replay')
-  assert.equal((await notify('ben', { kind: 'task_assigned', ref: t.id })).body.sent, 0, 'from someone else too')
-  const u = await newTask('alice', { assignees: ['Ana Ortiz'] })
-  assert.equal((await notify('alice', { kind: 'task_assigned', ref: u.id })).body.sent, 1)
-  assert.equal((await inbox('ana')).length, 2)
-})
-
-test('guests, other teams, unknown tasks and kinds are refused', async () => {
+test('the old client kinds are gone: nobody can claim a change they did not make', async () => {
   await clear()
   const t = await newTask('alice', { assignees: ['Ana Ortiz'] })
-  assert.equal((await notify('gus', { kind: 'task_assigned', ref: t.id })).status, 403, 'a guest')
-  assert.equal((await notify('vic', { kind: 'task_assigned', ref: t.id })).status, 403, 'another team')
-  assert.equal((await notify('ctl', { kind: 'task_completed', ref: t.id })).status, 403, "another team's controller")
-  assert.equal((await notify('alice', { kind: 'task_assigned', ref: randomUUID() })).status, 404)
-  assert.equal((await notify('alice', { kind: 'free_text', ref: t.id })).status, 400)
-  assert.equal((await notify('alice', { kind: 'task_assigned' })).status, 400)
-  assert.equal((await h.api('POST', '/functions/v1/notify', { body: { kind: 'task_assigned', ref: t.id } })).status, 401, 'signed out')
-  assert.equal((await inbox('ana')).length, 0)
-})
-
-test('task_completed: only once it is, to the team\'s people, not guests, team logins or other teams', async () => {
   await clear()
-  const t = await newTask('alice', { assignees: ['Ana Ortiz'] })
-  assert.equal((await notify('alice', { kind: 'task_completed', ref: t.id })).status, 409)
-  assert.equal((await h.rest(P.alice.token, 'PATCH', `/tasks?id=eq.${t.id}`, { body: { status: 'completed', completed_at: new Date().toISOString() } })).status, 200)
-  const r = await notify('alice', { kind: 'task_completed', ref: t.id })
-  assert.equal(r.status, 200)
-  for (const who of ['lead', 'ana', 'ben', 'cy']) assert.equal((await inbox(who))[0]?.body, 'Alice Able completed "Wire the arm"', who)
-  for (const who of ['alice', 'gus', 'tom', 'vic', 'ctl']) assert.deepEqual(await inbox(who), [], `${who} gets nothing`)
-  assert.equal((await notify('alice', { kind: 'task_completed', ref: t.id })).body.sent, 0, 'replay')
+  for (const kind of ['task_assigned', 'task_lead', 'task_completed', 'role_change', 'co_lead_action']) {
+    assert.equal((await notify('ben', { kind, ref: t.id, role: 'CAD' })).status, 400, kind)
+  }
+  assert.deepEqual(await inbox('ana'), [])
+  // Completing a task tells nobody from here: sign-off does (1.7.0).
+  assert.equal((await editTask('alice', t.id, { status: 'completed', completed_at: new Date().toISOString() })).status, 200)
+  for (const who of ['lead', 'ana', 'ben']) assert.deepEqual(await inbox(who), [], who)
 })
 
-test('role_change: an admin over that person; the roles as they are now say added or removed; their tabs hear it', async () => {
+test("a guest's or a team login's change tells nobody; other teams' people aren't reached", async () => {
+  await clear()
+  await newTask('tom', { assignees: ['Ana Ortiz'] }).catch(() => {})
+  assert.deepEqual(await inbox('ana'), [], 'a team login')
+  const t = await newTask('alice', { assignees: ['Vic Visitor', 'Ana Ortiz'] })
+  assert.deepEqual(await inbox('vic'), [], 'a name on another team is not them')
+  assert.equal((await inbox('ana')).length, 1)
+  void t
+})
+
+test('the notify endpoint: guests, team logins, unknown kinds and rows are refused; a rate limit', async () => {
+  await clear()
+  const s = await h.rest(P.alice.token, 'POST', '/suggestions', { body: { id: randomUUID(), author: 'Alice Able', text: 'x' }, headers: { Prefer: 'return=representation' } })
+  const id = s.body[0].id
+  assert.equal((await notify('gus', { kind: 'suggestion_new', ref: id })).status, 403, 'a guest')
+  const own = await h.rest(P.tom.token, 'POST', '/suggestions', { body: { id: randomUUID(), author: 'Team Login', author_id: P.tom.id, text: 'y' }, headers: { Prefer: 'return=representation' } })
+  assert.equal((await notify('tom', { kind: 'suggestion_new', ref: own.body[0].id })).status, 403, 'a team login, even its own')
+  assert.equal((await notify('alice', { kind: 'free_text', ref: id })).status, 400)
+  assert.equal((await notify('alice', { kind: 'suggestion_new' })).status, 400)
+  assert.equal((await notify('alice', { kind: 'suggestion_new', ref: randomUUID() })).status, 404)
+  assert.equal((await h.api('POST', '/functions/v1/notify', { body: { kind: 'suggestion_new', ref: id } })).status, 401, 'signed out')
+  // 30 a minute each, then 429; others are unaffected.
+  await person('rae', 'Rae Limit', 'Programming')
+  const codes = []
+  for (let i = 0; i < 32; i++) codes.push((await notify('rae', { kind: 'suggestion_new', ref: id })).status)
+  assert.ok(codes.slice(0, 25).every((c) => c === 403), 'not her suggestion')
+  assert.equal(codes.at(-1), 429)
+  assert.equal((await notify('alice', { kind: 'suggestion_new', ref: id })).status, 200, 'someone else is unaffected')
+})
+
+test('role_change: from the roles as saved, to that person; their tabs hear it', async () => {
   await clear()
   const { RealtimeClient } = await import(join(SERVER_DIR, '..', 'node_modules/@supabase/realtime-js/dist/main/index.js'))
   const heard = []
@@ -128,35 +130,37 @@ test('role_change: an admin over that person; the roles as they are now say adde
     .subscribe((s) => { if (s === 'SUBSCRIBED') ok() }))
   try {
     assert.equal((await h.rest(P.lead.token, 'PATCH', `/profiles?id=eq.${P.ana.id}`, { body: { function_tags: ['Programming', 'CAD'] } })).status, 200)
-    assert.equal((await notify('alice', { kind: 'role_change', ref: P.ana.id, role: 'CAD' })).status, 403, 'a member')
-    assert.equal((await notify('ctl', { kind: 'role_change', ref: P.ana.id, role: 'CAD' })).status, 403, "another team's controller")
-    const r = await notify('lead', { kind: 'role_change', ref: P.ana.id, role: 'CAD', action: 'removed' })
-    assert.equal(r.status, 200)
-    const [n] = await inbox('ana')
+    const [n, ...rest] = await inbox('ana')
+    assert.equal(rest.length, 0, 'Programming was already hers')
     assert.equal(n.type, 'role_change')
-    assert.equal(n.title, 'New Role Assigned!', 'added, whatever the request said')
+    assert.equal(n.title, 'New Role Assigned!')
     assert.equal(n.body, "You're now a CAD!")
+    assert.equal(n.sender_id, P.lead.id)
     assert.deepEqual(JSON.parse(n.data), { role: 'CAD', action: 'added' })
     await sleep(300)
     assert.ok(heard.some((x) => x.type === 'role_change'), 'her open tabs hear it, and re-read her profile (UserContext)')
 
     await h.rest(P.lead.token, 'PATCH', `/profiles?id=eq.${P.ana.id}`, { body: { function_tags: ['Programming'] } })
-    await notify('lead', { kind: 'role_change', ref: P.ana.id, role: 'CAD' })
     assert.equal((await inbox('ana'))[1].body, "You're no longer a CAD.")
-    // A visiting team's controller, for their own member.
-    assert.equal((await notify('ctl', { kind: 'role_change', ref: P.vic.id, role: 'Programming' })).body.sent, 1)
-    assert.equal((await notify('lead', { kind: 'role_change', ref: P.vic.id, role: 'Programming' })).status, 403, 'not ours')
+    // A change that didn't happen (her own nickname) tells nobody.
+    await h.rest(P.ana.token, 'PATCH', `/profiles?id=eq.${P.ana.id}`, { body: { nickname: 'Annie' } })
+    assert.equal((await inbox('ana')).length, 2)
   } finally { c.disconnect() }
 })
 
-test('a notification is still its owner\'s only (1.6.1)', async () => {
+test("a co-lead's own changes reach the lead they share the job with", async () => {
   await clear()
-  const t = await newTask('alice', { assignees: ['Ana Ortiz'] })
-  await notify('alice', { kind: 'task_assigned', ref: t.id })
-  const [n] = await inbox('ana')
-  assert.deepEqual((await h.rest(P.ben.token, 'GET', `/notifications?id=eq.${n.id}`)).body, [])
-  await h.rest(P.ben.token, 'PATCH', `/notifications?id=eq.${n.id}`, { body: { read: true } })
-  assert.equal((await inbox('ana'))[0].read, false)
+  assert.equal((await h.rest(P.lead.token, 'PATCH', `/profiles?id=eq.${P.ben.id}`, { body: { function_tags: ['CAD', 'Co-Business Lead'] } })).status, 200)
+  await clear()
+  await newTask('ben', { title: 'Sponsor packet' })
+  assert.equal((await inbox('cy'))[0]?.body, 'Ben Hale created a task: "Sponsor packet"', 'the Business Lead')
+  assert.deepEqual(await inbox('lead'), [], 'not every lead')
+  assert.equal((await h.rest(P.ben.token, 'POST', '/boards', { body: { id: randomUUID(), name: 'Outreach' } })).status, 201)
+  assert.equal((await inbox('cy'))[1]?.body, 'Ben Hale made a new board: "Outreach"')
+  await clear()
+  await newTask('alice', { title: 'Not a co-lead' })
+  assert.deepEqual(await inbox('cy'), [], "a member's task tells no lead")
+  await h.rest(P.lead.token, 'PATCH', `/profiles?id=eq.${P.ben.id}`, { body: { function_tags: ['CAD'] } })
 })
 
 // ---- stage 2: suggestions, requests, announcements ------------------------------
@@ -234,4 +238,79 @@ test('announcements: by whoever posted, to the people it is for', async () => {
   assert.equal((await inbox('ben'))[0].body, 'CAD review at 6')
   assert.equal((await inbox('ben'))[0].title, 'Announcement from Lena Lead')
   assert.deepEqual(await inbox('ana'), [], 'not for her')
+})
+
+// ---- stage 3: late notices, decisions, ideas, reminders ------------
+
+test('late notice: from the notice as filed, only when it is late', async () => {
+  await clear()
+  const day = '2027-03-04'
+  const file = (on_time, reason) => h.rest(P.alice.token, 'POST', '/absence_notices?on_conflict=username,meeting_date,team_number', {
+    body: { id: randomUUID(), username: 'Alice Able', meeting_date: day, reason, kind: 'out', hours_before: 5.25, on_time },
+    headers: { Prefer: 'resolution=merge-duplicates' },
+  })
+  assert.ok([200, 201].includes((await file(true, 'dentist')).status))
+  assert.equal((await notify('alice', { kind: 'late_notice', ref: day })).status, 409, 'in time')
+  await file(false, 'dentist, ran late')
+  assert.equal((await notify('ben', { kind: 'late_notice', ref: day })).status, 404, 'not his notice')
+  assert.equal((await notify('alice', { kind: 'late_notice', ref: day, reason: 'forged' })).status, 200)
+  assert.equal((await inbox('cy'))[0]?.body, 'Alice Able filed 5.3h before Thursday, Mar 4 — under 24, so it counts absent. out for the whole meeting. Reason: "dentist, ran late"')
+  assert.ok((await inbox('lead')).length === 1)
+  assert.deepEqual(await inbox('ana'), [], 'members are not told')
+})
+
+test('decision matrix: its host, while open, to the people picked', async () => {
+  await clear()
+  const m = { id: randomUUID(), title: 'Swerve or tank', options: [{ id: 'a' }], criteria: [{ id: 'c' }], scores: {} }
+  assert.ok([200, 201].includes((await h.rest(P.alice.token, 'POST', '/design_matrices', { body: m })).status))
+  assert.equal((await notify('alice', { kind: 'decision_matrix', ref: m.id })).status, 409, 'not open')
+  const session = { status: 'open', participants: ['Alice Able', 'Ana Ortiz', 'Lena Lead'], votes: {}, hostedBy: 'Alice Able', hostedAt: new Date().toISOString() }
+  await h.rest(P.alice.token, 'PATCH', `/design_matrices?id=eq.${m.id}`, { body: { scores: { __session: session } } })
+  assert.equal((await notify('ben', { kind: 'decision_matrix', ref: m.id })).status, 403, 'not its host')
+  assert.equal((await notify('alice', { kind: 'decision_matrix', ref: m.id })).body.sent, 2)
+  assert.equal((await inbox('ana'))[0].body, 'Alice Able needs your ratings on "Swerve or tank"')
+  assert.deepEqual(await inbox('ben'), [], 'not picked')
+})
+
+test('idea and suggestion_new: to our Co-Founders and the author\'s own team\'s', async () => {
+  await clear()
+  await person('vco', 'Vera Founder', 'Programming', { team_number: '1234', function_tags: ['Co-Founder'] })
+  await person('oco', 'Otto Founder', 'Programming', { team_number: '5555', function_tags: ['Co-Founder'] })
+  await clear() // being made Co-Founder told them so
+  const idea = (await h.rest(P.vic.token, 'POST', '/suggestions', { body: { id: randomUUID(), author: 'Vic Visitor', author_id: P.vic.id, text: '[Scouting] heat maps', team_number: '1234' }, headers: { Prefer: 'return=representation' } })).body[0]
+  assert.equal((await notify('alice', { kind: 'idea', ref: idea.id })).status, 403, 'not its author')
+  assert.equal((await notify('vic', { kind: 'idea', ref: idea.id })).body.sent, 2)
+  assert.equal((await inbox('lead'))[0]?.title, '💡 Idea for Scouting')
+  assert.equal((await inbox('lead'))[0]?.body, 'Vic Visitor: heat maps')
+  assert.equal((await inbox('vco')).length, 1, "the author's team's Co-Founder")
+  assert.deepEqual(await inbox('oco'), [], "a third team's Co-Founder does not")
+  const plain = (await h.rest(P.vic.token, 'POST', '/suggestions', { body: { id: randomUUID(), author: 'Vic Visitor', author_id: P.vic.id, text: 'no brackets', team_number: '1234' }, headers: { Prefer: 'return=representation' } })).body[0]
+  assert.equal((await notify('vic', { kind: 'idea', ref: plain.id })).status, 409)
+  assert.equal((await notify('vic', { kind: 'suggestion_new', ref: plain.id })).body.sent, 2)
+  assert.deepEqual(await inbox('oco'), [])
+})
+
+test('calendar reminders: fired by the server once, from the event as stored', async () => {
+  await clear()
+  const soon = new Date(Date.now() + 30 * 60 * 1000)
+  const pad = (n) => String(n).padStart(2, '0')
+  const ev = { id: randomUUID(), name: 'Build night', category: 'workshop', date_key: `${soon.getFullYear()}-${pad(soon.getMonth() + 1)}-${pad(soon.getDate())}`, start_time: `${pad(soon.getHours())}:${pad(soon.getMinutes())}`, location: 'Shop' }
+  assert.ok([200, 201].includes((await h.rest(P.lead.token, 'POST', '/calendar_events', { body: ev })).status))
+  const sched = (who, row) => h.rest(P[who].token, 'POST', '/scheduled_notifications', { body: { id: randomUUID(), status: 'pending', send_at: new Date(Date.now() - 1000).toISOString(), ...row } })
+  await sched('lead', { event_id: ev.id, title: 'FREE PIZZA', body: 'forged' })
+  await sched('alice', { event_id: randomUUID(), title: 'no event' })
+  const far = { ...ev, id: randomUUID(), date_key: '2030-01-01' }
+  await h.rest(P.lead.token, 'POST', '/calendar_events', { body: far })
+  await sched('alice', { event_id: far.id, title: 'years early' })
+  const poke = await h.api('POST', '/functions/v1/process-scheduled', { auth: P.ana.token, body: {} })
+  assert.equal(poke.status, 200)
+  const [n, ...rest] = await inbox('ana')
+  assert.equal(rest.length, 0, 'one reminder: not the missing event, not years early')
+  assert.equal(n.title, '🛠️ Build night')
+  assert.match(n.body, /^Starts at .* · Shop$/)
+  assert.ok((await inbox('lead')).length === 1)
+  assert.deepEqual(await inbox('vic'), [], 'another team')
+  assert.equal((await h.api('POST', '/functions/v1/process-scheduled', { auth: P.ana.token, body: {} })).body.sent, 0, 'fired once')
+  const rows = (await h.rest(P.lead.token, 'GET', '/scheduled_notifications')).body
+  assert.deepEqual(rows.map((r) => r.status).sort(), ['cancelled', 'expired', 'sent'])
 })

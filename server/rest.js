@@ -12,6 +12,7 @@
 // read and write those is decided in dm.js, and nowhere else. And
 // suggestion_plans, which is read-only here (planRules.js).
 
+import { notifyStoredChanges } from './notify.js'
 import { randomUUID } from 'node:crypto'
 import { looseEq, filterRows, orderRows, project } from '../src/lib/restQuery.js'
 import { pool, validTable, readTable, lockTable, putRow, deleteRow, transaction } from './db.js'
@@ -197,6 +198,7 @@ export async function handleRest(method, path, query, body, req, claims) {
     if (priv) dm.noteSent(claims, written.length)
     publish(changes)
     if (tw) await notifySignoff(tw).catch((e) => console.error('sign-off notifications:', e.message))
+    await notifyStoredChanges(changes, claims).catch((e) => console.error('notify:', e))
     if (!wantRows && !single) return json(201, undefined)
     return finish(written, 201)
   }
@@ -244,6 +246,7 @@ export async function handleRest(method, path, query, body, req, claims) {
     if (updated instanceof Error) return updated.pgrst
     publish(changes)
     if (tw) await notifySignoff(tw).catch((e) => console.error('sign-off notifications:', e.message))
+    await notifyStoredChanges(changes, claims).catch((e) => console.error('notify:', e))
     if (!wantRows && !single) return json(204, undefined)
     return finish(updated)
   }

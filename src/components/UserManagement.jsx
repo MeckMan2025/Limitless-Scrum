@@ -10,7 +10,6 @@ import PasswordInput from './PasswordInput'
 import { usePermissions } from '../hooks/usePermissions'
 import { HOME_TEAM_NUMBER, isHomeTeamNumber, teamAuthEmail } from '../data/team'
 import NotificationBell from './NotificationBell'
-import { notify } from '../lib/notify'
 import { getSideStyle } from '../utils/sideColors'
 import { PICKER_ROLES, ROLE_PICKER_GROUPS, roleLabel } from '../data/orgRoles'
 import { roleDesc, roleGuide, useRoleDescriptions } from '../lib/roleDescriptions'
@@ -773,8 +772,7 @@ function UserManagement({ onViewProfile }) {
       // Sync local state with what the DB actually saved
       const saved = rows[0]
       setRegisteredMembers(prev => prev.map(m => m.id === memberId ? { ...m, function_tags: saved.function_tags, authority_tier: saved.authority_tier } : m))
-      // Tell them: the server reads their roles as saved and writes it (lib/notify.js).
-      notify('role_change', memberId, { role })
+      // They're told by the server, from the change as saved (server/notify.js).
     } catch (err) {
       // Rollback
       setRegisteredMembers(prev => prev.map(m => m.id === memberId ? { ...m, function_tags: currentRoles } : m))
