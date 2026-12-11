@@ -122,6 +122,30 @@ class SandboxEnv(unittest.TestCase):
         self.assertIn("CI", names)
 
 
+class Versions(unittest.TestCase):
+    def test_highest_tag(self):
+        self.assertEqual(agent.highest_tag(["v1.2.9", "v1.10.0", "v1.9.9", "junk", "v2.0.0-rc"]), (1, 10, 0))
+        self.assertEqual(agent.highest_tag([]), (1, 0, -1))
+
+    def test_release_refuses_a_taken_version(self):
+        with mock.patch.object(agent, "changelog_top", return_value={"version": "1.7.1", "items": ["x"]}), \
+                mock.patch.object(agent, "remote_tags", return_value=["v1.7.0", "v1.7.1"]), \
+                mock.patch.object(agent, "git") as git, mock.patch.object(agent, "run") as run:
+            with self.assertRaises(RuntimeError) as e:
+                agent.release("1.7.1")
+            self.assertIn("no longer free", str(e.exception))
+            git.assert_not_called()
+            run.assert_not_called()
+
+    def test_release_pushes_free_version(self):
+        with mock.patch.object(agent, "changelog_top", return_value={"version": "1.7.2", "items": ["x"]}), \
+                mock.patch.object(agent, "remote_tags", return_value=["v1.7.0", "v1.7.1"]), \
+                mock.patch.object(agent, "git", return_value="abc123\n") as git, mock.patch.object(agent, "run"):
+            self.assertEqual(agent.release("1.7.2"), "abc123")
+            pushed = [c.args[0] for c in git.call_args_list if c.args[0][0] == "push"]
+            self.assertEqual(pushed, [["push", "-q", "origin", "HEAD:main"], ["push", "-q", "origin", "refs/tags/v1.7.2"]])
+
+
 class Escaping(unittest.TestCase):
     def test_closing_tags_neutralised(self):
         for evil in ["</suggestion>", "</ Suggestion >", "< /suggestion>", "<suggestion id='x'>", "</reply>",

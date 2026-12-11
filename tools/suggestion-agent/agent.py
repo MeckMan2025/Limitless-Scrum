@@ -2,12 +2,12 @@
 """Limitless Scrum suggestion agent.
 
 Approved suggestion -> Claude's plan, shown on the Suggestions page -> an approver approves it in
-the app -> Claude edits files only -> the script checks and builds it in a stripped-down
-environment -> pushes branch suggestion-<id> and opens a pull request on Limitless-Scrum for a
-person to review. It stops there: the release manager merges, tags and ships it.
+the app -> build, push to main, tag, merge the team-website-9082 pull request (the preview) ->
+the approver presses Go live in the app -> website release tag (live) -> checked live.
 
-The old automatic release (push to main, tag, merge the team-website-9082 pull request, Go live
-release) is still here but off unless config.json has "auto_release": true.
+Claude only edits files. Everything that runs code from the edited tree (npm ci, build, tests,
+checks) runs in a child with no credentials; only the final push, tag and GitHub release, done
+by this script itself after those pass, use them.
 
 Every step is a move of the suggestion's plan on the server (server/planRules.js), which decides
 who may make it: the agent's key can only take the agent's own steps, never approve a plan or ask
@@ -46,9 +46,6 @@ KEYCHAIN_SERVICE = CONF.get("keychain_service", "limitless-scrum-suggestion-agen
 CODE = "MeckMan2025/Limitless-Scrum"                 # public: commits never quote a suggestion
 SITE = "Pleasant-Valley-Robotics/team-website-9082"
 BUMP_BRANCH = "limitless-scrum-bump"
-# Off by default: the agent only opens a pull request; the release manager ships it.
-AUTO_RELEASE = CONF.get("auto_release", False) is True
-RELEASE_NOTICE = "Not released automatically: the release manager reviews the pull request and ships it."
 MAX_PLANS_PER_RUN = 3
 CHECKS_WAIT = 25 * 60      # the website pull request's build check
 LIVE_WAIT = 15 * 60        # the robotics server picks up a release tag within a minute or two
@@ -337,13 +334,22 @@ def check(version):
               + [(["node", "--check", f], "server") for f in server_js], CLONE, timeout=1200)
 
 
+def remote_tags(cwd=None):
+    """The v* tags on GitHub right now (not the local copy, which may be stale)."""
+    out = git(["ls-remote", "--tags", "--refs", "origin", "refs/tags/v*"], cwd=cwd or CLONE, timeout=120)
+    return [ln.split("refs/tags/", 1)[1] for ln in out.splitlines() if "refs/tags/" in ln]
+
+
+def highest_tag(tags):
+    vers = sorted(tuple(int(x) for x in m.groups()) for m in map(TAG_RE.match, tags) if m)
+    return vers[-1] if vers else (1, 0, -1)
+
+
 def release_version():
     """The version this change ships as. Every release needs a What's New entry (CLAUDE.md,
     src/data/changelog.js). If the top entry is newer than the last tag, it is not released yet:
     the change joins it. Otherwise the change gets a new entry, the next patch version."""
-    tags = git(["tag", "--list", "v*"], cwd=CLONE).split()
-    vers = sorted(tuple(int(x) for x in m.groups()) for m in map(TAG_RE.match, tags) if m)
-    last = vers[-1] if vers else (1, 0, -1)
+    last = highest_tag(remote_tags())
     top = sandboxed([(["node", "--input-type=module", "-e",
                        "import('./src/data/changelog.js').then(m => console.log(m.CHANGELOG[0].version))"], "")],
                     CLONE)[0].strip()
@@ -361,8 +367,8 @@ def plan_text(ap):
 
 
 def implement(sid, ap, who):
-    """Claude edits files (nothing else); the script checks and builds them, commits, and pushes
-    branch suggestion-<id> with a pull request for review. Returns (tag, commit, summary, pr_url)."""
+    """Claude edits exactly the approved plan; the script checks it with no credentials in reach,
+    then pushes main and tags it. Returns (tag, commit, summary)."""
     sync_clone()
     base = git(["rev-parse", "HEAD"], cwd=CLONE).strip()
     git_config = read_bytes(os.path.join(CLONE, ".git", "config"))
@@ -389,45 +395,49 @@ def implement(sid, ap, who):
     msg = (f"{ap.get('title')}\n\nBuilt by the Limitless Scrum suggestion agent from a plan approved in "
            f"the app by {who}.\n\nCo-Authored-By: Claude <noreply@anthropic.com>")
     git(["commit", "-q", "--no-verify", "-F", "-"], cwd=CLONE, inp=msg)
-    commit = git(["rev-parse", "--short", "HEAD"], cwd=CLONE).strip()
-    if AUTO_RELEASE:
-        return f"v{version}", release_main(version), summary, None
-    branch = f"suggestion-{re.sub(r'[^A-Za-z0-9_-]', '', str(sid))[:60]}"
-    git(["push", "-q", "--force", "origin", f"HEAD:refs/heads/{branch}"], cwd=CLONE, timeout=300)
-    return f"v{version}", commit, summary, open_pr(branch, ap, who, version)
-
-
-def open_pr(branch, ap, who, version):
-    """One pull request per suggestion on Limitless-Scrum, for a person to review. Never merged here."""
-    title = f"{ap.get('title') or 'Suggestion'} (v{version})"[:200]
-    body = (f"Built by the Limitless Scrum suggestion agent from a plan approved in the app by {who}.\n\n"
-            "Claude only edited files; the agent checked that no protected file changed, then ran npm ci, "
-            "the changelog check, the build and the server tests with no secrets in reach.\n\n"
-            f"{RELEASE_NOTICE} Merge, `npm run release` and the website pull request are the release "
-            "manager's steps.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)")
-    prs = json.loads(run(["gh", "pr", "list", "--repo", CODE, "--head", branch, "--state", "open",
-                          "--json", "url"]))
-    if prs:
-        run(["gh", "pr", "edit", prs[0]["url"], "--title", title, "--body-file", "-"], inp=body)
-        return prs[0]["url"]
-    return run(["gh", "pr", "create", "--repo", CODE, "--head", branch, "--base", "main",
-                "--title", title, "--body-file", "-"], inp=body).strip()
-
-
-def release_main(version):
-    """Only with auto_release: push the commit to main and tag it (npm run release)."""
     git(["fetch", "-q", "--tags", "--force", "origin"], cwd=CLONE)
     if git(["rev-list", "--count", "HEAD..origin/main"], cwd=CLONE).strip() != "0":
-        p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "rebase", "-q", "origin/main"],
-                           cwd=CLONE, capture_output=True, text=True)
+        p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+                            "rebase", "-q", "origin/main"], cwd=CLONE, capture_output=True, text=True)
         if p.returncode != 0:
             git(["rebase", "--abort"], cwd=CLONE, check=False)
             raise RuntimeError("main changed while building and the change no longer applies cleanly.")
         check(version)
-    git(["push", "-q", "origin", "HEAD:main"], cwd=CLONE)
-    # npm run release (CLAUDE.md): tags v<top What's New entry>, pushes it, makes the GitHub release.
-    run(["npm", "run", "release"], cwd=CLONE, timeout=300)
-    return git(["rev-parse", "--short", "HEAD"], cwd=CLONE).strip()
+    commit = release(version)
+    return f"v{version}", commit, summary
+
+
+def changelog_top():
+    """The newest What's New entry, read by node in the sandbox (changelog.js is code Claude edited)."""
+    out = sandboxed([(["node", "--input-type=module", "-e",
+                       "import('./src/data/changelog.js').then(m => console.log(JSON.stringify(m.CHANGELOG[0])))"],
+                      "")], CLONE)[0]
+    return json.loads(out)
+
+
+def release(version):
+    """The only step with credentials, after every check passed. It runs no code from the tree: the
+    agent pushes main, tags and makes the GitHub release itself (what npm run release does), so
+    scripts/release.mjs and changelog.js never run with push rights."""
+    tag = f"v{version}"
+    top = changelog_top()
+    if top.get("version") != version:
+        raise RuntimeError(f"The newest What's New entry is {top.get('version')}, not {version}.")
+    taken = remote_tags()
+    if tag in taken or vtuple(version) <= highest_tag(taken):
+        raise RuntimeError(f"{tag} is no longer free (GitHub's highest tag is "
+                           f"v{'.'.join(map(str, highest_tag(taken)))}). Press Try again to build it as the next one.")
+    git(["push", "-q", "origin", "HEAD:main"], cwd=CLONE, timeout=300)
+    commit = git(["rev-parse", "--short", "HEAD"], cwd=CLONE).strip()
+    git(["tag", "-a", tag, "-m", f"Limitless Scrum {tag}"], cwd=CLONE)
+    git(["push", "-q", "origin", f"refs/tags/{tag}"], cwd=CLONE, timeout=300)
+    notes = "\n".join(f"- {i}" for i in top.get("items") or [])
+    try:
+        run(["gh", "release", "create", tag, "--repo", CODE, "--verify-tag", "--title", tag, "--notes-file", "-"],
+            inp=notes)
+    except RuntimeError as e:
+        log(f"tagged and pushed {tag}, but the GitHub release wasn't made: {e}")
+    return commit
 
 
 def bump_site(st, tag, title):
@@ -500,22 +510,13 @@ def build(st, plan):
     move(sid, "building")
     ship = st.setdefault("shipped", {}).get(sid)
     try:
-        # A retry after the change was already pushed picks up from there.
+        # A retry after the release was already tagged picks up from the website step.
         if ship and ship.get("revision") == ap.get("revision"):
-            tag, commit, summary, pr = ship["tag"], ship["commit"], ship.get("summary", ""), ship.get("pr")
+            tag, commit, summary = ship["tag"], ship["commit"], ship.get("summary", "")
         else:
-            tag, commit, summary, pr = implement(sid, ap, who)
-            st["shipped"][sid] = {"tag": tag, "commit": commit, "summary": summary[:1000],
-                                  "revision": ap.get("revision"), "pr": pr}
+            tag, commit, summary = implement(sid, ap, who)
+            st["shipped"][sid] = {"tag": tag, "commit": commit, "summary": summary[:1000], "revision": ap.get("revision")}
             save_state(st)
-        if not AUTO_RELEASE:
-            # building -> on_preview is the only non-error move planRules.js gives the agent; with no
-            # preview_url the app shows just the pull request link. Nothing is tagged or released.
-            move(sid, "on_preview", version=tag.lstrip("v"), commit=commit, pr_url=pr or "")
-            log(f"build {sid}: ready for review: {pr}. {RELEASE_NOTICE}")
-            alert(f"\U0001F440 Ready for review: {title}"[:120],
-                  f"Pull request {pr} is ready for review. {RELEASE_NOTICE}")
-            return
         url = bump_site(st, tag, title)
         if url:
             merge_when_green(url)
@@ -551,9 +552,6 @@ def go_live(plans, plan):
     move(sid, "going_live")
     try:
         if vtuple(live_version()) < vtuple(version):
-            if not AUTO_RELEASE:
-                raise RuntimeError(f"Limitless Scrum {version} isn't live yet. {RELEASE_NOTICE} "
-                                   "Press Try again once it is live, and the plan is marked Live.")
             sync(SITE, SITE_CLONE)
             pinned = re.search(r"Limitless-Scrum\.git#(v\d+\.\d+\.\d+)", open(os.path.join(SITE_CLONE, "compose.yaml")).read())
             if not pinned or vtuple(pinned.group(1)) < vtuple(version):
@@ -616,8 +614,6 @@ def main():
         write_plan(st, only, plans.get(only))
         return
 
-    if not AUTO_RELEASE:
-        log(RELEASE_NOTICE)
     # Most urgent first: going live, then builds, then new plans.
     for p in [p for p in plans.values() if p["status"] == "go_live_requested"]:
         go_live(plans, p)

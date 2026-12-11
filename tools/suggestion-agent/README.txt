@@ -2,8 +2,8 @@ Limitless Scrum suggestion agent
 ================================
 
 Turns suggestions a Co-Founder approved in Limitless Scrum into plans that a plan approver reviews
-in the app. Builds the approved ones and opens a pull request on Limitless-Scrum for a person to
-review. It does not release: the release manager merges, tags and ships it. Started from ETS's agent (Project-Tracker:
+in the app. Builds the approved ones, puts them on the preview, and puts them live when the
+approver presses Go live. Started from ETS's agent (Project-Tracker:
 project-tracker/tools/suggestion-agent); unlike it, everything is reviewed in the app, not on GitHub.
 
 FLOW (every 10 minutes, on the MacBook Pro)
@@ -33,18 +33,21 @@ buttons approve a plan or ask for a release to go live.
    Only then does it run `npm ci` (always fresh), the What's New check, `npm run build`,
    `npm run test:server` and `node --check` on server/*.js, in a child with only PATH, LANG,
    CI=1, a temporary HOME and an empty GH_CONFIG_DIR: no GitHub token, no secrets.
-4. Review. It pushes branch suggestion-<id> and opens (or updates) a pull request on
-   Limitless-Scrum. The plan moves to "On the preview" with the pull request link (planRules.js
-   gives the agent no other non-error move after building; there is no preview link) and the
-   approvers get a "Ready for review" alert. The agent stops there.
-5. Release, by the release manager: review and merge the pull request, `npm run release`, the
-   team-website-9082 pull request, the website release tag. Once the live site reports the
-   version, Go live / Try again marks the plan Live; before that it says the release manager
-   ships it.
-   The old automatic flow (push to main, tag, merge the website pull request, Go live release)
-   is still in agent.py, off unless config.json has "auto_release": true. Leave it off.
+   Only after all of that passes does the agent use credentials, and only for its own git and gh
+   commands (no hooks, no code from the tree): it pushes Limitless-Scrum main, tags it and makes
+   the GitHub release itself (what `npm run release` does). The version is the next free patch
+   above the highest v* tag on GitHub (`git ls-remote --tags`), checked again just before
+   tagging; if another release took it meanwhile, the plan needs attention and Try again
+   rebuilds it as the next version.
+4. Preview. It opens the team-website-9082 pull request that moves the Scrum tag in compose.yaml,
+   waits for its build check and merges it. About a minute later the release is on the preview,
+   https://dev-9082.firstpvrobotics.com/scrum/ (mentor password). The plan shows "On the preview".
+5. Go live, when the approver presses it: a new release tag in team-website-9082. The agent waits
+   until https://9082.firstpvrobotics.com/scrum/api/version reports the new version, then marks
+   the plan Live. Anything else that was on the preview goes live with it.
+   Undo: `sudo robotics-deploy back 9082 live` on the server (DEPLOYMENT.md).
 Any failure: the plan shows "Needs attention" with the error, and Try again repeats the step that
-failed. Nothing is merged or released by the agent.
+failed. Nothing goes live without a Go live press.
 
 Alerts: an in-app notification to the plan approvers (and any --alert-email accounts) when a plan
 is ready, a release is on the preview, something went live or needs attention; plus a phone push
@@ -82,7 +85,11 @@ The gh token must be a fine-grained personal access token scoped to only the
 MeckMan2025/Limitless-Scrum repository, with Contents: read and write and Pull requests: read and
 write (Metadata: read is added automatically), and nothing else: no other repositories, no admin,
 no workflows. Log gh in with it: `gh auth login --with-token` (paste it; it is not shown). Don't use
-a classic token or a full `gh auth login` session. The agent never needs team-website-9082.
+a classic token or a full `gh auth login` session.
+Note: the preview and Go live steps also open, merge and release in
+Pleasant-Valley-Robotics/team-website-9082. A Limitless-Scrum-only token can't do those, so they
+need a second fine-grained token for that repository alone (Contents and Pull requests write),
+or they fail with "Needs attention" until the release manager does them.
 
 USE
   Log:       ~/Library/Logs/Limitless-suggestion-agent.log
