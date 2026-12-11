@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.6.1',
+    date: '2026-12-10',
+    items: [
+      '🔒 Your notifications are now private: only you can see them, mark them read or clear them.',
+    ],
+  },
+  {
     version: '1.6.0',
     date: '2026-12-10',
     items: [
