@@ -140,10 +140,72 @@ class Versions(unittest.TestCase):
     def test_release_pushes_free_version(self):
         with mock.patch.object(agent, "changelog_top", return_value={"version": "1.7.2", "items": ["x"]}), \
                 mock.patch.object(agent, "remote_tags", return_value=["v1.7.0", "v1.7.1"]), \
+                mock.patch.object(agent, "github_token", return_value=None), \
                 mock.patch.object(agent, "git", return_value="abc123\n") as git, mock.patch.object(agent, "run"):
             self.assertEqual(agent.release("1.7.2"), "abc123")
             pushed = [c.args[0] for c in git.call_args_list if c.args[0][0] == "push"]
             self.assertEqual(pushed, [["push", "-q", "origin", "HEAD:main"], ["push", "-q", "origin", "refs/tags/v1.7.2"]])
+
+
+def keychain(tokens):
+    """A fake `security find-generic-password` that knows these accounts."""
+    def fake(cmd, **kw):
+        account = cmd[cmd.index("-a") + 1]
+        if account in tokens:
+            return subprocess.CompletedProcess(cmd, 0, tokens[account] + "\n", "")
+        return subprocess.CompletedProcess(cmd, 44, "", "not found")
+    return fake
+
+
+class Tokens(unittest.TestCase):
+    CODE_TOKEN, SITE_TOKEN = "code-token-for-test", "site-token-for-test"
+    BOTH = {"github-token-limitless-scrum": CODE_TOKEN, "github-token-team-website": SITE_TOKEN}
+
+    def test_each_repo_gets_its_own_token(self):
+        with mock.patch.object(agent.subprocess, "run", side_effect=keychain(self.BOTH)):
+            self.assertEqual(agent.github_env(agent.CODE)["GH_TOKEN"], self.CODE_TOKEN)
+            self.assertEqual(agent.github_env(agent.SITE)["GH_TOKEN"], self.SITE_TOKEN)
+
+    def test_no_token_keeps_normal_login(self):
+        with mock.patch.object(agent.subprocess, "run", side_effect=keychain({})):
+            self.assertIsNone(agent.github_env(agent.CODE))
+        with mock.patch.object(agent, "github_token", return_value=None), mock.patch.object(agent, "run") as run:
+            agent.gh(["pr", "list"], agent.SITE)
+            self.assertIsNone(run.call_args.kwargs["env"])
+            agent.git_remote(["push", "origin", "HEAD:main"], "/x", agent.CODE)
+            self.assertNotIn("credential.helper=", " ".join(run.call_args.args[0]))
+
+    def test_gh_and_git_calls_use_the_right_token_and_never_argv(self):
+        with mock.patch.object(agent.subprocess, "run", side_effect=keychain(self.BOTH)), \
+                mock.patch.object(agent, "run") as run:
+            agent.gh(["pr", "merge", "url"], agent.SITE)
+            self.assertEqual(run.call_args.kwargs["env"]["GH_TOKEN"], self.SITE_TOKEN)
+            agent.git_remote(["push", "-q", "origin", "HEAD:main"], "/x", agent.CODE)
+            cmd, env = run.call_args.args[0], run.call_args.kwargs["env"]
+            self.assertEqual(env["LIMITLESS_GIT_TOKEN"], self.CODE_TOKEN)
+            self.assertIn(f"credential.helper={agent.GIT_TOKEN_HELPER}", cmd)
+            for call in run.call_args_list:
+                self.assertFalse(any(tok in " ".join(call.args[0]) for tok in self.BOTH.values()))
+
+    def test_release_uses_code_token_only(self):
+        with mock.patch.object(agent, "changelog_top", return_value={"version": "1.7.2", "items": ["x"]}), \
+                mock.patch.object(agent, "remote_tags", return_value=["v1.7.1"]), \
+                mock.patch.object(agent, "github_token", side_effect=lambda r: {agent.CODE: "C", agent.SITE: "S"}[r]), \
+                mock.patch.object(agent, "run", return_value="abc\n") as run:
+            agent.release("1.7.2")
+            envs = [c.kwargs.get("env") for c in run.call_args_list if c.kwargs.get("env")]
+            self.assertTrue(envs)
+            self.assertTrue(all(e["GH_TOKEN"] == "C" for e in envs))
+
+    def test_sandbox_never_gets_a_token(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(agent, "github_token", return_value="T"):
+            self.assertFalse(any(v == "T" for v in agent.sandbox_env(tmp).values()))
+
+    def test_token_not_in_error(self):
+        with mock.patch.object(agent, "github_token", return_value="secret-xyz"):
+            with self.assertRaises(RuntimeError) as e:
+                agent.git_remote(["push", "origin", "nowhere"], _APP, agent.CODE)
+            self.assertNotIn("secret-xyz", str(e.exception))
 
 
 class Escaping(unittest.TestCase):
