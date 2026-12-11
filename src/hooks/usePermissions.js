@@ -2,8 +2,7 @@ import { useUser } from '../contexts/UserContext'
 import { isHomeTeamNumber } from '../data/team'
 import { hasRecordingRole } from '../lib/attendanceRoles'
 
-const LEAD_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
-  'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
+import { LEAD_TAGS } from '../lib/leadTags'
 
 // Account administration: resetting a password, creating someone's login,
 // deleting a member. These go through the admin-* edge functions, which check

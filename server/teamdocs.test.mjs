@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { start } from './test-harness.mjs'
 import { mergePatch } from '../src/lib/mergePatch.js'
 
-let h, lead, pm, member, visitor
+let captain, h, lead, pm, member, visitor
 const ON = ['home', 'calendar', 'attendance', 'onlineNow']
 const doc = async (id = 'feature_switches') => (await h.rest(lead.token, 'GET', `/scouting_schedule?id=eq.${id}&select=data`)).body[0]?.data
 // Exactly what teamDoc.set sends: only the change.
@@ -27,6 +27,7 @@ before(async () => {
   lead = await make('lead@example.org', 'Pat Lead', 'Co-Founder')
   pm = await make('pm@example.org', 'Paula PM', 'Project Manager')
   member = await make('member@example.org', 'Mo Member', 'Programming')
+  captain = await make('captain@example.org', 'Tia Captain', 'Team Lead')
   visitor = await make('visitor@example.org', 'Vee Visitor', 'Project Manager', { team_number: '1234' })
   // A visiting team's lead: on main their profile says team 1234 directly.
   await h.rest(lead.token, 'PATCH', `/profiles?id=eq.${visitor.id}`, { body: { team_number: '1234' } })
@@ -102,4 +103,13 @@ test('everyone still reads them, and the rest of scouting_schedule is as before'
   const mixed = await h.rest(lead.token, 'POST', '/scouting_schedule', { body: [{ id: 'feature_switches', data: { home: false } }, { id: 'role_trackers', data: {} }], headers: { Prefer: 'resolution=merge-duplicates' } })
   assert.equal(mixed.status, 400)
   assert.equal((await doc()).home, true)
+})
+
+// The lead roles come from one list (src/lib/leadTags.js), shared with the
+// app. teamDocs.js had its own copy without the Team Lead.
+test("a Team Lead changes the team's settings, like any lead", async () => {
+  const r = await save(captain, { calendar: false })
+  assert.ok(r.status === 200 || r.status === 201, `${r.status} ${JSON.stringify(r.body)}`)
+  assert.equal((await doc()).calendar, false)
+  assert.equal((await save(captain, { calendar: true })).status < 300, true)
 })

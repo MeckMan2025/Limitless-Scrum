@@ -21,13 +21,12 @@ import { publish } from './realtime.js'
 import { filterRows } from '../src/lib/restQuery.js'
 import { mergePatch } from '../src/lib/mergePatch.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
+// The lead roles, the same list the app uses (usePermissions), Team Lead included.
+import { LEAD_TAGS } from '../src/lib/leadTags.js'
 
 export const TEAM_DOCS = ['feature_switches', 'home_screen']
 const TABLE = 'scouting_schedule'
 
-// Must match LEAD_TAGS in src/hooks/usePermissions.js.
-const LEAD_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead',
-  'Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead']
 
 const json = (status, body) => ({ status, body, headers: {} })
 const refuse = (status, code, message) => json(status, { code, message, details: null, hint: null })
