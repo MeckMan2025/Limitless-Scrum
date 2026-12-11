@@ -32,13 +32,16 @@
 // by writing the row, and the agent can never approve its own plan or put
 // anything live.
 //
-// Approvers: by sign-in email, read from the accounts table, never from what
-// the browser sends. BUILT_IN_APPROVERS below, plus the ones added on the
-// robotics server with `node server/cli.js plan-approver add <email>` (kept in
+// Approvers: accounts, bound by id (see "approvers" below), never what the
+// browser sends. BUILT_IN_APPROVERS below, plus the ones added on the robotics
+// server with `node server/cli.js plan-approver add <email>` (kept in
 // server_meta, so a teammate's address need not be in this public repository).
+// User Management can't move a login email onto or off an approver, reset an
+// approver's password or delete their account (functions.js), and an
+// approver's address can't be invited from the app (invites-rule.js).
 
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
-import { findUserById } from './auth.js'
+import { findUserById, findUserByEmail } from './auth.js'
 import { publish } from './realtime.js'
 
 export const PLAN_TABLE = 'suggestion_plans'
@@ -57,6 +60,8 @@ const AGENT_MOVES = {
   building: ['approved', 'building'],
   on_preview: ['building'],
   going_live: ['go_live_requested', 'going_live'],
+  // From on_preview only when it went live with a later release an approver
+  // put live (agentPlans checks that); never on the agent's word alone.
   live: ['going_live', 'on_preview'],
   needs_attention: ['', 'requested', 'planning', 'changes_requested', 'approved', 'building', 'go_live_requested', 'going_live'],
 }
@@ -64,23 +69,50 @@ const AGENT_MOVES = {
 const AGENT_FIELDS = {
   kind: 'kind', title: 300, summary: 1000, problem: MAX_TEXT, opportunity: MAX_TEXT, plan: MAX_TEXT,
   whats_new: 500, reply_draft: 2000, files: 'list', questions: 'list',
-  version: 40, commit: 80, pr_url: 300, preview_url: 300, error: 4000, failed_step: 'step',
+  version: 40, commit: 80, pr_url: 300, preview_url: 300, error: 4000,
 }
+// Which step failed, from where the plan was when the agent gave up: recorded
+// here, never taken from the agent (approver's Try again goes back to it).
+const STEP_OF = {
+  '': 'plan', requested: 'plan', planning: 'plan', changes_requested: 'plan',
+  approved: 'build', building: 'build', go_live_requested: 'live', going_live: 'live',
+}
+const vtuple = (v) => { const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(v ?? '')); return m ? m.slice(1).map(Number) : null }
+const vcmp = (a, b) => { for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i]; return 0 }
 
 const fail = (status, error) => ({ status, body: { error } })
 const now = () => new Date().toISOString()
 
 // ---- approvers ---------------------------------------------------------------
+//
+// An approver is an ACCOUNT (its id), not an address: approving a plan ships
+// code, and a login email can be changed or claimed (an invitation and a
+// sign-up, or User Management). The list lives in server_meta as
+// [{ email, id }]. `cli.js plan-approver add <email>` binds the address to its
+// account when one exists; an address with no account yet is kept as pending
+// (id null) and approves nothing until the CLI is run again after they sign
+// up. The built-in approvers are bound the same way when the server starts (and
+// on any plan-approver command). Once bound, an entry keeps its id.
 
 const clean = (e) => String(e || '').trim().toLowerCase()
 
-export async function addedApprovers(db = pool) {
+// The stored entries: [{ email, id|null }]. Older lists of plain addresses read as pending.
+export async function approverEntries(db = pool) {
   const { rows } = await db.query('select value from server_meta where key = $1', [META])
-  try { return rows.length ? JSON.parse(rows[0].value).map(clean).filter(Boolean) : [] } catch { return [] }
+  let list = []
+  try { list = rows.length ? JSON.parse(rows[0].value) : [] } catch { list = [] }
+  const out = new Map()
+  for (const e of Array.isArray(list) ? list : []) {
+    const email = clean(typeof e === 'string' ? e : e?.email)
+    if (!email.includes('@')) continue
+    const id = typeof e === 'object' && e?.id ? String(e.id) : null
+    out.set(email, { email, id: out.get(email)?.id || id })
+  }
+  return [...out.values()]
 }
 
-export async function setAddedApprovers(list) {
-  const value = JSON.stringify([...new Set(list.map(clean).filter((e) => e.includes('@')))].sort())
+async function saveEntries(list) {
+  const value = JSON.stringify([...list].sort((a, b) => a.email.localeCompare(b.email)))
   await pool.query(
     `insert into server_meta (key, value) values ($1, $2)
      on conflict (key) do update set value = excluded.value`,
@@ -88,17 +120,71 @@ export async function setAddedApprovers(list) {
   )
 }
 
-export const allApprovers = async () => [...new Set([...BUILT_IN_APPROVERS.map(clean), ...await addedApprovers()])]
+// Bind `email` to its account, if it has one and isn't bound yet. Returns the entry.
+export async function addApprover(email) {
+  const addr = clean(email)
+  const list = await approverEntries()
+  let entry = list.find((e) => e.email === addr)
+  if (!entry) { entry = { email: addr, id: null }; list.push(entry) }
+  if (!entry.id) {
+    const user = await findUserByEmail(addr)
+    if (user) entry.id = String(user.id)
+  }
+  await saveEntries(list)
+  return entry
+}
 
-// The caller's name and whether they may approve, from the accounts table.
+export async function removeApprover(email) {
+  const addr = clean(email)
+  await saveEntries((await approverEntries()).filter((e) => e.email !== addr || BUILT_IN_APPROVERS.includes(addr)))
+}
+
+// Bind each built-in address that has an account and no binding yet.
+export async function bindBuiltInApprovers() {
+  const list = await approverEntries()
+  for (const addr of BUILT_IN_APPROVERS.map(clean)) {
+    if (list.some((e) => e.email === addr && e.id)) continue
+    await addApprover(addr)
+  }
+}
+
+// Every approver address, bound or pending (for alerts and the CLI's list).
+export const allApprovers = async () =>
+  [...new Set([...BUILT_IN_APPROVERS.map(clean), ...(await approverEntries()).map((e) => e.email)])]
+
+// The bound approvers' sign-in addresses, for the agent's alerts.
+export async function boundApproverEmails() {
+  const out = []
+  for (const e of await approverEntries()) {
+    if (!e.id) continue
+    const user = await findUserById(e.id)
+    if (user?.email) out.push(clean(user.email))
+  }
+  return [...new Set(out)]
+}
+
+// Is this account, or this address, an approver's (bound or pending, built in included)?
+// User Management may not move a login email onto or off one.
+export async function isApproverAccountOrEmail({ id, email } = {}) {
+  const entries = await approverEntries()
+  if (id && entries.some((e) => e.id === String(id))) return true
+  const addr = clean(email)
+  return !!addr && (BUILT_IN_APPROVERS.map(clean).includes(addr) || entries.some((e) => e.email === addr))
+}
+
+// The caller's name and whether they may approve: by account id only.
 async function approver(claims) {
-  const user = claims?.sub ? await findUserById(claims.sub) : null
-  if (!user) return null
-  const email = clean(user.email)
-  if (!(await allApprovers()).includes(email)) return null
-  const profile = (await readTable(pool, 'profiles', new URLSearchParams({ id: `eq.${claims.sub}` })))
-    .find((r) => String(r.id) === String(claims.sub))
-  return { id: claims.sub, name: profile?.display_name || email }
+  const id = String(claims?.sub || '')
+  if (!id) return null
+  const entry = (await approverEntries()).find((e) => e.id === id)
+  if (!entry) return null
+  const user = await findUserById(id)
+  // Still the address it was bound with: a login email moved since (which the
+  // app refuses) unbinds it until the CLI binds it again.
+  if (!user || clean(user.email) !== entry.email) return null
+  const profile = (await readTable(pool, 'profiles', new URLSearchParams({ id: `eq.${id}` })))
+    .find((r) => String(r.id) === id)
+  return { id, name: profile?.display_name || clean(user.email) }
 }
 
 // ---- REST: read-only ---------------------------------------------------------
@@ -234,7 +320,6 @@ function agentFields(body) {
     if (!(k in (body || {}))) continue
     const v = body[k]
     if (rule === 'kind') { if (KINDS.includes(v)) out[k] = v; continue }
-    if (rule === 'step') { if (['plan', 'build', 'live'].includes(v)) out[k] = v; continue }
     if (rule === 'list') { out[k] = Array.isArray(v) ? v.map((x) => String(x).slice(0, 300)).slice(0, 40) : []; continue }
     out[k] = v == null ? null : String(v).slice(0, rule)
   }
@@ -264,7 +349,19 @@ export async function agentPlans(method, path, query, body) {
       const s = await suggestionOf(db, id)
       if (!s || s.status !== 'approved') return fail(409, 'Only an approved suggestion gets a plan')
     }
-    let row = { ...(old || { id, suggestion_id: id, created_at: now(), revision: 0 }), ...agentFields(body) }
+    if (next === 'live' && from === 'on_preview') {
+      // Released together with a later one: only if a plan an approver put
+      // live (Go live) is live now at this version or newer.
+      const mine = vtuple(old?.version)
+      const covered = mine && (await readTable(db, PLAN_TABLE)).some((p) => p.id !== id && p.status === 'live'
+        && p.go_live_by && vtuple(p.version) && vcmp(vtuple(p.version), mine) >= 0)
+      if (!covered) return fail(409, 'A plan on the preview goes live only with Go live (or with a later release that went live)')
+    }
+    const fields = agentFields(body)
+    // The version is the build's: set when it reaches the preview, not later.
+    if (next !== 'on_preview') delete fields.version
+    let row = { ...(old || { id, suggestion_id: id, created_at: now(), revision: 0 }), ...fields }
+    if (next === 'needs_attention') row.failed_step = STEP_OF[from] || 'plan'
     if (next === 'plan_ready') {
       if (!KINDS.includes(row.kind) || !row.title) return fail(400, 'A ready plan needs a kind and a title')
       row.revision = Number(row.revision || 0) + 1

@@ -49,6 +49,11 @@ before(async () => {
   await person('lead', 'lead@example.org', 'Co-Founder', 'Lena Lead')
   await person('ben', 'ben@example.org', 'Programming', 'Ben Member')
   await person('ev', 'everett@example.org', 'Co-Founder', 'Ev Later')
+  await person('mentor', 'mentor@example.org', 'Mentor', 'Mo Mentor')
+  await person('pl', 'pl@example.org', 'Programming Lead', 'Pat Lead')
+  // The built-in approver's account was made after the server started: the CLI
+  // binds it (the server does at start-up when the account already exists).
+  h.cli('plan-approver', 'list')
   agentKey = /(lsa_[A-Za-z0-9_-]+)/.exec(h.cli('agent-key'))?.[1]
   assert.ok(agentKey)
 })
@@ -189,11 +194,16 @@ test('an approver asks for a plan for an older approved idea; plan-approver add 
   assert.equal((await agent('POST', '/plans/s-old', { status: 'planning' })).status, 200)
 
   assert.equal((await act('ev', 'me')).body.canApprove, false)
+  // No account yet: pending, approves nothing, and said so.
+  const pending = h.cli('plan-approver', 'add', 'later@example.org')
+  assert.match(pending, /no account yet/)
+  assert.match(pending, /later@example\.org.*PENDING/)
   const out = h.cli('plan-approver', 'add', 'Everett@Example.org')
   assert.match(out, /everett@example\.org/)
   assert.equal((await act('ev', 'me')).body.canApprove, true)
-  assert.deepEqual((await agent('GET', '/approvers')).body.sort(), [APPROVER, 'everett@example.org'])
+  assert.deepEqual((await agent('GET', '/approvers')).body.sort(), [APPROVER, 'everett@example.org'], 'bound approvers only')
   h.cli('plan-approver', 'remove', 'everett@example.org')
+  h.cli('plan-approver', 'remove', 'later@example.org')
   assert.equal((await act('ev', 'me')).body.canApprove, false)
 })
 
@@ -229,4 +239,71 @@ test("plans are our own team's: a visiting team reads none and hears none", asyn
   assert.ok(heard.ben.length >= 1, 'our member hears it')
   assert.equal((await h.rest(P.ben.token, 'GET', '/suggestion_plans?id=eq.s-ours')).body[0]?.status, 'plan_ready', 'and reads it')
   for (const ws of sockets) ws.close()
+})
+
+// ---- 1.7.1 security fixes -----------------------------------------------------
+
+test('approvers are accounts: a login email moved onto an approver address approves nothing', async () => {
+  const fn = (who, name, body) => h.api('POST', `/functions/v1/${name}`, { auth: P[who].token, body })
+  // A pending approver's address can't be invited, given to a new account, or moved onto one.
+  h.cli('plan-approver', 'add', 'pending@example.org')
+  assert.equal((await h.rest(P.lead.token, 'POST', '/approved_emails', { body: { email: 'Pending@Example.org ', role: 'member' } })).status, 403, 'invite')
+  assert.equal((await h.rest(P.lead.token, 'POST', '/approved_emails?on_conflict=email', { body: { email: 'pending@example.org', role: 'member' }, headers: { Prefer: 'resolution=merge-duplicates' } })).status, 403, 'upsert invite')
+  assert.equal((await fn('lead', 'admin-create-user', { email: 'pending@example.org', password: 'long-enough-1', displayName: 'Pen' })).status, 403, 'create')
+  assert.equal((await fn('mentor', 'admin-reset-password', { userId: P.ben.id, newEmail: 'pending@example.org' })).status, 403, 'onto a pending address')
+  // The built-in approver's account can't be moved off its address, nor a senior take it.
+  assert.equal((await fn('mentor', 'admin-reset-password', { userId: P.andrew.id, newEmail: 'moved@example.org' })).status, 403, 'off the approver')
+  assert.equal((await fn('mentor', 'admin-reset-password', { userId: P.ben.id, newEmail: APPROVER })).status, 403, 'onto the approver address')
+  // Nor can anyone else reset an approver's password, or delete the account.
+  assert.equal((await fn('mentor', 'admin-reset-password', { userId: P.andrew.id, newPassword: 'taken-over-123' })).status, 403, 'password')
+  assert.equal((await fn('mentor', 'admin-delete-user', { userId: P.andrew.id })).status, 403, 'delete')
+  assert.equal((await act('andrew', 'me')).body.canApprove, true, 'still the approver')
+  // Only senior leads change login emails, and never their own this way.
+  assert.equal((await fn('pl', 'admin-reset-password', { userId: P.ben.id, newEmail: 'ben2@example.org' })).status, 403, 'non-senior lead')
+  assert.equal((await fn('mentor', 'admin-reset-password', { userId: P.mentor.id, newEmail: 'mo2@example.org' })).status, 403, 'own email')
+  const ok = await fn('mentor', 'admin-reset-password', { userId: P.ben.id, newEmail: 'ben2@example.org' })
+  assert.equal(ok.status, 200, JSON.stringify(ok.body))
+  await fn('mentor', 'admin-reset-password', { userId: P.ben.id, newEmail: 'ben@example.org' })
+  // A pending address on its own approves nothing, even if an account gets it
+  // outside the app (cli.js approve, sign-up); binding is the CLI's.
+  h.cli('approve', 'pending@example.org')
+  const su = await h.api('POST', '/auth/v1/signup', { body: { email: 'pending@example.org', password: 'test-password-1' } })
+  assert.equal(su.status, 200)
+  assert.equal((await h.api('POST', '/functions/v1/suggestion-plan', { auth: su.body.access_token, body: { action: 'me' } })).body.canApprove, false, 'pending until bound')
+  h.cli('plan-approver', 'add', 'pending@example.org')
+  assert.equal((await h.api('POST', '/functions/v1/suggestion-plan', { auth: su.body.access_token, body: { action: 'me' } })).body.canApprove, true, 'bound by the CLI')
+  h.cli('plan-approver', 'remove', 'pending@example.org')
+  assert.equal((await h.api('POST', '/functions/v1/suggestion-plan', { auth: su.body.access_token, body: { action: 'me' } })).body.canApprove, false)
+})
+
+test('the agent: nothing goes live from the preview without Go live; it never says which step failed', async () => {
+  const ship = async (id, version) => {
+    await suggestion(id)
+    const ready = await readyPlan(id)
+    assert.equal((await act('andrew', 'approve', { suggestionId: id, revision: ready.revision })).status, 200)
+    assert.equal((await agent('POST', `/plans/${id}`, { status: 'building' })).status, 200)
+    assert.equal((await agent('POST', `/plans/${id}`, { status: 'on_preview', version })).status, 200)
+  }
+  // Above every version the earlier tests put live (9.9.9).
+  await ship('s-a', '10.0.1')
+  assert.equal((await agent('POST', '/plans/s-a', { status: 'live' })).status, 409, 'no Go live')
+  // A later release an approver put live takes the earlier one with it.
+  await ship('s-b', '10.0.2')
+  assert.equal((await act('andrew', 'go_live', { suggestionId: 's-b' })).status, 200)
+  assert.equal((await agent('POST', '/plans/s-b', { status: 'going_live', version: '99.0.0' })).status, 200)
+  assert.equal((await plan('s-b')).version, '10.0.2', 'the version is set at the preview only')
+  assert.equal((await agent('POST', '/plans/s-b', { status: 'live' })).status, 200)
+  assert.equal((await agent('POST', '/plans/s-a', { status: 'live' })).status, 200, 'released together')
+  // ...but not a newer one still on the preview.
+  await ship('s-c', '10.0.3')
+  assert.equal((await agent('POST', '/plans/s-c', { status: 'live' })).status, 409)
+
+  // failed_step comes from where the plan was, not from the agent: a failed
+  // build can't be turned into a Go live by Try again.
+  await suggestion('s-step')
+  const ready = await readyPlan('s-step')
+  await act('andrew', 'approve', { suggestionId: 's-step', revision: ready.revision })
+  const na = await agent('POST', '/plans/s-step', { status: 'needs_attention', failed_step: 'live', error: 'x' })
+  assert.equal(na.body.failed_step, 'build')
+  assert.equal((await act('andrew', 'retry', { suggestionId: 's-step' })).body.status, 'approved')
 })

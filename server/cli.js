@@ -24,7 +24,7 @@ import { pool, migrate, readTable, lockTable, putRow, transaction } from './db.j
 import { createUser, findUserByEmail, hashPassword, signupAllowed } from './auth.js'
 import { makeAgentKey, removeAgentKey } from './agent.js'
 import { KNOWN_TAGS as KNOWN_ROLES, newUnknownRoles, unknownMessage } from '../src/lib/roleCatalog.js'
-import { BUILT_IN_APPROVERS, addedApprovers, setAddedApprovers, allApprovers } from './planRules.js'
+import { BUILT_IN_APPROVERS, approverEntries, addApprover, removeApprover, bindBuiltInApprovers, allApprovers } from './planRules.js'
 
 const [cmd, emailArg, ...rest] = process.argv.slice(2)
 const email = String(emailArg || '').trim().toLowerCase()
@@ -111,19 +111,36 @@ async function main() {
   }
   if (cmd === 'plan-approver') {
     // emailArg is the verb here: plan-approver [list | add <email> | remove <email>]
+    // Approvers are accounts (planRules.js): add binds the address to its account's id.
     const verb = email || 'list'
     const addr = String(roles || '').trim().toLowerCase()
-    const added = await addedApprovers()
     if ((verb === 'add' || verb === 'remove') && !addr.includes('@')) {
       console.error(`Usage: node server/cli.js plan-approver ${verb} <email>`); process.exitCode = 1; return
     }
-    if (verb === 'add') await setAddedApprovers([...added, addr])
-    else if (verb === 'remove') {
+    if (!['add', 'remove', 'list'].includes(verb)) {
+      console.error('Usage: node server/cli.js plan-approver [list | add <email> | remove <email>]'); process.exitCode = 1; return
+    }
+    await bindBuiltInApprovers()
+    if (verb === 'add') {
+      const entry = await addApprover(addr)
+      if (entry.id) {
+        // Binding trusts whoever holds the address now: show who that is.
+        const p = (await readTable(pool, 'profiles', new URLSearchParams({ id: `eq.${entry.id}` }))).find((r) => String(r.id) === entry.id)
+        console.log(`${addr} is bound to account ${entry.id} (${p?.display_name || 'no profile yet'}). Check that this is them.`)
+      } else {
+        console.log(`${addr} has no account yet, so it approves nothing for now. Once they have signed up, run\n`
+          + `  node server/cli.js plan-approver add ${addr}\nagain to bind it to their account.`)
+      }
+    } else if (verb === 'remove') {
       if (BUILT_IN_APPROVERS.includes(addr)) console.log(`${addr} is built in (server/planRules.js); it stays.`)
-      await setAddedApprovers(added.filter((e) => e !== addr))
-    } else if (verb !== 'list') { console.error('Usage: node server/cli.js plan-approver [list | add <email> | remove <email>]'); process.exitCode = 1; return }
+      await removeApprover(addr)
+    }
     console.log('Plan approvers (they approve plans and put releases live on the Suggestions page):')
-    for (const e of await allApprovers()) console.log(`  ${e}${BUILT_IN_APPROVERS.includes(e) ? '  (built in)' : ''}${(await findUserByEmail(e)) ? '' : '  (no account yet)'}`)
+    const entries = await approverEntries()
+    for (const e of await allApprovers()) {
+      const bound = entries.find((x) => x.email === e)?.id
+      console.log(`  ${e}${BUILT_IN_APPROVERS.includes(e) ? '  (built in)' : ''}${bound ? '' : '  (PENDING: no account bound yet; approves nothing)'}`)
+    }
     return
   }
   if (cmd === 'agent-key') {

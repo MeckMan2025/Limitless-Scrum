@@ -24,7 +24,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { publish } from './realtime.js'
-import { agentPlans, allApprovers } from './planRules.js'
+import { agentPlans, boundApproverEmails } from './planRules.js'
 
 const META = 'agent_key_sha256'
 const sha256 = (s) => createHash('sha256').update(String(s)).digest()
@@ -85,7 +85,7 @@ export async function handleAgent(method, path, query, body, req) {
 
   if (path === '/plans' || path.startsWith('/plans/')) return agentPlans(method, path, query, body)
 
-  if (method === 'GET' && path === '/approvers') return json(200, await allApprovers())
+  if (method === 'GET' && path === '/approvers') return json(200, await boundApproverEmails())
 
   if (method === 'POST' && path === '/notify') {
     const emails = Array.isArray(body?.emails) ? body.emails.map((e) => String(e).trim().toLowerCase()).filter(Boolean) : []
