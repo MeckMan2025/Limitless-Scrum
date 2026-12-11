@@ -1,9 +1,9 @@
 // Who may write attendance: the same rule the app shows (src/lib/attendanceRoles.js),
 // applied here so it holds for every request, not only the ones the app sends.
 //
-// Reads stay open to every signed-in person, as before. Writes (POST, PATCH,
-// DELETE) to the attendance tables come only from accounts whose profile
-// function_tags include a recording role. The badge kiosk needs nothing extra:
+// Reads and writes reach only your own team's attendance (teamScope.js). Writes
+// (POST, PATCH, DELETE) to the attendance tables come only from accounts whose
+// profile function_tags include a recording role. The badge kiosk needs nothing extra:
 // it runs signed in as the person who opened it.
 
 import { pool, readTable } from './db.js'

@@ -233,8 +233,11 @@ test('anonymous writes are 401, as before', async () => {
   }
 })
 
-test('everyone signed in can still read attendance', async () => {
-  for (const key of [...RECORDERS, ...OTHERS]) {
+test("everyone on the team can still read attendance (an account with no profile yet: none)", async () => {
+  for (const tbl of ['attendance_sessions', 'attendance_records']) {
+    assert.deepEqual((await rest(people.noProfile, 'GET', `/${tbl}?select=*`)).body, [], `noProfile reads no ${tbl} (teamScope.js)`)
+  }
+  for (const key of [...RECORDERS, ...OTHERS].filter((k) => k !== 'noProfile')) {
     for (const tbl of ['attendance_sessions', 'attendance_records']) {
       const res = await rest(people[key], 'GET', `/${tbl}?select=*`)
       assert.equal(res.status, 200, `${key} reads ${tbl}`)
@@ -267,7 +270,9 @@ test('removing a member through admin-delete-user removes their attendance, and 
   const theirs = newRecord(session.id, leaving.name)
   const someoneElses = newRecord(session.id, people.member.name)
   const visiting = { ...newRecord(session.id, leaving.name), team_number: '1234' } // same name, another team
-  assert.equal((await rest(people.pm, 'POST', '/attendance_records', { body: [theirs, someoneElses, visiting] })).status, 201)
+  assert.equal((await rest(people.pm, 'POST', '/attendance_records', { body: [theirs, someoneElses] })).status, 201)
+  // Another team's row goes straight into the store: our PM can't write it (teamScope.js).
+  await db.query('insert into scrum.rows (tbl, id, data) values ($1, $2, $3)', ['attendance_records', String(visiting.id), visiting])
 
   const res = await api('POST', '/functions/v1/admin-delete-user', { auth: people.cofounder.token, body: { userId: leaving.id } })
   assert.equal(res.status, 200, res.text.slice(0, 200))
