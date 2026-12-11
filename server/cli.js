@@ -16,6 +16,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { pool, migrate, readTable, lockTable, putRow, transaction } from './db.js'
 import { findUserByEmail, hashPassword } from './auth.js'
 import { makeAgentKey, removeAgentKey } from './agent.js'
+import { KNOWN_TAGS as KNOWN_ROLES, newUnknownRoles, unknownMessage } from '../src/lib/roleCatalog.js'
 
 const [cmd, emailArg, roles] = process.argv.slice(2)
 const email = String(emailArg || '').trim().toLowerCase()
@@ -23,6 +24,8 @@ const email = String(emailArg || '').trim().toLowerCase()
 async function main() {
   await migrate()
   if (cmd === 'approve' && email.includes('@')) {
+    const unknown = newUnknownRoles('', roles)
+    if (unknown.length) { console.error(`${unknownMessage(unknown)}. Roles: ${[...KNOWN_ROLES].join(', ')}`); process.exitCode = 1; return }
     await transaction(async (db) => {
       await lockTable(db, 'approved_emails')
       const existing = (await readTable(db, 'approved_emails')).find((r) => String(r.email).toLowerCase() === email)

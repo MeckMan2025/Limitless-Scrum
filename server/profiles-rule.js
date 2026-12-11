@@ -28,6 +28,7 @@ import { approvedRole } from './auth.js'
 import { filterRows } from '../src/lib/restQuery.js'
 import { parsePrefer, conflictColumns, upsertTarget, insertClash } from './restWrite.js'
 import { inviteRoles } from '../src/lib/inviteRoles.js'
+import { newUnknownTags, unknownMessage } from '../src/lib/roleCatalog.js'
 import { ADMIN_TAGS, SENIOR_TAGS, teamKey, isTeamLogin, authorizeAdmin } from './functions.js'
 
 // Fields that grant power or reach. Must cover everything UserContext.jsx,
@@ -38,7 +39,7 @@ export const POWER = [
 ]
 
 const deny = (message, status = 403) => ({
-  status, body: { code: status === 409 ? '23505' : '42501', message, details: null, hint: null }, headers: {},
+  status, body: { code: status === 409 ? '23505' : status === 400 ? '22023' : '42501', message, details: null, hint: null }, headers: {},
 })
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 const tagsOf = (row) => (Array.isArray(row?.function_tags) ? row.function_tags : [])
@@ -139,7 +140,8 @@ export async function guardProfiles(method, query, body, req, claims) {
     const id = String(row?.id ?? next.id ?? '')
     const asAdmin = await admin()
     const touchesPower = POWER.some((f) => f in next && !same(next[f], row?.[f]))
-    if (!row && id === me && !asAdmin) {
+    const signUp = !row && id === me && !asAdmin
+    if (signUp) {
       // Sign-up: powers come from the invitation, nothing else.
       const inv = await invited(claims.email)
       for (const f of POWER) delete next[f]
@@ -153,6 +155,14 @@ export async function guardProfiles(method, query, body, req, claims) {
     } else if (touchesPower || id !== me) {
       const r = adminMay(asAdmin, row, next)
       if (r) return r
+    }
+    // Only roles from the team's list can be given (roleCatalog.js); ones a
+    // profile already holds stay. After who-may-do-it, so a member still
+    // hears 403. Not at sign-up: those come from the invitation, checked
+    // when it was written.
+    if (!signUp && 'function_tags' in next) {
+      const bad = newUnknownTags(tagsOf(row), tagsOf(next))
+      if (bad.length) return deny(unknownMessage(bad), 400)
     }
     const n = nameAllowed(all, row, next)
     if (n) return n
