@@ -4,7 +4,7 @@
 // Co-Founder approved in the app into proposals on a private GitHub repository,
 // and builds the ones that get approved there. It needs very little from here:
 //
-//   GET  /suggestions?status=approved   approved suggestions: id, text, team, date, status, reply
+//   GET  /suggestions?status=approved   approved suggestions: id, text, team, date, status, priority, reply
 //   GET  /suggestions/<id>              one suggestion, the same fields
 //   POST /notify  {emails, title, body} an in-app notification to those accounts
 //
@@ -55,6 +55,7 @@ const view = (s) => ({
   team_number: s.team_number ?? null,
   created_at: s.created_at ?? null,
   status: s.status || 'pending',
+  priority: s.priority ?? null,
   reply: s.reply ?? null,
 })
 

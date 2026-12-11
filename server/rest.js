@@ -26,6 +26,7 @@ import * as dm from './dm.js'
 import { guardTeamDocs } from './teamDocs.js'
 import { POLL_TABLES, handlePolls } from './pollRules.js'
 import { ANNOUNCEMENT_TABLE, handleAnnouncements } from './announcementRules.js'
+import { guardSuggestions } from './suggestionRules.js'
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 
@@ -73,6 +74,7 @@ export async function handleRest(method, path, query, body, req, claims) {
   const teamDocAnswer = table === 'scouting_schedule' && await guardTeamDocs(method, query, body, req, claims); if (teamDocAnswer) return teamDocAnswer
   if (POLL_TABLES.includes(table)) return handlePolls(method, table, query, body, req, claims)
   if (table === ANNOUNCEMENT_TABLE) return handleAnnouncements(method, table, query, body, req, claims)
+  const refusedSuggestion = table === 'suggestions' && await guardSuggestions(method, query, body, req, claims); if (refusedSuggestion) return refusedSuggestion
 
   const prefer = String(req.headers.prefer || '')
   const accept = String(req.headers.accept || '')
