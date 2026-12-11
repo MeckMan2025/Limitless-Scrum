@@ -863,7 +863,6 @@ function Dashboard({ events, taskEvents, username, onOpenEvent, onOpenTask, onTo
     .filter(t => t.date_key >= todayKey && t.date_key <= weekEndKey && (t.assignee || '').toLowerCase() === (username || '').toLowerCase() && t.status !== 'done' && t.status !== 'completed')
     .sort((a, b) => a.date_key.localeCompare(b.date_key))
     .slice(0, 4), [taskEvents, username, todayKey, weekEndKey])
-  const birthdays = all.filter(e => e.category === 'birthday').slice(0, 3)
   const nextComp = all.find(e => e.category === 'competition')
 
   const Card = ({ title, children, accent, action }) => (
@@ -878,7 +877,7 @@ function Dashboard({ events, taskEvents, username, onOpenEvent, onOpenTask, onTo
   )
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
       <Card title="This Week" accent="#3b82f6">
         {upcoming.length === 0 ? <p className="text-xs text-gray-400">Nothing scheduled this week.</p> : (
           <ul className="space-y-1">
@@ -900,18 +899,6 @@ function Dashboard({ events, taskEvents, username, onOpenEvent, onOpenTask, onTo
                 <span className="w-1.5 h-1.5 rounded-full inline-block mr-1.5" style={{ background: TASK_PRIORITY_COLOR[t.priority] || '#9ca3af' }} />
                 <span className="font-medium text-gray-700">{t.name}</span>
                 <span className="text-gray-400"> · {formatHuman(fromKey(t.date_key))}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-      <Card title="Birthdays This Week" accent="#ec4899">
-        {birthdays.length === 0 ? <p className="text-xs text-gray-400">No birthdays this week.</p> : (
-          <ul className="space-y-1">
-            {birthdays.map(b => (
-              <li key={b.id + b.date_key} onClick={() => onOpenEvent(b)} className="text-xs cursor-pointer hover:bg-gray-50 rounded px-1 py-0.5 truncate">
-                🎂 <span className="font-medium text-gray-700">{b.name}</span>
-                <span className="text-gray-400"> · {formatHuman(fromKey(b.date_key))}</span>
               </li>
             ))}
           </ul>
