@@ -2,8 +2,8 @@ Limitless Scrum suggestion agent
 ================================
 
 Turns suggestions a Co-Founder approved in Limitless Scrum into plans that a plan approver reviews
-in the app. Builds the approved ones, puts them on the preview, and puts them live when the
-approver presses Go live. Started from ETS's agent (Project-Tracker:
+in the app. Builds the approved ones and opens a pull request on Limitless-Scrum for a person to
+review. It does not release: the release manager merges, tags and ships it. Started from ETS's agent (Project-Tracker:
 project-tracker/tools/suggestion-agent); unlike it, everything is reviewed in the app, not on GitHub.
 
 FLOW (every 10 minutes, on the MacBook Pro)
@@ -22,20 +22,29 @@ buttons approve a plan or ask for a release to go live.
      Reject             drop it
    An approval is for the exact revision on screen; if the plan changed meanwhile it is refused.
    The server keeps a frozen copy of the approved plan, and that copy is what gets built.
-3. Build. In its own checkout (~/Limitless-agent/Limitless-Scrum), Claude implements exactly the
-   approved plan and adds its What's New item (src/data/changelog.js). The script checks: no
-   protected files touched (.github/, tools/, server/agent.js, server/cli.js, server/auth.js,
-   server/planRules.js, Dockerfile, compose.yaml, robotics.yml, .env*), `npm run build` passes and
-   every server/*.js loads. Then it pushes Limitless-Scrum main and runs `npm run release`.
-4. Preview. It opens the team-website-9082 pull request that moves the Scrum tag in compose.yaml,
-   waits for its build check and merges it. About a minute later the release is on the preview,
-   https://dev-9082.firstpvrobotics.com/scrum/ (mentor password). The plan shows "On the preview".
-5. Go live, when the approver presses it: a new release tag in team-website-9082. The agent waits
-   until https://9082.firstpvrobotics.com/scrum/api/version reports the new version, then marks
-   the plan Live. Anything else that was on the preview goes live with it.
-   Undo: `sudo robotics-deploy back 9082 live` on the server (DEPLOYMENT.md).
+3. Build. In its own checkout (~/Limitless-agent/Limitless-Scrum, reset with `git clean -ffdx`
+   and emptied .git/hooks), Claude implements exactly the approved plan and adds its What's New
+   item (src/data/changelog.js). Claude can only read and edit files: no Bash, no commands.
+   The script then compares the tree with the base commit (`git diff --name-only` plus every
+   untracked or ignored file) and refuses the run if any protected path changed (PROTECTED in
+   agent.py: .github/, tools/, scripts/, package.json, package-lock.json, server/package*.json,
+   vite/postcss/tailwind configs, Dockerfile, compose files, robotics.yml, server/agent.js,
+   server/cli.js, server/auth.js, server/planRules.js, CLAUDE.md, any dotfile, .git/config).
+   Only then does it run `npm ci` (always fresh), the What's New check, `npm run build`,
+   `npm run test:server` and `node --check` on server/*.js, in a child with only PATH, LANG,
+   CI=1, a temporary HOME and an empty GH_CONFIG_DIR: no GitHub token, no secrets.
+4. Review. It pushes branch suggestion-<id> and opens (or updates) a pull request on
+   Limitless-Scrum. The plan moves to "On the preview" with the pull request link (planRules.js
+   gives the agent no other non-error move after building; there is no preview link) and the
+   approvers get a "Ready for review" alert. The agent stops there.
+5. Release, by the release manager: review and merge the pull request, `npm run release`, the
+   team-website-9082 pull request, the website release tag. Once the live site reports the
+   version, Go live / Try again marks the plan Live; before that it says the release manager
+   ships it.
+   The old automatic flow (push to main, tag, merge the website pull request, Go live release)
+   is still in agent.py, off unless config.json has "auto_release": true. Leave it off.
 Any failure: the plan shows "Needs attention" with the error, and Try again repeats the step that
-failed. Nothing goes live without a Go live press.
+failed. Nothing is merged or released by the agent.
 
 Alerts: an in-app notification to the plan approvers (and any --alert-email accounts) when a plan
 is ready, a release is on the preview, something went live or needs attention; plus a phone push
@@ -51,7 +60,8 @@ reviewers' (Co-Founder) view of the Suggestions page.
 
 SAFETY
 - Suggestion text comes from any app user, so it is treated as untrusted data. Only the plan step
-  sees it, and that step can only read files. The build step only sees the approved plan.
+  sees it, and that step can only read files. The build step only sees the approved plan. Both
+  prompts cap the text and escape tags like </suggestion> inside it, so it can't close its wrapper.
 - The data key can only list suggestions, move plans through the agent's own steps, and send
   in-app notifications (server/agent.js). Only a SHA-256 of it is on the server; on the Mac it is
   in the Keychain.
@@ -67,8 +77,12 @@ INSTALL / UPDATE (from the repo root, on the Mac that stays on)
        security add-generic-password -U -s limitless-scrum-suggestion-agent -a agent-key -w
      Making a new key turns the old one off; `agent-key off` removes it.
   2. bash tools/suggestion-agent/install.sh --run-now
-Needs: claude (claude.ai login), gh (logged in as MeckMan2025, with admin on team-website-9082 to
-merge and release), git, node/npm, python3.
+Needs: claude (claude.ai login), gh, git, node/npm, python3.
+The gh token must be a fine-grained personal access token scoped to only the
+MeckMan2025/Limitless-Scrum repository, with Contents: read and write and Pull requests: read and
+write (Metadata: read is added automatically), and nothing else: no other repositories, no admin,
+no workflows. Log gh in with it: `gh auth login --with-token` (paste it; it is not shown). Don't use
+a classic token or a full `gh auth login` session. The agent never needs team-website-9082.
 
 USE
   Log:       ~/Library/Logs/Limitless-suggestion-agent.log

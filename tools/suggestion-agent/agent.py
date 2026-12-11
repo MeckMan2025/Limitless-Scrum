@@ -2,8 +2,12 @@
 """Limitless Scrum suggestion agent.
 
 Approved suggestion -> Claude's plan, shown on the Suggestions page -> an approver approves it in
-the app -> build, push to main, tag, merge the team-website-9082 pull request (the preview) ->
-the approver presses Go live in the app -> website release tag (live) -> checked live.
+the app -> Claude edits files only -> the script checks and builds it in a stripped-down
+environment -> pushes branch suggestion-<id> and opens a pull request on Limitless-Scrum for a
+person to review. It stops there: the release manager merges, tags and ships it.
+
+The old automatic release (push to main, tag, merge the team-website-9082 pull request, Go live
+release) is still here but off unless config.json has "auto_release": true.
 
 Every step is a move of the suggestion's plan on the server (server/planRules.js), which decides
 who may make it: the agent's key can only take the agent's own steps, never approve a plan or ask
@@ -14,12 +18,13 @@ for a release to go live. Runs every 10 minutes from launchd (install.sh). See R
 """
 import datetime
 import fcntl
-import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -41,13 +46,25 @@ KEYCHAIN_SERVICE = CONF.get("keychain_service", "limitless-scrum-suggestion-agen
 CODE = "MeckMan2025/Limitless-Scrum"                 # public: commits never quote a suggestion
 SITE = "Pleasant-Valley-Robotics/team-website-9082"
 BUMP_BRANCH = "limitless-scrum-bump"
+# Off by default: the agent only opens a pull request; the release manager ships it.
+AUTO_RELEASE = CONF.get("auto_release", False) is True
+RELEASE_NOTICE = "Not released automatically: the release manager reviews the pull request and ships it."
 MAX_PLANS_PER_RUN = 3
 CHECKS_WAIT = 25 * 60      # the website pull request's build check
 LIVE_WAIT = 15 * 60        # the robotics server picks up a release tag within a minute or two
 # The agent may never change these: its own tooling, the server's key, approval and sign-in code,
-# CI, how the server builds and runs the app, secrets.
-PROTECTED = (".github/", "tools/", "server/agent.js", "server/cli.js", "server/auth.js", "server/planRules.js",
-             "Dockerfile", "compose.yaml", "robotics.yml", "CLAUDE.md", "dist/")
+# CI, how the server builds and runs the app, anything that runs during npm ci / build (scripts,
+# configs, dependencies), secrets. Any dotfile or dot-directory anywhere is refused as well.
+PROTECTED = (".github/", "tools/", "scripts/", "server/agent.js", "server/cli.js", "server/auth.js",
+             "server/planRules.js", "server/package.json", "server/package-lock.json",
+             "package.json", "package-lock.json", "vite.config.", "postcss.config.", "tailwind.config.",
+             "tailwind.theme.", "Dockerfile", "compose.yaml", "compose.yml", "docker-compose", "robotics.yml",
+             "CLAUDE.md", "dist/", "node_modules/")
+MAX_SUGGESTION = 4000      # characters of user text put into a prompt
+MAX_FIELD = 20000          # the server's own cap on a plan field
+# Tags our prompts wrap untrusted text in; user text may not open or close them.
+WRAPPER_TAG = re.compile(r"<(\s*/?\s*)(suggestion|reply|approved-plan|previous-plan|approver-feedback)\b",
+                         re.IGNORECASE)
 TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
 PLAN_SCHEMA = {
@@ -167,6 +184,57 @@ def alert(title, body):
             log(f"phone push failed: {e}")
 
 
+def protected(path):
+    """True if the agent may not change this path."""
+    return path.startswith(PROTECTED) or any(part.startswith(".") for part in path.split("/"))
+
+
+def neutralise(text, limit=MAX_SUGGESTION):
+    """Untrusted text for a prompt: capped, and unable to open or close the tags it is wrapped in."""
+    text = str(text or "")
+    if len(text) > limit:
+        text = text[:limit] + "\n[cut: too long]"
+    return WRAPPER_TAG.sub(lambda m: "&lt;" + m.group(1) + m.group(2), text)
+
+
+def fill(template, **vals):
+    """Fill {name} placeholders in one pass, so a value can't smuggle in another placeholder."""
+    return re.sub(r"\{(\w+)\}", lambda m: str(vals[m.group(1)]) if m.group(1) in vals else m.group(0), template)
+
+
+def sandbox_env(tmp):
+    """The whole environment for npm ci, build and tests: no tokens, no gh or git config, no real HOME."""
+    home, gh = os.path.join(tmp, "home"), os.path.join(tmp, "gh")
+    os.makedirs(home, exist_ok=True)
+    os.makedirs(gh, exist_ok=True)
+    return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home,
+            "LANG": os.environ.get("LANG", "en_US.UTF-8"), "CI": "1",
+            "GH_CONFIG_DIR": gh, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+
+
+def sandboxed(cmds, cwd, timeout=900):
+    """Run commands (each [argv, subdir]) from the edited tree with the sandbox environment."""
+    with tempfile.TemporaryDirectory(prefix="limitless-agent-") as tmp:
+        env = sandbox_env(tmp)
+        return [run(c, cwd=os.path.join(cwd, sub), timeout=timeout, env=env) for c, sub in cmds]
+
+
+def git(args, cwd, **kw):
+    """git that never runs hooks or an fsmonitor from the checkout."""
+    return run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"] + args, cwd=cwd, **kw)
+
+
+def read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def reset_hooks(path):
+    hooks = os.path.join(path, ".git", "hooks")
+    shutil.rmtree(hooks, ignore_errors=True)
+    os.makedirs(hooks)
+
+
 def claude(prompt, allow, deny):
     env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
     cmd = ["claude", "-p", prompt, "--output-format", "json",
@@ -180,26 +248,15 @@ def sync(repo, path):
     if not os.path.isdir(os.path.join(path, ".git")):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         run(["gh", "repo", "clone", repo, path, "--", "-q"], timeout=600)
-    run(["git", "fetch", "-q", "--tags", "--force", "origin"], cwd=path, timeout=300)
-    run(["git", "checkout", "-q", "-f", "main"], cwd=path)
-    run(["git", "reset", "-q", "--hard", "origin/main"], cwd=path)
-    run(["git", "clean", "-q", "-fd"], cwd=path)       # keeps ignored files such as node_modules
+    reset_hooks(path)
+    git(["fetch", "-q", "--tags", "--force", "origin"], cwd=path, timeout=300)
+    git(["checkout", "-q", "-f", "main"], cwd=path)
+    git(["reset", "-q", "--hard", "origin/main"], cwd=path)
+    git(["clean", "-q", "-ffdx"], cwd=path)    # ignored files too: no reused or planted node_modules
 
 
 def sync_clone():
     sync(CODE, CLONE)
-
-
-def ensure_deps():
-    for sub in ("", "server"):
-        d = os.path.join(CLONE, sub)
-        lock = os.path.join(d, "package-lock.json")
-        stamp = os.path.join(d, "node_modules", ".limitless-agent-lock-sha")
-        sha_ = hashlib.sha256(open(lock, "rb").read()).hexdigest()
-        if not os.path.exists(stamp) or open(stamp).read() != sha_:
-            log(f"npm ci in ./{sub}")
-            run(["npm", "ci", "--no-audit", "--no-fund"], cwd=d, timeout=1200)
-            open(stamp, "w").write(sha_)
 
 
 # ---------------------------------------------------------------- 1. plans
@@ -209,14 +266,12 @@ def plan_prompt(row, previous=None):
         old = "\n\n".join(f"{k.title()}:\n{previous.get(k) or ''}" for k in ("problem", "opportunity", "plan"))
         rb = ("## Revision\n\nYou already wrote the plan below. A plan approver (a trusted reviewer) asked "
               "for changes. Rewrite the whole plan to address them.\n\n"
-              f"<previous-plan>\n{old}\n</previous-plan>\n\n"
-              f"<approver-feedback>\n{previous['feedback']}\n</approver-feedback>")
+              f"<previous-plan>\n{neutralise(old, MAX_FIELD)}\n</previous-plan>\n\n"
+              f"<approver-feedback>\n{neutralise(previous['feedback'])}\n</approver-feedback>")
     t = open(os.path.join(PROMPTS, "triage.md")).read()
-    return (t.replace("{created_at}", str(row.get("created_at") or "")[:10])
-             .replace("{id}", str(row["id"]))
-             .replace("{reply}", str(row.get("reply") or ""))
-             .replace("{revision_block}", rb)
-             .replace("{text}", str(row["text"])))
+    return fill(t, created_at=neutralise(str(row.get("created_at") or "")[:10]).replace('"', ""),
+                id=neutralise(str(row["id"]), 100).replace('"', ""),
+                reply=neutralise(row.get("reply")), revision_block=rb, text=neutralise(row["text"]))
 
 
 def write_plan(st, sid, previous=None):
@@ -250,89 +305,129 @@ def write_plan(st, sid, previous=None):
 
 
 # ---------------------------------------------------------------- 2. build and preview
-def changed_paths():
-    out = run(["git", "status", "--porcelain", "-uall"], cwd=CLONE)
-    paths = []
-    for ln in out.splitlines():
-        p = ln[3:]
-        paths += p.split(" -> ") if " -> " in p else [p]
-    return [p.strip('"') for p in paths]
+def changed_paths(base, cwd=None):
+    """Every path that differs from the base commit: changed, deleted, renamed, new, even ignored."""
+    cwd = cwd or CLONE
+    diff = git(["diff", "--name-only", "--no-renames", "-z", base], cwd=cwd)
+    others = git(["ls-files", "--others", "-z"], cwd=cwd)    # untracked, ignored ones included
+    return sorted({p for p in (diff + others).split("\0") if p})
 
 
-def check():
-    """What CI checks on every push (.github/workflows): the app builds, the server's code loads."""
-    run(["npm", "run", "build"], cwd=CLONE, timeout=900)
+def refuse_protected(base, git_config):
+    """Stop before anything runs from the edited tree if Claude touched what it may not."""
+    paths = changed_paths(base)
+    bad = [p for p in paths if protected(p)]
+    if read_bytes(os.path.join(CLONE, ".git", "config")) != git_config:
+        bad.append(".git/config")
+    if bad:
+        raise RuntimeError("Touched protected files, so nothing was built or pushed: " + ", ".join(bad))
+    reset_hooks(CLONE)
+    return paths
+
+
+def check(version):
+    """What CI checks (.github/workflows), always from a fresh npm ci, with no secrets in reach."""
     srv = os.path.join(CLONE, "server")
-    for f in sorted(os.listdir(srv)):
-        if f.endswith(".js"):
-            run(["node", "--check", f], cwd=srv)
+    server_js = [f for f in sorted(os.listdir(srv)) if f.endswith(".js")]
+    sandboxed([(["npm", "ci", "--no-audit", "--no-fund"], ""),
+               (["npm", "ci", "--no-audit", "--no-fund"], "server"),
+               (["node", "scripts/check-changelog.mjs", f"v{version}"], ""),
+               (["npm", "run", "build"], ""),
+               (["npm", "run", "test:server"], "")]
+              + [(["node", "--check", f], "server") for f in server_js], CLONE, timeout=1200)
 
 
 def release_version():
     """The version this change ships as. Every release needs a What's New entry (CLAUDE.md,
     src/data/changelog.js). If the top entry is newer than the last tag, it is not released yet:
     the change joins it. Otherwise the change gets a new entry, the next patch version."""
-    tags = run(["git", "tag", "--list", "v*"], cwd=CLONE).split()
+    tags = git(["tag", "--list", "v*"], cwd=CLONE).split()
     vers = sorted(tuple(int(x) for x in m.groups()) for m in map(TAG_RE.match, tags) if m)
     last = vers[-1] if vers else (1, 0, -1)
-    top = run(["node", "--input-type=module", "-e",
-               "import('./src/data/changelog.js').then(m => console.log(m.CHANGELOG[0].version))"], cwd=CLONE).strip()
+    top = sandboxed([(["node", "--input-type=module", "-e",
+                       "import('./src/data/changelog.js').then(m => console.log(m.CHANGELOG[0].version))"], "")],
+                    CLONE)[0].strip()
     if vtuple(top) > last:
         return top, True
     return f"{last[0]}.{last[1]}.{last[2] + 1}", False
 
 
 def plan_text(ap):
-    files = "\n".join(f"- {f}" for f in ap.get("files") or [])
-    return (f"Title: {ap.get('title')}\n\nProblem:\n{ap.get('problem')}\n\nOpportunity:\n{ap.get('opportunity')}\n\n"
-            f"Plan:\n{ap.get('plan')}\n\nFiles:\n{files}\n\nWhat's New item:\n{ap.get('whats_new')}")
+    """The approved plan as prompt text. Claude wrote it from user text, so it is neutralised too."""
+    n = lambda k: neutralise(ap.get(k), MAX_FIELD)
+    files = "\n".join(f"- {neutralise(f, 300)}" for f in (ap.get("files") or [])[:100])
+    return (f"Title: {n('title')}\n\nProblem:\n{n('problem')}\n\nOpportunity:\n{n('opportunity')}\n\n"
+            f"Plan:\n{n('plan')}\n\nFiles:\n{files}\n\nWhat's New item:\n{n('whats_new')}")
 
 
 def implement(sid, ap, who):
-    """Claude builds exactly the approved plan; the script checks it, pushes main and tags it.
-    Returns (tag, commit, summary)."""
+    """Claude edits files (nothing else); the script checks and builds them, commits, and pushes
+    branch suggestion-<id> with a pull request for review. Returns (tag, commit, summary, pr_url)."""
     sync_clone()
-    ensure_deps()
+    base = git(["rev-parse", "HEAD"], cwd=CLONE).strip()
+    git_config = read_bytes(os.path.join(CLONE, ".git", "config"))
     version, joins = release_version()
     entry = (f"The newest What's New entry, {version}, is not released yet: add your item to it."
              if joins else f"Add a new entry for version {version}, dated "
              f"{datetime.date.today():%Y-%m-%d}, at the top.")
-    prompt = (open(os.path.join(PROMPTS, "implement.md")).read()
-              .replace("{title}", ap.get("title") or "").replace("{proposal}", plan_text(ap))
-              .replace("{whats_new}", entry))
-    cmd, env = claude(prompt,
-                      ["Read", "Grep", "Glob", "Edit", "Write",
-                       "Bash(npm run build)", "Bash(git diff:*)", "Bash(git status:*)"],
-                      ["WebFetch", "WebSearch", "Agent", "NotebookEdit", "Read(**/.env)", "Read(**/.env.*)"])
+    title = neutralise(ap.get("title"), 300).replace('"', "'")
+    prompt = fill(open(os.path.join(PROMPTS, "implement.md")).read(),
+                  title=title, proposal=plan_text(ap), whats_new=entry)
+    # Edit and Write only: no Bash at all, so nothing Claude writes runs while it works.
+    cmd, env = claude(prompt, ["Read", "Grep", "Glob", "Edit", "Write"],
+                      ["Bash", "WebFetch", "WebSearch", "Agent", "NotebookEdit", "Read(**/.env)", "Read(**/.env.*)",
+                       "Edit(.git/**)", "Write(.git/**)"])
     out = json.loads(run(cmd, cwd=CLONE, timeout=2700, env=env))
     summary = str(out.get("result") or "")[:3000]
     if out.get("is_error"):
         raise RuntimeError(f"Claude stopped with an error: {summary[:800]}")
-    paths = changed_paths()
-    if not paths:
+    if not refuse_protected(base, git_config):
         raise RuntimeError(f"Claude made no changes. Its note:\n\n{summary}")
-    bad = [p for p in paths if p.startswith(PROTECTED) or os.path.basename(p).startswith(".env")]
-    if bad:
-        raise RuntimeError("Touched protected files, so nothing was pushed: " + ", ".join(bad))
-    check()
-    run(["node", "scripts/check-changelog.mjs", f"v{version}"], cwd=CLONE)
-    run(["git", "add", "-A"], cwd=CLONE)
+    check(version)
+    git(["add", "-A"], cwd=CLONE)
     # The code repository is public: the commit names the change, never the suggestion's text.
     msg = (f"{ap.get('title')}\n\nBuilt by the Limitless Scrum suggestion agent from a plan approved in "
            f"the app by {who}.\n\nCo-Authored-By: Claude <noreply@anthropic.com>")
-    run(["git", "commit", "-q", "-F", "-"], cwd=CLONE, inp=msg)
-    run(["git", "fetch", "-q", "--tags", "--force", "origin"], cwd=CLONE)
-    if run(["git", "rev-list", "--count", "HEAD..origin/main"], cwd=CLONE).strip() != "0":
-        p = subprocess.run(["git", "rebase", "-q", "origin/main"], cwd=CLONE, capture_output=True, text=True)
+    git(["commit", "-q", "--no-verify", "-F", "-"], cwd=CLONE, inp=msg)
+    commit = git(["rev-parse", "--short", "HEAD"], cwd=CLONE).strip()
+    if AUTO_RELEASE:
+        return f"v{version}", release_main(version), summary, None
+    branch = f"suggestion-{re.sub(r'[^A-Za-z0-9_-]', '', str(sid))[:60]}"
+    git(["push", "-q", "--force", "origin", f"HEAD:refs/heads/{branch}"], cwd=CLONE, timeout=300)
+    return f"v{version}", commit, summary, open_pr(branch, ap, who, version)
+
+
+def open_pr(branch, ap, who, version):
+    """One pull request per suggestion on Limitless-Scrum, for a person to review. Never merged here."""
+    title = f"{ap.get('title') or 'Suggestion'} (v{version})"[:200]
+    body = (f"Built by the Limitless Scrum suggestion agent from a plan approved in the app by {who}.\n\n"
+            "Claude only edited files; the agent checked that no protected file changed, then ran npm ci, "
+            "the changelog check, the build and the server tests with no secrets in reach.\n\n"
+            f"{RELEASE_NOTICE} Merge, `npm run release` and the website pull request are the release "
+            "manager's steps.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)")
+    prs = json.loads(run(["gh", "pr", "list", "--repo", CODE, "--head", branch, "--state", "open",
+                          "--json", "url"]))
+    if prs:
+        run(["gh", "pr", "edit", prs[0]["url"], "--title", title, "--body-file", "-"], inp=body)
+        return prs[0]["url"]
+    return run(["gh", "pr", "create", "--repo", CODE, "--head", branch, "--base", "main",
+                "--title", title, "--body-file", "-"], inp=body).strip()
+
+
+def release_main(version):
+    """Only with auto_release: push the commit to main and tag it (npm run release)."""
+    git(["fetch", "-q", "--tags", "--force", "origin"], cwd=CLONE)
+    if git(["rev-list", "--count", "HEAD..origin/main"], cwd=CLONE).strip() != "0":
+        p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "rebase", "-q", "origin/main"],
+                           cwd=CLONE, capture_output=True, text=True)
         if p.returncode != 0:
-            run(["git", "rebase", "--abort"], cwd=CLONE, check=False)
+            git(["rebase", "--abort"], cwd=CLONE, check=False)
             raise RuntimeError("main changed while building and the change no longer applies cleanly.")
-        check()
-    run(["git", "push", "-q", "origin", "HEAD:main"], cwd=CLONE)
-    commit = run(["git", "rev-parse", "--short", "HEAD"], cwd=CLONE).strip()
+        check(version)
+    git(["push", "-q", "origin", "HEAD:main"], cwd=CLONE)
     # npm run release (CLAUDE.md): tags v<top What's New entry>, pushes it, makes the GitHub release.
     run(["npm", "run", "release"], cwd=CLONE, timeout=300)
-    return f"v{version}", commit, summary
+    return git(["rev-parse", "--short", "HEAD"], cwd=CLONE).strip()
 
 
 def bump_site(st, tag, title):
@@ -350,10 +445,10 @@ def bump_site(st, tag, title):
                                "--json", "number,url"]))
     bump = st.get("bump") if open_prs else None
     included = (bump or {}).get("included", []) + [{"tag": tag, "title": title}]
-    run(["git", "checkout", "-q", "-B", BUMP_BRANCH], cwd=SITE_CLONE)
+    git(["checkout", "-q", "-B", BUMP_BRANCH], cwd=SITE_CLONE)
     open(compose, "w").write(new)
-    run(["git", "commit", "-q", "-am", f"Limitless Scrum {tag}: {title}"], cwd=SITE_CLONE)
-    run(["git", "push", "-q", "--force", "origin", f"HEAD:refs/heads/{BUMP_BRANCH}"], cwd=SITE_CLONE)
+    git(["commit", "-q", "-am", f"Limitless Scrum {tag}: {title}"], cwd=SITE_CLONE)
+    git(["push", "-q", "--force", "origin", f"HEAD:refs/heads/{BUMP_BRANCH}"], cwd=SITE_CLONE)
     pr_title = f"Limitless Scrum {tag}" + (f": {title}" if len(included) == 1 else f" ({len(included)} changes)")
     lines = "\n".join(f"- `{i['tag']}`: {i['title']}" for i in included)
     body = (f"Moves Limitless Scrum (`/scrum`) to **{tag}** in `compose.yaml`. Nothing else changes.\n\n"
@@ -405,13 +500,22 @@ def build(st, plan):
     move(sid, "building")
     ship = st.setdefault("shipped", {}).get(sid)
     try:
-        # A retry after the release was already tagged picks up from the website step.
+        # A retry after the change was already pushed picks up from there.
         if ship and ship.get("revision") == ap.get("revision"):
-            tag, commit, summary = ship["tag"], ship["commit"], ship.get("summary", "")
+            tag, commit, summary, pr = ship["tag"], ship["commit"], ship.get("summary", ""), ship.get("pr")
         else:
-            tag, commit, summary = implement(sid, ap, who)
-            st["shipped"][sid] = {"tag": tag, "commit": commit, "summary": summary[:1000], "revision": ap.get("revision")}
+            tag, commit, summary, pr = implement(sid, ap, who)
+            st["shipped"][sid] = {"tag": tag, "commit": commit, "summary": summary[:1000],
+                                  "revision": ap.get("revision"), "pr": pr}
             save_state(st)
+        if not AUTO_RELEASE:
+            # building -> on_preview is the only non-error move planRules.js gives the agent; with no
+            # preview_url the app shows just the pull request link. Nothing is tagged or released.
+            move(sid, "on_preview", version=tag.lstrip("v"), commit=commit, pr_url=pr or "")
+            log(f"build {sid}: ready for review: {pr}. {RELEASE_NOTICE}")
+            alert(f"\U0001F440 Ready for review: {title}"[:120],
+                  f"Pull request {pr} is ready for review. {RELEASE_NOTICE}")
+            return
         url = bump_site(st, tag, title)
         if url:
             merge_when_green(url)
@@ -434,7 +538,7 @@ def build(st, plan):
 
 # ---------------------------------------------------------------- 3. go live
 def next_site_tag():
-    tags = run(["git", "tag", "--list", "v*"], cwd=SITE_CLONE).split()
+    tags = git(["tag", "--list", "v*"], cwd=SITE_CLONE).split()
     vers = sorted(vtuple(t) for t in tags if TAG_RE.match(t))
     last = vers[-1] if vers else (0, 0, 0)
     return f"v{last[0]}.{last[1]}.{last[2] + 1}"
@@ -447,6 +551,9 @@ def go_live(plans, plan):
     move(sid, "going_live")
     try:
         if vtuple(live_version()) < vtuple(version):
+            if not AUTO_RELEASE:
+                raise RuntimeError(f"Limitless Scrum {version} isn't live yet. {RELEASE_NOTICE} "
+                                   "Press Try again once it is live, and the plan is marked Live.")
             sync(SITE, SITE_CLONE)
             pinned = re.search(r"Limitless-Scrum\.git#(v\d+\.\d+\.\d+)", open(os.path.join(SITE_CLONE, "compose.yaml")).read())
             if not pinned or vtuple(pinned.group(1)) < vtuple(version):
@@ -509,6 +616,8 @@ def main():
         write_plan(st, only, plans.get(only))
         return
 
+    if not AUTO_RELEASE:
+        log(RELEASE_NOTICE)
     # Most urgent first: going live, then builds, then new plans.
     for p in [p for p in plans.values() if p["status"] == "go_live_requested"]:
         go_live(plans, p)
