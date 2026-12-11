@@ -1,15 +1,17 @@
 import { useEffect, useState, useCallback } from 'react'
-import { BarChart3, Plus, X, Lock, Unlock, Trash2, Check } from 'lucide-react'
+import { BarChart3, Plus, X, Lock, Unlock, Trash2, Check, Pencil, EyeOff } from 'lucide-react'
 import { supabase } from '../supabase'
 import { restHeaders } from '../lib/restHeaders'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 
-// Polls on the home screen. Not anonymous: under each option are the names of
-// who picked it. Leads (account admins) add, close and delete polls; everyone
-// else taps an option to vote, taps another to change it, or taps theirs again
-// to take it back. The server decides who may do what (server/pollRules.js)
-// and only ever shows this team's polls.
+// Polls on the home screen. A poll is tracked (under each option are the names
+// of who picked it) or anonymous (counts only; the server never sends names),
+// chosen when it's made. Leads (account admins) add polls; the poster or a lead
+// edits, closes and deletes them. Everyone else taps an option to vote, taps
+// another to change it, or taps theirs again to take it back. The server
+// decides who may do what (server/pollRules.js) and only ever shows this
+// team's polls.
 
 const url = import.meta.env.VITE_SUPABASE_URL
 const rest = (path, init = {}) => fetch(`${url}/rest/v1/${path}`, {
@@ -42,32 +44,44 @@ function usePolls() {
   return { polls, votes, loaded, reload: load }
 }
 
-function NewPollForm({ onDone }) {
-  const [question, setQuestion] = useState('')
-  const [options, setOptions] = useState(['', ''])
-  const [closesAt, setClosesAt] = useState('')
+// For a datetime-local input: the local time, to the minute.
+const localInput = (iso) => {
+  if (!iso) return ''
+  const d = new Date(iso)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+// A new poll, or (with `poll`) editing one. Editing the options clears the
+// votes on any option whose text changes or goes; the form says how many first.
+function PollForm({ poll, votes = [], onDone }) {
+  const [question, setQuestion] = useState(poll?.question || '')
+  const [options, setOptions] = useState(poll ? [...poll.options] : ['', ''])
+  const [closesAt, setClosesAt] = useState(localInput(poll?.closes_at))
+  const [anonymous, setAnonymous] = useState(false)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const filled = options.map(o => o.trim()).filter(Boolean)
   const ready = question.trim() && filled.length >= 2
+  const clearing = poll ? votes.filter(v => !filled.includes(v.option)).length : 0
 
   const save = async (e) => {
     e.preventDefault()
     if (!ready || saving) return
     setSaving(true); setError('')
-    const res = await rest('polls', {
-      method: 'POST',
-      headers: { Prefer: 'return=minimal' },
-      body: JSON.stringify({ question: question.trim(), options: filled, closes_at: closesAt ? new Date(closesAt).toISOString() : null }),
-    }).catch(() => null)
+    const fields = { question: question.trim(), options: filled, closes_at: closesAt ? new Date(closesAt).toISOString() : null }
+    const res = await (poll
+      ? rest(`polls?id=eq.${poll.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(fields) })
+      : rest('polls', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ ...fields, anonymous }) })
+    ).catch(() => null)
     setSaving(false)
-    if (res?.ok) return onDone(true)
+    if (res?.ok) return onDone(true, clearing)
     const body = await res?.json().catch(() => null)
     setError(body?.message || 'Could not save the poll. Try again.')
   }
 
   return (
-    <form onSubmit={save} className="rounded-lg border border-gray-200 p-3 space-y-2 bg-gray-50">
+    <form onSubmit={save} className="rounded-lg border border-gray-200 p-3 space-y-2 bg-gray-50" aria-label={poll ? 'Edit poll' : 'New poll'}>
       <input value={question} onChange={e => setQuestion(e.target.value)} maxLength={300} placeholder="Question" aria-label="Poll question"
         className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm text-gray-800 bg-white" />
       {options.map((o, i) => (
@@ -91,12 +105,34 @@ function NewPollForm({ onDone }) {
             className="px-2 py-1 rounded border border-gray-300 text-xs text-gray-800 bg-white" />
         </label>
       </div>
+      {poll
+        ? <p className="text-xs text-gray-700">{poll.anonymous ? 'Anonymous: only the counts are shown.' : 'Tracked: everyone sees who voted for what.'} This can't change after posting.</p>
+        : (
+          <fieldset className="text-xs text-gray-700">
+            <legend className="font-medium mb-1">Who voted</legend>
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              <label className="flex items-center gap-1.5">
+                <input type="radio" name="poll-kind" checked={!anonymous} onChange={() => setAnonymous(false)} />
+                Tracked: names are shown
+              </label>
+              <label className="flex items-center gap-1.5">
+                <input type="radio" name="poll-kind" checked={anonymous} onChange={() => setAnonymous(true)} />
+                Anonymous: counts only
+              </label>
+            </div>
+          </fieldset>
+        )}
+      {clearing > 0 && (
+        <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1" role="status">
+          Saving clears {clearing} {clearing === 1 ? 'vote' : 'votes'} on changed or removed options. Those people can vote again.
+        </p>
+      )}
       {error && <p className="text-xs text-red-700">{error}</p>}
       <div className="flex justify-end gap-2">
         <button type="button" onClick={() => onDone(false)} className="px-3 py-1.5 rounded-lg text-sm text-gray-700 hover:bg-gray-200">Cancel</button>
         <button type="submit" disabled={!ready || saving}
           className={`px-3 py-1.5 rounded-lg text-sm font-semibold ${ready && !saving ? 'bg-brand-yellow hover:bg-brand-yellow-dark text-brand-black' : 'bg-gray-200 text-gray-600 cursor-not-allowed'}`}>
-          {saving ? 'Saving…' : 'Post poll'}
+          {saving ? 'Saving…' : poll ? 'Save changes' : 'Post poll'}
         </button>
       </div>
     </form>
@@ -105,6 +141,9 @@ function NewPollForm({ onDone }) {
 
 function Poll({ poll, votes, me, canVote, isAdmin, onChanged }) {
   const open = isOpen(poll)
+  const canEdit = isAdmin || (!!me && poll.created_by_id === me)
+  const [editing, setEditing] = useState(false)
+  const [notice, setNotice] = useState('')
   const mine = votes.find(v => v.user_id === me)
   const total = votes.length
   const [busy, setBusy] = useState(false)
@@ -128,6 +167,18 @@ function Poll({ poll, votes, me, canVote, isAdmin, onChanged }) {
   const remove = () => act(() => rest(`polls?id=eq.${poll.id}`, { method: 'DELETE' }))
   const [confirmDelete, setConfirmDelete] = useState(false)
 
+  if (editing) {
+    return (
+      <PollForm poll={poll} votes={votes} onDone={(saved, cleared) => {
+        setEditing(false)
+        if (saved) {
+          setNotice(cleared ? `Saved. ${cleared} ${cleared === 1 ? 'vote' : 'votes'} on changed or removed options ${cleared === 1 ? 'was' : 'were'} cleared.` : 'Saved.')
+          onChanged()
+        }
+      }} />
+    )
+  }
+
   return (
     <div className="rounded-lg border border-gray-200 p-3">
       <div className="flex items-start gap-2">
@@ -135,7 +186,8 @@ function Poll({ poll, votes, me, canVote, isAdmin, onChanged }) {
         {!open && <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-gray-700 bg-gray-200 rounded px-1.5 py-0.5">Closed</span>}
       </div>
       <p className="text-xs text-gray-600 mt-0.5">
-        From {poll.created_by}{poll.closes_at && open ? ` · closes ${whenText(poll.closes_at)}` : ''} · {total} {total === 1 ? 'vote' : 'votes'}
+        From {poll.created_by}{poll.edited_at ? ' · edited' : ''}{poll.closes_at && open ? ` · closes ${whenText(poll.closes_at)}` : ''} · {total} {total === 1 ? 'vote' : 'votes'}
+        {poll.anonymous && <span className="inline-flex items-center gap-0.5 ml-1.5 align-middle"><EyeOff size={11} aria-hidden="true" />Anonymous</span>}
       </p>
       <ul className="mt-2 space-y-2">
         {poll.options.map(option => {
@@ -155,18 +207,20 @@ function Poll({ poll, votes, me, canVote, isAdmin, onChanged }) {
                   <span className="shrink-0 text-xs font-semibold text-gray-700">{who.length} · {pct}%</span>
                 </span>
               </button>
-              {who.length > 0 && (
+              {!poll.anonymous && who.length > 0 && (
                 <p className="mt-0.5 px-1 text-xs text-gray-700 break-words">{who.map(v => v.voter_name).sort().join(', ')}</p>
               )}
             </li>
           )
         })}
       </ul>
-      {open && canVote && <p className="mt-2 text-[11px] text-gray-600">{mine ? 'Tap another answer to change your vote, or yours to take it back.' : 'Tap an answer to vote. Everyone sees who voted for what.'}</p>}
+      {open && canVote && <p className="mt-2 text-[11px] text-gray-600">{mine ? 'Tap another answer to change your vote, or yours to take it back.' : poll.anonymous ? 'Tap an answer to vote. Anonymous: nobody sees who voted for what, only the counts.' : 'Tap an answer to vote. Everyone sees who voted for what.'}</p>}
       {open && !canVote && <p className="mt-2 text-[11px] text-gray-600">Guests and team logins can see polls but not vote.</p>}
       {error && <p className="mt-1 text-xs text-red-700">{error}</p>}
-      {isAdmin && (
+      {notice && <p className="mt-1 text-xs text-gray-700" role="status">{notice}</p>}
+      {canEdit && (
         <div className="mt-2 flex flex-wrap justify-end gap-2">
+          <button type="button" onClick={() => { setNotice(''); setEditing(true) }} className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-gray-700 border border-gray-300 hover:bg-gray-100"><Pencil size={12} /> Edit</button>
           {open
             ? <button type="button" onClick={() => setClosed(true)} className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-gray-700 border border-gray-300 hover:bg-gray-100"><Lock size={12} /> Close poll</button>
             : <button type="button" onClick={() => setClosed(false)} className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-gray-700 border border-gray-300 hover:bg-gray-100"><Unlock size={12} /> Reopen</button>}
@@ -190,7 +244,7 @@ export default function PollsCard() {
   const isAdmin = !!canAdminAccounts && !isTeam
   const canVote = !isGuest && !isTeam
   // Everyone sees the open polls; leads also see closed ones, to reopen or delete.
-  const shown = polls.filter(p => isOpen(p) || isAdmin)
+  const shown = polls.filter(p => isOpen(p) || isAdmin || p.created_by_id === user?.id)
   if (!loaded || (!shown.length && !isAdmin)) return null
 
   return (
@@ -206,7 +260,7 @@ export default function PollsCard() {
         )}
       </div>
       <div className="space-y-3">
-        {adding && <NewPollForm onDone={(saved) => { setAdding(false); if (saved) reload() }} />}
+        {adding && <PollForm onDone={(saved) => { setAdding(false); if (saved) reload() }} />}
         {shown.length === 0 && !adding && <p className="text-sm text-gray-600">No polls yet. Ask the team something with New poll.</p>}
         {shown.map(p => (
           <Poll key={p.id} poll={p} votes={votes.filter(v => v.poll_id === p.id)} me={user?.id} canVote={canVote} isAdmin={isAdmin} onChanged={reload} />
