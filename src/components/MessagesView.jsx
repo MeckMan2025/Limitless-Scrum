@@ -4,6 +4,8 @@ import { useMessages, MAX_BODY } from '../contexts/MessagesContext'
 import { useToast } from './ToastProvider'
 import { roleLabel } from '../data/orgRoles'
 import NotificationBell from './NotificationBell'
+import { usePermissions } from '../hooks/usePermissions'
+import { useUser } from '../contexts/UserContext'
 
 // Direct messages: the page's top bar, then who you have talked to on the
 // left and one conversation on the right. On a phone it is one or the other.
@@ -383,6 +385,21 @@ export default function MessagesView() {
   const [picking, setPicking] = useState(false)
 
   const open = (id) => { setOpenId(String(id)); setPicking(false) }
+  // Guests and team logins can't send or receive messages (server/dm.js),
+  // so they get no inbox or message box, only why.
+  const { isGuest } = usePermissions()
+  const { isTeam } = useUser()
+  if (isGuest || isTeam) {
+    return (
+      <div className="flex-1 min-w-0 flex items-center justify-center p-6">
+        <div className="max-w-sm text-center bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+          <MessageCircle size={28} className="mx-auto text-gray-500 mb-2" />
+          <h1 className="text-lg font-bold text-gray-800">Messages are for team members</h1>
+          <p className="text-sm text-gray-700 mt-1">Guests and team logins can't send or receive direct messages.</p>
+        </div>
+      </div>
+    )
+  }
 
   return (
     // The app's frame grows with its content (min-h-screen), so the page is

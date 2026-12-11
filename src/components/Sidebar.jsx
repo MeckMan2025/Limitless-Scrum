@@ -221,7 +221,8 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
             )}
 
             {/* Messages: direct messages, with how many are unread. */}
-            {feat.messages && member && (
+            {/* Not for guests or team logins: they can't send or receive (server/dm.js). */}
+            {feat.messages && !isGuest && !isTeamAccount && (
               <Item wide={wide} icon={MessageCircle} label="Messages" active={activeTab === 'messages'} onClick={() => go('messages')} badge={unreadTotal} />
             )}
 

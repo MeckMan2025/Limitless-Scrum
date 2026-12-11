@@ -31,12 +31,18 @@
 // handed to rest.js and realtime.js hold it under a symbol (HIDDEN), which no
 // filter can name and JSON does not print, and toStore() puts it back in.
 
-import { readTable } from './db.js'
+import { pool, readTable } from './db.js'
 import { parsePrefer } from './restWrite.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 
 export const DM_TABLE = 'direct_messages'
 export const MAX_BODY = 2000
+// One send (a POST) reaches at most this many people, each once; a message to
+// several people is one row each. And nobody sends more than RATE_LIMIT
+// messages in RATE_WINDOW_MS: enough for any real conversation, not for spam.
+export const MAX_SEND = 50
+export const RATE_LIMIT = 120
+export const RATE_WINDOW_MS = 60_000
 const FIELDS = ['id', 'sender_id', 'recipient_id', 'body', 'created_at', 'read_at']
 
 export const isPrivate = (table) => table === DM_TABLE
@@ -96,6 +102,32 @@ export async function visibleRows(db, claims) {
 
 // Refuse what a write can never do on this table, before any row is touched.
 // Prefer is read the way rest.js reads it (restWrite.js).
+// Before a send writes anything: who may send, how many at once, how often.
+// Guests and team (shared) logins can't receive messages, so they can't send
+// them either (canReceive below). Throws a refusal.
+const sentAt = new Map() // sender id -> times of their recent messages
+const recent = (id, now) => (sentAt.get(id) || []).filter((t) => now - t < RATE_WINDOW_MS)
+
+export async function checkSend(rows, claims, now = Date.now()) {
+  const id = me(claims)
+  const profile = (await readTable(pool, 'profiles', new URLSearchParams({ id: `eq.${id}` }))).find((p) => String(p.id) === id)
+  const teamLogin = /^team\d+@teams\.radical$/i.test(String(claims?.email || ''))
+  if (teamLogin || !canReceive(profile)) throw forbidden('Guests and team logins cannot send messages')
+  if (rows.length > MAX_SEND) throw invalid(`One send can reach at most ${MAX_SEND} people`)
+  const to = rows.map((r) => String(r?.recipient_id ?? '').trim())
+  if (new Set(to).size !== to.length) throw invalid('Each person can be sent a message only once per send')
+  if (recent(id, now).length + rows.length > RATE_LIMIT) {
+    throw refuse(429, '53400', `That's more than ${RATE_LIMIT} messages a minute. Wait a moment and send again.`)
+  }
+}
+
+// After a send is written: count it toward the sender's limit.
+export function noteSent(claims, count, now = Date.now()) {
+  if (!count) return
+  const id = me(claims)
+  sentAt.set(id, [...recent(id, now), ...Array(count).fill(now)])
+}
+
 export function checkWrite(method, prefer) {
   if (method === 'POST' && parsePrefer(prefer).upsert) {
     throw forbidden('Direct messages cannot be upserted')

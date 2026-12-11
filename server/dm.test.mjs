@@ -58,7 +58,7 @@ async function api(method, path, { body, auth, headers = {} } = {}) {
 const as = (who) => (method, path, opts = {}) => api(method, `/rest/v1${path}`, {
   auth: people[who].token, ...opts, headers: { Prefer: 'return=representation', ...(opts.headers || {}) },
 })
-const alice = as('alice'), bob = as('bob'), carol = as('carol'), vic = as('vic')
+const alice = as('alice'), bob = as('bob'), carol = as('carol'), vic = as('vic'), dan = as('dan'), eve = as('eve')
 const id = (who) => people[who].id
 const send = (from, to, body, extra = {}) => as(from)('POST', '/direct_messages', { body: { recipient_id: id(to), body, ...extra } })
 
@@ -107,7 +107,7 @@ before(async () => {
   runCli('approve', 'lena@example.org', 'Co-Founder')
   await enrol('lena', 'lena@example.org')
   for (const [who, invite, team] of [['alice', 'teammate'], ['bob', 'teammate'], ['carol', 'teammate'], ['vic', 'teammate', '38350'],
-    ['gail', 'teammate'], ['gus', 'Guest'], ['tom', 'Team']]) {
+    ['gail', 'teammate'], ['gus', 'Guest'], ['tom', 'Team'], ['dan', 'teammate'], ['eve', 'teammate']]) {
     const email = `${who}@example.org`
     if (team) {
       const inv = await as('lena')('POST', '/approved_emails', { body: { email, role: invite, team_number: team } })
@@ -207,6 +207,43 @@ test('guests and team logins cannot be messaged: they have no Messages tab', asy
   const mine = await alice('GET', '/direct_messages?select=recipient_id')
   const ids = new Set(['gail', 'gus', 'tom'].map(id))
   assert.ok(!mine.body.some((m) => ids.has(m.recipient_id)), 'nothing was stored')
+})
+
+test('guests and team logins cannot send either: 403, and nothing is stored', async () => {
+  for (const [who, why] of [['gail', 'guest tier'], ['gus', 'Guest tag'], ['tom', 'team account']]) {
+    const res = await send(who, 'alice', `from ${who}`)
+    assert.equal(res.status, 403, why)
+    assert.equal(res.body?.code, '42501', why)
+    assert.match(res.body?.message || '', /Guests and team logins cannot send/, why)
+  }
+  const got = await alice('GET', '/direct_messages?select=body')
+  assert.ok(!got.body.some((m) => /^from (gail|gus|tom)$/.test(m.body)), 'nothing was stored')
+})
+
+test('one send reaches at most 50 people, each once', async () => {
+  const before = (await carol('GET', '/direct_messages?select=id')).body.length
+  const fifty1 = Array.from({ length: 51 }, () => ({ recipient_id: crypto.randomUUID(), body: 'too many' }))
+  const big = await carol('POST', '/direct_messages', { body: fifty1 })
+  assert.equal(big.status, 400)
+  assert.match(big.body?.message || '', /at most 50 people/)
+  const twice = await carol('POST', '/direct_messages', { body: [{ recipient_id: id('alice'), body: 'one' }, { recipient_id: id('bob'), body: 'two' }, { recipient_id: id('alice'), body: 'three' }] })
+  assert.equal(twice.status, 400)
+  assert.match(twice.body?.message || '', /only once per send/)
+  assert.equal((await carol('GET', '/direct_messages?select=id')).body.length, before, 'nothing was stored')
+  const ok = await carol('POST', '/direct_messages', { body: [{ recipient_id: id('alice'), body: 'to many people' }, { recipient_id: id('bob'), body: 'to many people' }] })
+  assert.equal(ok.status, 201, 'a send to several different people is fine')
+  assert.equal(ok.body.length, 2)
+})
+
+test('nobody sends more than 120 messages a minute: the next is 429, and nothing of it is stored', async () => {
+  for (let i = 0; i < 119; i++) assert.equal((await send('dan', 'eve', `n${i}`)).status, 201, `message ${i + 1}`)
+  const over = await dan('POST', '/direct_messages', { body: [{ recipient_id: id('eve'), body: 'x' }, { recipient_id: id('alice'), body: 'x' }] })
+  assert.equal(over.status, 429, 'two more would make 121')
+  assert.match(over.body?.message || '', /120 messages a minute/)
+  assert.equal((await send('dan', 'eve', 'n119')).status, 201, 'the 120th is fine')
+  assert.equal((await send('dan', 'eve', 'n120')).status, 429, 'the 121st is not')
+  assert.equal((await eve('GET', `/direct_messages?sender_id=eq.${id('dan')}&select=id`)).body.length, 120, 'exactly 120 stored')
+  assert.equal((await send('eve', 'dan', 'still fine')).status, 201, "one person's limit is theirs alone")
 })
 
 // The two rules together: dm.js decides who can be messaged from the stored
