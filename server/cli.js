@@ -19,7 +19,7 @@
 //   sudo robotics-team docker 9082 exec live-scrum-1 node server/cli.js create-user someone@example.org "Pat Lead" Co-Founder
 
 import { randomBytes, randomUUID } from 'node:crypto'
-import { inviteRoles } from '../src/lib/inviteRoles.js'
+import { accountRoles } from '../src/lib/inviteRoles.js'
 import { pool, migrate, readTable, lockTable, putRow, transaction } from './db.js'
 import { createUser, findUserByEmail, hashPassword, signupAllowed } from './auth.js'
 import { makeAgentKey, removeAgentKey } from './agent.js'
@@ -36,9 +36,11 @@ async function main() {
   await migrate()
   if (cmd === 'create-user') {
     const name = String(rest[0] || '').trim()
-    // Roles read the way an invitation's are (src/lib/inviteRoles.js), so
-    // "member"/"teammate" are access levels, not tags, and "Guest" alone is guest.
-    const { tags, tier } = inviteRoles(rest[1] || 'member')
+    // Roles read the way an invitation's are, and as admin-create-user reads
+    // them (accountRoles in src/lib/inviteRoles.js): "member"/"teammate" are
+    // access levels, not tags, "Guest" alone is guest, and 'lead' is the
+    // profile's role, never a tag.
+    const { role: given, tags, tier } = accountRoles(rest[1])
     if (!email.includes('@') || !name) {
       console.error('Usage: node server/cli.js create-user <email> "<name>" [roles, comma-separated]')
       process.exitCode = 1
@@ -62,7 +64,7 @@ async function main() {
         id: user.id,
         display_name: name,
         email,
-        role: 'member',
+        role: given,
         authority_tier: tier,
         function_tags: tags,
         must_change_password: true,
