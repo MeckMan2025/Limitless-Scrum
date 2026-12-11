@@ -1,4 +1,4 @@
-import { isDone } from './taskDone'
+import { isDone } from './taskDone.js'
 
 // A task's project: optional, any name the team likes, shown in square
 // brackets before the title ("[Drivetrain] Mount the gearbox").

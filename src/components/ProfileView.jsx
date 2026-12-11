@@ -14,7 +14,7 @@ import { inviteRoles } from '../lib/inviteRoles'
 import NotificationBell from './NotificationBell'
 import { taskLabel } from '../lib/taskProject'
 import { getSideStyle, getSideLabel, getSides, SIDE_HEX, SIDE_LABEL } from '../utils/sideColors'
-import { triggerPush } from '../utils/pushHelper'
+import { notify } from '../lib/notify'
 import { presencePct } from '../lib/attendanceTiming'
 import { PICKER_ROLES, roleLabel } from '../data/orgRoles'
 
@@ -226,23 +226,8 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
         actor: username, tags: functionTags, type: 'role_request',
         detail: `${wasAdded ? 'gave' : 'removed'} ${roleName}${viewedProfile?.display_name ? ` \u2014 ${viewedProfile.display_name}` : ''}`,
       })
-      // Notify the member their role changed (mirrors User Management)
-      const notif = {
-        id: String(Date.now()) + Math.random().toString(36).slice(2),
-        user_id: viewingProfileId,
-        type: 'role_change',
-        title: wasAdded ? 'New Role Assigned!' : 'Role Removed',
-        body: wasAdded
-          ? `You're now a ${roleName}!`
-          : `You're no longer a ${roleName}.`,
-        data: JSON.stringify({ role: roleName, action: wasAdded ? 'added' : 'removed' }),
-      }
-      fetch(`${supabaseUrl}/rest/v1/notifications`, {
-        method: 'POST',
-        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify(notif),
-      }).catch(() => {})
-      triggerPush(notif)
+      // Tell them: the server reads their roles as saved and writes it (lib/notify.js).
+      notify('role_change', viewingProfileId, { role: roleName })
     } catch (err) {
       // Rollback
       setViewedProfile(prev => ({ ...prev, function_tags: current }))
