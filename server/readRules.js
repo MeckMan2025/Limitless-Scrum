@@ -5,7 +5,8 @@
 //
 //   approved_emails  account admins only; a visiting team's controller only
 //                    their own team's invitations (invites-rule.js).
-//   tasks, suggestions, requests  your own team's rows (teamScope.js);
+//   tasks, suggestions, requests, attendance_sessions, attendance_records:
+//                    your own team's rows (teamScope.js);
 //                    suggestions: every team's, for a home Co-Founder.
 //   everything else  everyone signed in, as REST. profiles stays open: the
 //                    app needs it everywhere for names and presence.

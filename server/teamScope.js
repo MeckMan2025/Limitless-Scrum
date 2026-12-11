@@ -3,7 +3,7 @@
 // (readRules.js) alike. Blank and our own number mean the home team.
 //
 // Before this, a visiting team's member could GET, PATCH and DELETE our tasks,
-// suggestions and requests, and heard every change to them live; the app only
+// suggestions and requests (and a visiting recorder our attendance), and heard every change to them live; the app only
 // hid them on screen.
 //
 //   read     rows of your own team; others' are as good as not there.
@@ -18,7 +18,12 @@ import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 import { pool, readTable } from './db.js'
 
 // table -> the column holding its team.
-export const TEAM_COLUMN = { tasks: 'owner_team', suggestions: 'team_number', requests: 'team_number' }
+// Attendance: a recorder takes their own team's (attendanceRules.js decides
+// who records at all).
+export const TEAM_COLUMN = {
+  tasks: 'owner_team', suggestions: 'team_number', requests: 'team_number',
+  attendance_sessions: 'team_number', attendance_records: 'team_number',
+}
 
 // Seen across every team by a home-team member holding this tag: suggestions
 // are feedback on the app itself, read and answered by our Co-Founders
