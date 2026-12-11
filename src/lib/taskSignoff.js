@@ -6,9 +6,14 @@
 //   any other board (taskTeams.js: sides are boards) has no department. With
 //   none from its sides, a task belongs to its board's department (business,
 //   technical, programming boards). Otherwise it has none: any lead signs.
+// - Presentation is part of Business and has no board. A task given to the
+//   Presentation team (assignee or assignees __team_presentation__) involves
+//   Business as well, whatever else it involves.
 // - Only that department's Lead or Co-Lead (orgRoles DEPARTMENTS leadTag /
-//   coLeadTag) signs for it, and for Business the Presentation Lead too.
-//   Senior leads (Co-Founder, Mentor, Coach, Team Lead) do not stand in. One person holding both departments' tags signs both.
+//   coLeadTag) signs for it; for Business, the Presentation Lead too (they
+//   act as a Business co-lead). A Co-Presentation Lead is a title only. Senior
+//   leads (Co-Founder, Mentor, Coach, Team Lead) do not stand in. One person
+//   holding both departments' tags signs both.
 // - A task with no department can be marked done by any lead.
 //
 // Shared by the app (what to show) and the server (what to allow:
@@ -23,6 +28,9 @@ const BOARD_OF = { business: 'business', hardware: 'technical', software: 'progr
 const DEPT_OF_BOARD = Object.fromEntries(Object.entries(BOARD_OF).map(([k, b]) => [b, k]))
 // What tasks call each side (taskTeams.js TASK_LABEL).
 const LABEL = { business: 'Business', hardware: 'Technical', software: 'Software' }
+// Teams with no board, and the department that signs when a task is given to
+// them (taskTeams.js TEAM_ASSIGNEES value __team_<key>__).
+const BOARDLESS = { presentation: 'business' }
 
 // The key for "no department: any lead".
 export const ANY_LEAD = 'lead'
@@ -54,11 +62,14 @@ export const normalSide = (s) => {
 export const isDepartmentSide = (s) => DEPT_NAMES.has(s)
 
 export function departmentsOf(task) {
+  const assigned = [task?.assignee, ...(Array.isArray(task?.assignees) ? task.assignees : [])]
+  const teams = Object.entries(BOARDLESS).filter(([k, d]) => SIGNERS[d] && assigned.includes(`__team_${k}__`)).map(([, d]) => d)
   const sides = (task?.sides || []).map(deptOfSide).filter(Boolean)
-  if (sides.length) return [...new Set(sides)]
+  if (sides.length) return [...new Set([...sides, ...teams])]
   const board = task?.board_id ?? task?.boardId
   const d = own(DEPT_OF_BOARD, board) ? DEPT_OF_BOARD[board] : null
-  return d ? [d] : [ANY_LEAD]
+  if (d) return [...new Set([d, ...teams])]
+  return teams.length ? teams : [ANY_LEAD]
 }
 
 export const departmentLabel = (key) => (key === ANY_LEAD ? 'A lead' : LABEL[key] || key)

@@ -6,7 +6,7 @@
 // but not change it. The team server applies the same list to every write to
 // the attendance tables (server/attendanceRules.js), so the two can't drift.
 
-export const RECORDING_TAGS = ['Team Lead', 'Project Manager', 'Co-Project Manager', 'Business Lead', 'Co-Business Lead']
+export const RECORDING_TAGS = ['Team Lead', 'Project Manager', 'Co-Project Manager', 'Business Lead', 'Co-Business Lead', 'Presentation Lead']
 
 // Tables only those roles may write. Absence notices aren't here: members file
 // their own.

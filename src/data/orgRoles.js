@@ -1,8 +1,8 @@
 // The team's roles: one catalog for the Org Chart, the role pickers in User
 // Management and on profiles, and the hover descriptions.
 //
-// Business, Mechanical, Software and Presentation are equal departments, each
-// with its own lead. The Drive Team and the Safety Captain sit beside them: the drive
+// Business, Mechanical and Software are equal departments, each with its own
+// lead. Presentation is part of Business: its lead acts as a Business co-lead. The Drive Team and the Safety Captain sit beside them: the drive
 // team is its own group at competitions, and safety is everyone's.
 //
 // TAGS ARE STORED, LABELS ARE SHOWN. A person's roles are kept as tag strings
@@ -77,7 +77,9 @@ export const TECHNICAL_ROLES = TECHNICAL_GROUPS.flatMap(g => g.roles)
 export const DEPARTMENTS = [
   { key: 'business', label: 'Business', color: 'orange', leadTag: 'Business Lead', coLeadTag: 'Co-Business Lead', roles: BUSINESS_ROLES },
   ...TECHNICAL_GROUPS.map(g => ({ key: g.key, label: g.label, color: g.color, leadTag: g.leadTag, coLeadTag: g.coLeadTag, roles: g.roles })),
-  { key: 'presentation', label: 'Presentation', color: 'teal', leadTag: 'Presentation Lead', coLeadTag: 'Co-Presentation Lead', roles: PRESENTATION_ROLES },
+  // Part of Business (parent): its lead is a Business co-lead, and the Org
+  // Chart draws it inside the Business box.
+  { key: 'presentation', label: 'Presentation', color: 'teal', parent: 'business', leadTag: 'Presentation Lead', coLeadTag: 'Co-Presentation Lead', roles: PRESENTATION_ROLES },
 ]
 
 // The people behind the glass at a match, and at the field's edge.
@@ -107,13 +109,13 @@ export const LEAD_DESC = {
   'Business Lead': 'Leads the business department: communications, finance, outreach and media.',
   'Technical Lead': 'Leads the mechanical department: building, electrical, CAD, manufacturing and the pit crew.',
   'Programming Lead': 'Leads the software department: programming and strategy/scouting.',
-  'Presentation Lead': 'Leads the presentation team: judged presentations, award interviews and the team\'s pitch.',
+  'Presentation Lead': 'Leads the presentation team (part of Business): judged presentations, award interviews and the team\'s pitch. Acts as a Business co-lead and signs off Business tasks.',
   'Team Lead': TEAM_LEAD_ROLE.desc,
   'Project Manager': 'Keeps the build season on schedule: tasks, deadlines and the whole team.',
   'Co-Business Lead': 'Shares the Business Lead job.',
   'Co-Technical Lead': 'Shares the Mechanical Lead job.',
   'Co-Programming Lead': 'Shares the Software Lead job.',
-  'Co-Presentation Lead': 'Shares the Presentation Lead job.',
+  'Co-Presentation Lead': 'Helps the Presentation Lead. A title: a Presentation member, with no lead powers.',
   'Co-Project Manager': 'Shares the Project Manager job.',
   'Co-Founder': 'Runs the app for the team: accounts, roles, settings and suggestions.',
   'Mentor': 'Adult mentor guiding the team.',
@@ -144,8 +146,9 @@ export const ROLE_DESC = (() => {
 // Chart is. Values are tags; show them with roleLabel().
 export const ROLE_PICKER_GROUPS = [
   { label: 'Leadership', roles: ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Business Lead', 'Technical Lead', 'Programming Lead', 'Presentation Lead'] },
-  { label: 'Co-Leads', roles: ['Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead', 'Co-Presentation Lead'] },
-  ...DEPARTMENTS.map(d => ({ label: d.label, roles: d.roles.map(r => r.tag) })),
+  { label: 'Co-Leads', roles: ['Co-Project Manager', 'Co-Business Lead', 'Co-Technical Lead', 'Co-Programming Lead'] },
+  // Co-Presentation Lead is a title, picked with the Presentation roles.
+  ...DEPARTMENTS.map(d => ({ label: d.label, roles: [...(d.key === 'presentation' ? ['Co-Presentation Lead'] : []), ...d.roles.map(r => r.tag)] })),
   { label: 'Drive Team', roles: DRIVE_TEAM_ROLES.map(r => r.tag) },
   { label: 'Safety', roles: SAFETY_ROLES.map(r => r.tag) },
   { label: 'Access', roles: ['Guest'] },

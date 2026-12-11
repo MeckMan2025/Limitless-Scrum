@@ -16,7 +16,8 @@ export const CO_LEAD_PAIRS = {
   'Co-Business Lead': 'Business Lead',
   'Co-Technical Lead': 'Technical Lead',
   'Co-Programming Lead': 'Programming Lead',
-  'Co-Presentation Lead': 'Presentation Lead',
+  // Presentation is under Business: its lead acts as a Business co-lead.
+  'Presentation Lead': 'Business Lead',
 }
 
 export const coLeadTagsOf = (tags) => (tags || []).filter(t => CO_LEAD_PAIRS[t])
