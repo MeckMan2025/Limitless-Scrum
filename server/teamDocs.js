@@ -19,6 +19,7 @@
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { publish } from './realtime.js'
 import { filterRows } from '../src/lib/restQuery.js'
+import { parsePrefer, conflictColumns, upsertTarget } from './restWrite.js'
 import { mergePatch } from '../src/lib/mergePatch.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 // The lead roles, the same list the app uses (usePermissions), Team Lead included.
@@ -125,7 +126,20 @@ export async function guardTeamDocs(method, query, body, req, claims) {
   if (method === 'POST') {
     const incoming = Array.isArray(body) ? body : (isPlain(body) ? [body] : [])
     if (!incoming.length) return null
-    targets = incoming.map((r) => ({ id: String(r?.id ?? ''), patch: r }))
+    // The row each write really lands on: an upsert matches on its on_conflict
+    // columns (restWrite.js), not only on id, so `{ created_at: <a document's> }`
+    // with on_conflict=created_at reaches that document. Guard that row.
+    const pref = parsePrefer(req.headers.prefer)
+    const all = pref.upsert ? await readTable(pool, TABLE) : []
+    const cols = conflictColumns(query)
+    targets = incoming.map((r) => {
+      const at = pref.upsert ? all[upsertTarget(TABLE, all, r, cols)] : null
+      return { id: String(at?.id ?? r?.id ?? ''), patch: r }
+    })
+    // A document is always saved by its id (the app never does otherwise).
+    if (targets.some((t) => known(t.id)) && cols.some((c) => c !== 'id')) {
+      return refuse(400, '22023', "Save the team's shared documents by id")
+    }
   } else {
     const matched = filterRows(await readTable(pool, TABLE, query), query)
     if (!matched.length) return null
