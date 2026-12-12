@@ -11,13 +11,13 @@ by this script itself after those pass, use them.
 
 Every step is a move of the suggestion's plan on the server (server/planRules.js), which decides
 who may make it: the agent's key can only take the agent's own steps, never approve a plan or ask
-for a release to go live. Runs every 10 minutes from launchd (install.sh). See README.txt.
+for a release to go live. Runs every 10 minutes from launchd (install.sh), or from Task Scheduler
+on Windows (install.ps1, WINDOWS.txt: there it writes plans but never builds). See README.txt.
 
   agent.py                 one normal pass
   agent.py --plan ID       write a plan for one approved suggestion now (even one seen before)
 """
 import datetime
-import fcntl
 import json
 import os
 import re
@@ -29,8 +29,27 @@ import time
 import urllib.error
 import urllib.request
 
+MAC = sys.platform == "darwin"
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    import msvcrt
+    fcntl = None
+else:
+    import fcntl
+    msvcrt = None
+
 HOME = os.path.expanduser("~")
-APP = os.environ.get("LIMITLESS_AGENT_APP") or os.path.join(HOME, "Library/Application Support/Limitless-Suggestion-Agent")
+
+
+def default_app(environ=os.environ, home=HOME, windows=WINDOWS):
+    """Where the installed copy, its config and state live (LIMITLESS_AGENT_APP overrides it)."""
+    if windows:
+        base = environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
+        return os.path.join(base, "Limitless-Suggestion-Agent")
+    return os.path.join(home, "Library/Application Support/Limitless-Suggestion-Agent")
+
+
+APP = os.environ.get("LIMITLESS_AGENT_APP") or default_app()
 CONF = json.load(open(os.path.join(APP, "config.json")))
 CLONE = CONF.get("clone", os.path.join(HOME, "Limitless-agent/Limitless-Scrum"))       # the agent's own checkouts,
 SITE_CLONE = CONF.get("site_clone", os.path.join(HOME, "Limitless-agent/team-website-9082"))  # never anyone's working copy
@@ -88,14 +107,77 @@ def log(msg):
     print(f"{datetime.datetime.now():%F %T} {msg}", flush=True)
 
 
+# Windows: no console window for each git, gh or claude (the task runs pythonw, which has none).
+CREATE_NO_WINDOW = 0x08000000
+
+
 def run(cmd, cwd=None, inp=None, timeout=600, check=True, env=None):
-    p = subprocess.run(cmd, cwd=cwd, input=inp, capture_output=True, text=True, timeout=timeout, env=env)
+    extra = {"creationflags": CREATE_NO_WINDOW} if WINDOWS else {}
+    p = subprocess.run(cmd, cwd=cwd, input=inp, capture_output=True, text=True, timeout=timeout, env=env, **extra)
     if check and p.returncode != 0:
         raise RuntimeError(f"{' '.join(cmd[:3])} failed ({p.returncode}): {(p.stderr or p.stdout)[-1500:]}")
     return p.stdout
 
 
+# On Windows the secrets are generic credentials in Windows Credential Manager, named
+# "<KEYCHAIN_SERVICE>/<account>", the secret stored as UTF-16LE (as install.ps1 -SetSecrets, cmdkey
+# and the Credential Manager window write it). On the Mac they stay in the Keychain.
+CRED_TYPE_GENERIC = 1
+ERROR_NOT_FOUND = 1168
+
+
+def cred_target(account):
+    return f"{KEYCHAIN_SERVICE}/{account}"
+
+
+def win_cred_read(target, advapi=None, last_error=None):
+    """One secret from Windows Credential Manager (CredReadW), or None if there is none. Never
+    logged. advapi and last_error stand in for advapi32 and ctypes.get_last_error in tests."""
+    import ctypes
+    dword = ctypes.c_uint32
+
+    class CREDENTIALW(ctypes.Structure):
+        # Strings as plain pointers: only the blob is read, and c_wchar differs off Windows.
+        _fields_ = [("Flags", dword), ("Type", dword), ("TargetName", ctypes.c_void_p),
+                    ("Comment", ctypes.c_void_p), ("LastWritten", dword * 2),
+                    ("CredentialBlobSize", dword), ("CredentialBlob", ctypes.c_void_p),
+                    ("Persist", dword), ("AttributeCount", dword), ("Attributes", ctypes.c_void_p),
+                    ("TargetAlias", ctypes.c_void_p), ("UserName", ctypes.c_void_p)]
+
+    pp = ctypes.POINTER(ctypes.POINTER(CREDENTIALW))
+    if advapi is None:
+        advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+        advapi.CredReadW.argtypes = [ctypes.c_wchar_p, dword, dword, pp]
+        advapi.CredReadW.restype = ctypes.c_int
+        advapi.CredFree.argtypes = [ctypes.c_void_p]
+        advapi.CredFree.restype = None
+        last_error = ctypes.get_last_error
+    pcred = ctypes.POINTER(CREDENTIALW)()
+    if not advapi.CredReadW(target, CRED_TYPE_GENERIC, 0, ctypes.pointer(pcred)):
+        err = last_error() if last_error else 0
+        if err == ERROR_NOT_FOUND:
+            return None
+        raise RuntimeError(f"Credential Manager: reading {target} failed (Windows error {err})")
+    try:
+        size = pcred.contents.CredentialBlobSize
+        blob = ctypes.string_at(pcred.contents.CredentialBlob, size) if size else b""
+    finally:
+        advapi.CredFree(pcred)
+    try:
+        secret = blob.decode("utf-16-le")
+    except UnicodeDecodeError:
+        raise RuntimeError(f"Credential Manager: {target} is not stored as UTF-16 text; store it again "
+                           "with install.ps1 -SetSecrets") from None
+    return secret.rstrip("\0").strip() or None
+
+
 def agent_key():
+    if WINDOWS:
+        key = win_cred_read(cred_target("agent-key"))
+        if not key:
+            raise RuntimeError(f"the agent key is not in Windows Credential Manager ({cred_target('agent-key')}): "
+                               "install.ps1 -SetSecrets stores it")
+        return key
     return run(["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", "agent-key", "-w"]).strip()
 
 
@@ -108,7 +190,13 @@ GIT_TOKEN_HELPER = '!f() { echo username=x-access-token; echo "password=$LIMITLE
 
 
 def github_token(repo):
-    """The token for this repository from the Keychain, or None. Never logged."""
+    """The token for this repository from the Keychain (Credential Manager on Windows), or None.
+    Never logged."""
+    if WINDOWS:
+        try:
+            return win_cred_read(cred_target(TOKEN_ACCOUNTS[repo]))
+        except Exception:
+            return None
     p = subprocess.run(["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", TOKEN_ACCOUNTS[repo], "-w"],
                        capture_output=True, text=True)
     return (p.stdout.strip() or None) if p.returncode == 0 else None
@@ -250,7 +338,8 @@ def sandbox_env(tmp):
 # The build child also runs inside macOS's sandbox (sandbox-exec): code from an approved plan runs
 # there as this same macOS user, so a clean environment alone would still let it read the login
 # Keychain (`security`), ~/.ssh or the gh login straight from disk. Network stays open: npm ci
-# needs it. Without sandbox-exec nothing is built at all.
+# needs it. Without sandbox-exec nothing is built at all, and there is no build sandbox on Windows
+# or Linux, so there nothing is built either (WINDOWS.txt weighs the options).
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 # Read by nothing in the build, so never readable from it. ~/Library is the Keychains, the agent's
 # own config and state, and every app's data; the rest are logins and keys.
@@ -298,6 +387,10 @@ def sandbox_cmd(cmd, profile_path):
 
 def require_sandbox():
     """Refuse to build at all rather than build unsandboxed."""
+    if not MAC:
+        raise RuntimeError(f"There is no build sandbox on this computer ({sys.platform}; only macOS's sandbox-exec "
+                           "is supported): refusing to run the build unsandboxed. Nothing was built or pushed. "
+                           "Builds need the Mac agent; see tools/suggestion-agent/WINDOWS.txt.")
     if not (os.path.isfile(SANDBOX_EXEC) and os.access(SANDBOX_EXEC, os.X_OK)):
         raise RuntimeError(f"{SANDBOX_EXEC} is not available: refusing to run the build unsandboxed")
 
@@ -330,13 +423,28 @@ def reset_hooks(path):
     os.makedirs(hooks)
 
 
+def claude_exe():
+    """The claude to run. On Windows it must be the native claude.exe: an npm claude.cmd shim runs
+    through cmd.exe, whose quoting the untrusted text in a prompt could break out of."""
+    if not WINDOWS:
+        return "claude"
+    path = shutil.which("claude")
+    if not path or not path.lower().endswith(".exe"):
+        raise RuntimeError(f"claude is {path or 'not on PATH'}; the agent needs the native claude.exe "
+                           "(Claude Code's Windows installer), not an npm .cmd shim")
+    return path
+
+
 def claude(prompt, allow, deny):
+    """argv, environment and stdin for one Claude call. On Windows the prompt goes on stdin: a
+    command line there is capped at 32767 characters."""
     env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
-    cmd = ["claude", "-p", prompt, "--output-format", "json",
+    cmd = [claude_exe(), "-p"] + ([] if WINDOWS else [prompt]) + [
+           "--output-format", "json",
            "--permission-mode", "dontAsk", "--no-session-persistence",
            "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
            "--allowedTools", ",".join(allow), "--disallowedTools", ",".join(deny)]
-    return cmd, env
+    return cmd, env, (prompt if WINDOWS else None)
 
 
 def sync(repo, path):
@@ -379,11 +487,11 @@ def write_plan(st, sid, previous=None):
     move(sid, "planning")
     try:
         sync_clone()
-        cmd, env = claude(plan_prompt(row, previous), ["Read", "Grep", "Glob"],
+        cmd, env, inp = claude(plan_prompt(row, previous), ["Read", "Grep", "Glob"],
                           ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent",
                            "Read(**/.env)", "Read(**/.env.*)"])
         cmd += ["--json-schema", json.dumps(PLAN_SCHEMA)]
-        out = json.loads(run(cmd, cwd=CLONE, timeout=1800, env=env))
+        out = json.loads(run(cmd, cwd=CLONE, timeout=1800, env=env, inp=inp))
         r = out.get("structured_output")
         if out.get("is_error") or not r:
             raise RuntimeError(f"Claude gave no plan: {str(out.get('result'))[:400]}")
@@ -478,10 +586,10 @@ def implement(sid, ap, who):
     prompt = fill(open(os.path.join(PROMPTS, "implement.md")).read(),
                   title=title, proposal=plan_text(ap), whats_new=entry)
     # Edit and Write only: no Bash at all, so nothing Claude writes runs while it works.
-    cmd, env = claude(prompt, ["Read", "Grep", "Glob", "Edit", "Write"],
+    cmd, env, inp = claude(prompt, ["Read", "Grep", "Glob", "Edit", "Write"],
                       ["Bash", "WebFetch", "WebSearch", "Agent", "NotebookEdit", "Read(**/.env)", "Read(**/.env.*)",
                        "Edit(.git/**)", "Write(.git/**)"])
-    out = json.loads(run(cmd, cwd=CLONE, timeout=2700, env=env))
+    out = json.loads(run(cmd, cwd=CLONE, timeout=2700, env=env, inp=inp))
     summary = str(out.get("result") or "")[:3000]
     if out.get("is_error"):
         raise RuntimeError(f"Claude stopped with an error: {summary[:800]}")
@@ -542,7 +650,7 @@ def bump_site(st, tag, title):
     """Open (or update) the one pull request in team-website-9082 that moves Limitless Scrum to tag."""
     sync(SITE, SITE_CLONE)
     compose = os.path.join(SITE_CLONE, "compose.yaml")
-    text = open(compose).read()
+    text = open(compose, newline="").read()    # line endings as they are, on Windows too
     pinned = re.search(r"Limitless-Scrum\.git#(v\d+\.\d+\.\d+)", text)
     if pinned and vtuple(pinned.group(1)) >= vtuple(tag):
         return None     # main already has this version or newer
@@ -554,7 +662,7 @@ def bump_site(st, tag, title):
     bump = st.get("bump") if open_prs else None
     included = (bump or {}).get("included", []) + [{"tag": tag, "title": title}]
     git(["checkout", "-q", "-B", BUMP_BRANCH], cwd=SITE_CLONE)
-    open(compose, "w").write(new)
+    open(compose, "w", newline="").write(new)
     git(["commit", "-q", "-am", f"Limitless Scrum {tag}: {title}"], cwd=SITE_CLONE)
     git_remote(["push", "-q", "--force", "origin", f"HEAD:refs/heads/{BUMP_BRANCH}"], SITE_CLONE, SITE)
     pr_title = f"Limitless Scrum {tag}" + (f": {title}" if len(included) == 1 else f" ({len(included)} changes)")
@@ -683,11 +791,27 @@ def go_live(plans, plan):
 
 
 # ---------------------------------------------------------------- main
-def main():
-    lockf = open(os.path.join(APP, ".lock"), "w")
+def take_lock(f):
+    """One run at a time: True if this run now holds the lock on f, False if another run has it."""
+    if WINDOWS:
+        try:
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError:
+            return False
     try:
-        fcntl.flock(lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
     except BlockingIOError:
+        return False
+
+
+def main():
+    if WINDOWS and not sys.flags.utf8_mode:
+        raise RuntimeError("run it with python -X utf8 (install.ps1's task does): files and git output are UTF-8")
+    lockf = open(os.path.join(APP, ".lock"), "w")
+    if not take_lock(lockf):
         log("another run is going; skipping")
         return
     st = load_state()
@@ -730,6 +854,8 @@ def main():
 
 
 if __name__ == "__main__":
+    if WINDOWS and CONF.get("log"):    # Task Scheduler keeps no output; launchd writes the Mac's log
+        sys.stdout = sys.stderr = open(CONF["log"], "a", encoding="utf-8", buffering=1)
     try:
         main()
     except Exception as e:

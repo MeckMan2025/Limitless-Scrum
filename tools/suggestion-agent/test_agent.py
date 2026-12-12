@@ -2,8 +2,10 @@
 
   cd tools/suggestion-agent && python3 -m unittest -v test_agent
 """
+import ctypes
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -113,6 +115,7 @@ class SandboxEnv(unittest.TestCase):
             self.assertEqual(os.listdir(env["GH_CONFIG_DIR"]), [])
             self.assertEqual(env["CI"], "1")
 
+    @unittest.skipUnless(agent.MAC, "builds only run inside macOS's sandbox")
     def test_child_sees_no_secrets(self):
         with mock.patch.dict(os.environ, {"GH_TOKEN": "fake", "FAKE_SECRET": "x"}):
             out = agent.sandboxed([([sys.executable, "-c", "import os, json; print(json.dumps(sorted(os.environ)))"],
@@ -262,8 +265,14 @@ def keychain(tokens):
 
 
 class Tokens(unittest.TestCase):
+    """The Keychain path (the Mac's), on any OS: `security` is faked."""
     CODE_TOKEN, SITE_TOKEN = "code-token-for-test", "site-token-for-test"
     BOTH = {"github-token-limitless-scrum": CODE_TOKEN, "github-token-team-website": SITE_TOKEN}
+
+    def setUp(self):
+        patcher = mock.patch.object(agent, "WINDOWS", False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_each_repo_gets_its_own_token(self):
         with mock.patch.object(agent.subprocess, "run", side_effect=keychain(self.BOTH)):
@@ -339,6 +348,190 @@ class Escaping(unittest.TestCase):
         self.assertEqual(p.count("</suggestion>"), 1)
         self.assertEqual(p.count("</reply>"), 1)
         self.assertNotIn('evil="1', p)
+
+
+# ---------------------------------------------------------------- platforms (Mac and Windows)
+class DefaultApp(unittest.TestCase):
+    def test_mac(self):
+        self.assertEqual(agent.default_app({}, "/Users/x", windows=False),
+                         os.path.join("/Users/x", "Library/Application Support/Limitless-Suggestion-Agent"))
+
+    def test_windows(self):
+        self.assertEqual(agent.default_app({"LOCALAPPDATA": r"C:\Users\x\AppData\Local"}, r"C:\Users\x", windows=True),
+                         os.path.join(r"C:\Users\x\AppData\Local", "Limitless-Suggestion-Agent"))
+        self.assertEqual(agent.default_app({}, "/h", windows=True),
+                         os.path.join("/h", "AppData", "Local", "Limitless-Suggestion-Agent"))
+
+
+class Lock(unittest.TestCase):
+    @unittest.skipIf(agent.WINDOWS, "fcntl")
+    def test_flock_one_run_at_a_time(self):
+        path = os.path.join(_APP, ".lock-test")
+        with open(path, "w") as a, open(path, "w") as b:
+            self.assertTrue(agent.take_lock(a))
+            self.assertFalse(agent.take_lock(b))
+
+    @unittest.skipUnless(agent.WINDOWS, "msvcrt")
+    def test_msvcrt_one_run_at_a_time(self):
+        path = os.path.join(_APP, ".lock-test")
+        with open(path, "w") as a, open(path, "w") as b:
+            self.assertTrue(agent.take_lock(a))
+            self.assertFalse(agent.take_lock(b))
+
+    def test_windows_path_with_a_fake_msvcrt(self):
+        held = set()
+
+        def locking(fd, mode, n):
+            self.assertEqual((mode, n), (fake.LK_NBLCK, 1))
+            if "lock" in held:
+                raise PermissionError(13, "Permission denied")
+            held.add("lock")
+        fake = mock.Mock(LK_NBLCK=2, locking=locking)
+        with mock.patch.object(agent, "WINDOWS", True), mock.patch.object(agent, "msvcrt", fake), \
+                tempfile.TemporaryFile("w") as a, tempfile.TemporaryFile("w") as b:
+            self.assertTrue(agent.take_lock(a))
+            self.assertFalse(agent.take_lock(b))
+
+
+class FakeAdvapi:
+    """advapi32's CredReadW and CredFree, holding one generic credential (or none)."""
+
+    def __init__(self, store, error=1168):
+        self.store, self.error, self.freed, self.keep = store, error, 0, []
+
+    def CredReadW(self, target, ctype, flags, out):
+        if ctype != agent.CRED_TYPE_GENERIC or target not in self.store:
+            return 0
+        blob = self.store[target]
+        cred = type(out)._type_._type_()
+        buf = ctypes.create_string_buffer(blob, len(blob) or 1)
+        cred.CredentialBlob, cred.CredentialBlobSize = ctypes.addressof(buf), len(blob)
+        self.keep += [cred, buf]
+        out[0] = ctypes.pointer(cred)
+        return 1
+
+    def CredFree(self, p):
+        self.freed += 1
+
+
+class WindowsCredentials(unittest.TestCase):
+    T = "limitless-scrum-suggestion-agent/agent-key"
+
+    def read(self, store, error=1168):
+        fake = FakeAdvapi(store, error)
+        return agent.win_cred_read(self.T, advapi=fake, last_error=lambda: fake.error), fake
+
+    def test_reads_utf16_secret(self):
+        value, fake = self.read({self.T: "key-for-test\0".encode("utf-16-le")})
+        self.assertEqual(value, "key-for-test")
+        self.assertEqual(fake.freed, 1)
+
+    def test_missing_is_none(self):
+        self.assertEqual(self.read({})[0], None)
+        self.assertEqual(self.read({self.T: b""})[0], None)
+
+    def test_other_error_raises(self):
+        with self.assertRaisesRegex(RuntimeError, "error 5"):
+            self.read({}, error=5)
+
+    def test_bad_blob_never_echoed(self):
+        with self.assertRaises(RuntimeError) as e:
+            self.read({self.T: b"sec"})
+        self.assertNotIn("sec", str(e.exception).replace("secrets", ""))
+
+    def test_targets(self):
+        self.assertEqual(agent.cred_target("agent-key"), self.T)
+
+    def test_agent_key_and_tokens_on_windows(self):
+        store = {self.T: "K", "limitless-scrum-suggestion-agent/github-token-limitless-scrum": "C",
+                 "limitless-scrum-suggestion-agent/github-token-team-website": "S"}
+        with mock.patch.object(agent, "WINDOWS", True), \
+                mock.patch.object(agent, "win_cred_read", side_effect=store.get), \
+                mock.patch.object(agent.subprocess, "run") as sp:
+            self.assertEqual(agent.agent_key(), "K")
+            self.assertEqual(agent.github_token(agent.CODE), "C")
+            self.assertEqual(agent.github_env(agent.SITE)["GH_TOKEN"], "S")
+            sp.assert_not_called()    # no `security` on Windows
+
+    def test_windows_missing_or_broken(self):
+        with mock.patch.object(agent, "WINDOWS", True), mock.patch.object(agent, "win_cred_read", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "not in Windows Credential Manager"):
+                agent.agent_key()
+            self.assertIsNone(agent.github_token(agent.CODE))
+        with mock.patch.object(agent, "WINDOWS", True), \
+                mock.patch.object(agent, "win_cred_read", side_effect=RuntimeError("error 5")):
+            self.assertIsNone(agent.github_token(agent.SITE), "falls back to the gh login, as on the Mac")
+
+
+class NoSandboxNoBuild(unittest.TestCase):
+    """Off macOS there is no build sandbox, so nothing from the edited tree may run."""
+
+    def test_sandboxed_refuses(self):
+        ran = []
+        with mock.patch.object(agent, "MAC", False), mock.patch.object(agent.sys, "platform", "win32"), \
+                mock.patch.object(agent, "run", side_effect=lambda *a, **kw: ran.append(a)):
+            with self.assertRaisesRegex(RuntimeError, "refusing to run the build unsandboxed") as e:
+                agent.sandboxed([(["npm", "ci"], "")], "/repo")
+        self.assertIn("WINDOWS.txt", str(e.exception))
+        self.assertEqual(ran, [])
+
+    def test_implement_stops_before_claude(self):
+        calls = []
+        with mock.patch.object(agent, "MAC", False), mock.patch.object(agent, "sync_clone"), \
+                mock.patch.object(agent, "git", return_value="abc\n"), \
+                mock.patch.object(agent, "read_bytes", return_value=b""), \
+                mock.patch.object(agent, "remote_tags", return_value=["v1.0.0"]), \
+                mock.patch.object(agent, "run", side_effect=lambda cmd, **kw: calls.append(cmd) or ""):
+            with self.assertRaisesRegex(RuntimeError, "refusing to run the build unsandboxed"):
+                agent.implement("s1", {"title": "t"}, "someone")
+        self.assertEqual(calls, [], "no Claude, npm or node ran")
+
+
+class ClaudeCommand(unittest.TestCase):
+    def test_mac_unchanged(self):
+        with mock.patch.object(agent, "WINDOWS", False):
+            cmd, env, inp = agent.claude("the prompt", ["Read"], ["Bash"])
+        self.assertEqual(cmd[:3], ["claude", "-p", "the prompt"])
+        self.assertIsNone(inp)
+        self.assertNotIn("ANTHROPIC_API_KEY", env)
+
+    def test_windows_prompt_on_stdin_and_exe_only(self):
+        with mock.patch.object(agent, "WINDOWS", True), \
+                mock.patch.object(agent.shutil, "which", return_value=r"C:\Users\x\.local\bin\claude.exe"):
+            cmd, env, inp = agent.claude("the prompt", ["Read"], ["Bash"])
+        self.assertEqual(cmd[:2], [r"C:\Users\x\.local\bin\claude.exe", "-p"])
+        self.assertNotIn("the prompt", cmd)
+        self.assertEqual(inp, "the prompt")
+        for found in [r"C:\Users\x\AppData\Roaming\npm\claude.cmd", None]:
+            with mock.patch.object(agent, "WINDOWS", True), mock.patch.object(agent.shutil, "which", return_value=found):
+                with self.assertRaisesRegex(RuntimeError, "native claude.exe"):
+                    agent.claude("p", [], [])
+
+
+class GitTokenHelper(unittest.TestCase):
+    """The real git runs the credential helper (through Git for Windows' sh on Windows) and it
+    answers with the token from the environment. No network: `git credential fill` only asks."""
+
+    def test_helper_answers_from_env(self):
+        with mock.patch.object(agent, "github_token", return_value="fake-token-for-helper-test"), \
+                mock.patch.dict(os.environ, {"GIT_TERMINAL_PROMPT": "0"}):
+            out = agent.git_remote(["credential", "fill"], _APP, agent.CODE,
+                                   inp="protocol=https\nhost=github.com\npath=MeckMan2025/Limitless-Scrum.git\n\n")
+        self.assertIn("username=x-access-token", out.splitlines())
+        self.assertIn("password=fake-token-for-helper-test", out.splitlines())
+
+
+@unittest.skipUnless(shutil.which("pwsh") or shutil.which("powershell"), "PowerShell not installed")
+class InstallPs1(unittest.TestCase):
+    def test_parses(self):
+        ps = shutil.which("pwsh") or shutil.which("powershell")
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "install.ps1")
+        quoted = "'" + path.replace("'", "''") + "'"
+        script = (f"$e = $null; [System.Management.Automation.Language.Parser]::ParseFile({quoted}, [ref]$null, "
+                  "[ref]$e) | Out-Null; $e | ForEach-Object { $_.ToString() }; exit $e.Count")
+        p = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-Command", script],
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
 
 if __name__ == "__main__":

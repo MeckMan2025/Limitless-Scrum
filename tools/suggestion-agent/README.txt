@@ -6,6 +6,8 @@ in the app. Builds the approved ones, puts them on the preview, and puts them li
 approver presses Go live. Started from ETS's agent (Project-Tracker:
 project-tracker/tools/suggestion-agent); unlike it, everything is reviewed in the app, not on GitHub.
 
+Windows: WINDOWS.txt (install.ps1). There it writes plans but never builds: no build sandbox yet.
+
 FLOW (every 10 minutes, on the MacBook Pro)
 Each step moves the suggestion's plan on the server (server/planRules.js). The server decides who
 may make each move: the agent's key only takes the agent's own steps, and only a plan approver's
