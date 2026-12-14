@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.2',
+    date: '2026-12-14',
+    items: [
+      "✏️ Account admins can now fix a member's name from that member's profile, and their attendance, tasks and other records move to the new name.",
+    ],
+  },
+  {
     version: '1.8.1',
     date: '2026-12-14',
     items: [

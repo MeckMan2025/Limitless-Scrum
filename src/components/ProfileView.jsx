@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { restHeaders, ensureUserToken, AUTH_STORAGE_KEY } from '../lib/restHeaders'
 import { fetchMyTasks } from '../lib/taskTeams'
 import { likeLiteral } from '../lib/pgrstValue'
-import { User, ChevronDown, AlertTriangle, CheckCircle, Clock, Lock, XCircle, Wrench, Shield, MessageCircle, Camera } from 'lucide-react'
+import { User, ChevronDown, AlertTriangle, CheckCircle, Clock, Lock, XCircle, Wrench, Shield, MessageCircle, Camera, Pencil } from 'lucide-react'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { usePresenceContext } from '../contexts/PresenceContext'
@@ -85,6 +85,12 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
   const SENIOR_ONLY_TIP = 'Only an Admin, Mentor, Coach or Team Lead can give or remove this role'
   const [viewedProfile, setViewedProfile] = useState(null)
   const [viewedLoading, setViewedLoading] = useState(false)
+  // Admin: renaming the member being viewed (a misspelled name, or one guessed
+  // from their email address) without waiting for them to fix it themselves.
+  const [renaming, setRenaming] = useState(false)
+  const [renameValue, setRenameValue] = useState('')
+  const [renameSaving, setRenameSaving] = useState(false)
+  const [renameError, setRenameError] = useState('')
   const [editName, setEditName] = useState('')
   const [editNickname, setEditNickname] = useState('')
   const [editUseNickname, setEditUseNickname] = useState(false)
@@ -118,6 +124,8 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
 
   // Load viewed profile when viewing someone else
   useEffect(() => {
+    setRenaming(false)
+    setRenameError('')
     if (!isViewingOther) { setViewedProfile(null); return }
     setViewedLoading(true)
     const headers = restHeaders()
@@ -226,6 +234,42 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
       alert('Failed to save role: ' + err.message)
     } finally {
       setRoleSaving('')
+    }
+  }
+
+  // Admin: rename the member being viewed. The server checks who may
+  // (server/profiles-rule.js) and moves their attendance, tasks and other
+  // name-keyed records along (server/renameCascade.js).
+  const saveViewedName = async () => {
+    if (!viewedProfile || viewedProfile.__invite) return
+    const next = renameValue.trim()
+    if (!next || next === (viewedProfile.display_name || '')) return
+    setRenameSaving(true)
+    setRenameError('')
+    try {
+      const res = await fetch(`${supabaseUrl}/rest/v1/profiles?id=eq.${viewingProfileId}`, {
+        method: 'PATCH',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json', 'Prefer': 'return=representation' },
+        body: JSON.stringify({ display_name: next }),
+      })
+      if (res.status === 409) {
+        setRenameError('Someone already has that name. Add an initial to tell them apart.')
+        return
+      }
+      if (!res.ok) {
+        const text = await res.text()
+        let message = text
+        try { message = JSON.parse(text)?.message || text } catch { /* plain text */ }
+        throw new Error(message || res.statusText)
+      }
+      const rows = await res.json()
+      if (!rows || rows.length === 0) throw new Error('Update did not affect any rows')
+      setViewedProfile(rows[0])
+      setRenaming(false)
+    } catch (err) {
+      setRenameError('Could not save the name: ' + err.message)
+    } finally {
+      setRenameSaving(false)
     }
   }
 
@@ -660,7 +704,59 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
                   </span>
                 </div>
                 <div className="flex-1 min-w-0">
-                  <h2 className="text-lg font-bold text-gray-800">{vp.display_name || 'Unknown'}</h2>
+                  {renaming ? (
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={renameValue}
+                          autoFocus
+                          disabled={renameSaving}
+                          onChange={(e) => { setRenameValue(e.target.value); setRenameError('') }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') { e.preventDefault(); saveViewedName() }
+                            else if (e.key === 'Escape') { e.preventDefault(); setRenaming(false); setRenameError('') }
+                          }}
+                          placeholder="Their name"
+                          className="flex-1 min-w-0 px-3 py-1.5 border rounded-lg text-sm font-bold text-gray-800 focus:ring-2 focus:ring-brand-blue-ink focus:border-transparent"
+                        />
+                        <button
+                          type="button"
+                          onClick={saveViewedName}
+                          disabled={renameSaving || !renameValue.trim() || renameValue.trim() === (vp.display_name || '')}
+                          className="px-3 py-1.5 rounded-lg text-sm font-medium bg-brand-yellow text-brand-black transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          {renameSaving ? 'Saving…' : 'Save'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setRenaming(false); setRenameError('') }}
+                          disabled={renameSaving}
+                          className="px-3 py-1.5 rounded-lg text-sm bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors disabled:opacity-40"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                      {renameError && <p className="text-xs text-red-600 mt-1">{renameError}</p>}
+                      <p className="text-xs text-gray-500 mt-1">Their attendance, tasks and other records move to the new name.</p>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-lg font-bold text-gray-800">{vp.display_name || 'Unknown'}</h2>
+                      {/* Your own name stays on your own Profile page, as before. */}
+                      {canAdminAccounts && !vp.__invite && !isMe && (
+                        <button
+                          type="button"
+                          onClick={() => { setRenameValue(vp.display_name || ''); setRenameError(''); setRenaming(true) }}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs text-gray-600 hover:text-brand-blue-ink hover:bg-gray-100 transition-colors"
+                          title="Fix this member's name"
+                        >
+                          <Pencil size={12} />
+                          Edit name
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {vp.primary_role_label && <p className="text-sm text-gray-600 font-medium">{vp.primary_role_label}</p>}
                   {vpEmail && (
                     <a

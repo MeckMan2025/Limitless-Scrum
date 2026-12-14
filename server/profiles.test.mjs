@@ -132,6 +132,15 @@ test('an admin changes their own roles', async () => {
   assert.equal((await upsert(lead, { id: lead.id, function_tags: ['Co-Founder', 'Mentor', 'Coach'] })).status, 201, 'by upsert too')
 })
 
+test('an account admin renames another member; a member cannot', async () => {
+  // As the Edit name button on someone else's profile does it (ProfileView.jsx).
+  assert.equal((await patch(lead, other.id, { display_name: 'Olive O' })).status, 200)
+  assert.equal((await get(lead, other.id)).display_name, 'Olive O')
+  assert.equal((await patch(lead, other.id, { display_name: 'Paula PM' })).status, 409, "someone else's name")
+  assert.equal((await patch(member, other.id, { display_name: 'X' })).status, 403)
+  assert.equal((await patch(lead, other.id, { display_name: 'Olive Other' })).status, 200, 'put back for the tests below')
+})
+
 test('admins set badges, team numbers and password flags; only senior leads hand out role lead', async () => {
   assert.equal((await patch(pm, member.id, { badge_id: 'B-100' })).status, 200)
   assert.equal((await patch(pm, member.id, { must_change_password: true })).status, 200)
