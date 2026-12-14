@@ -23,6 +23,13 @@ others can read is refused): agent-key, and optionally github-token-limitless-sc
 github-token-team-website. Store them with
   bash tools/suggestion-agent/install-linux.sh --set-secrets
 It asks for each and never shows it.
+Each token must be the one for ITS repository: a fine-grained token belongs to one owner, so the
+Limitless-Scrum token cannot push to team-website-9082 and the other way round. If the two files
+hold the same token, Limitless-Scrum builds fail with "Permission ... denied ... 403". Compare
+them without showing them:
+  for a in github-token-limitless-scrum github-token-team-website; do
+    printf '%s ' $a; sha256sum < ~/.config/limitless-scrum-suggestion-agent/$a | cut -c1-12; done
+Leave a token file out and that repository uses the normal gh login instead.
 
 INSTALL (from the repo root; the timer is left OFF)
   bash tools/suggestion-agent/install-linux.sh [--alert-email ...]
