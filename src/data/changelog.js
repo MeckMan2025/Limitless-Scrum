@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.5',
+    date: '2026-12-14',
+    items: [
+      "📣 Announcements can now use bold, italic and bullet lists, with buttons above the text box, and web links in them can be tapped.",
+    ],
+  },
+  {
     version: '1.8.4',
     date: '2026-12-14',
     items: [

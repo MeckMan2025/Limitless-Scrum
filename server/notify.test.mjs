@@ -241,6 +241,13 @@ test('announcements: by whoever posted, to the people it is for', async () => {
   assert.deepEqual(await inbox('ana'), [], 'not for her')
 })
 
+test('announcements: the bell shows the text without its formatting markers', async () => {
+  await clear()
+  const a = await post('lead', 'home_announcements', { id: randomUUID(), body: '**CAD** review at 6', audience: { everyone: false, roles: ['CAD'] } })
+  assert.equal((await notify('lead', { kind: 'announcement', ref: a.id })).body.sent, 1)
+  assert.equal((await inbox('ben'))[0].body, 'CAD review at 6')
+})
+
 // ---- stage 3: late notices, decisions, ideas, reminders ------------
 
 test('late notice: from the notice as filed, only when it is late', async () => {

@@ -1,5 +1,5 @@
-import { useEffect, useState, useCallback, useMemo } from 'react'
-import { Megaphone, Plus, Trash2, Users, Pencil } from 'lucide-react'
+import { useEffect, useState, useCallback, useMemo, useRef, Fragment } from 'react'
+import { Megaphone, Plus, Trash2, Users, Pencil, Bold, Italic, List } from 'lucide-react'
 import { supabase } from '../supabase'
 import { restHeaders } from '../lib/restHeaders'
 import { useUser } from '../contexts/UserContext'
@@ -8,6 +8,7 @@ import { ROLE_PICKER_GROUPS, roleLabel } from '../data/orgRoles'
 import { storedTeamScope } from '../lib/teamScope'
 import { channelName } from '../lib/realtimeChannel'
 import { notify } from '../lib/notify'
+import { parseAnnouncement, wrapSelection, bulletLines } from '../lib/announcementText'
 
 // Announcements on the home screen. Leads (account admins) post them, for
 // everyone or for the people holding chosen positions, edit and delete them.
@@ -61,10 +62,45 @@ const dayInput = (iso) => {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
+// An announcement's text, with its **bold**, _italic_, "- " bullets and links
+// (src/lib/announcementText.js), drawn as React elements: no stored HTML is
+// ever put on the page. Line breaks show as typed.
+const drawPieces = (pieces) => pieces.map((p, i) => {
+  if (p.bold) return <strong key={i}>{drawPieces(p.bold)}</strong>
+  if (p.italic) return <em key={i}>{drawPieces(p.italic)}</em>
+  if (p.link) return <a key={i} href={p.href} target="_blank" rel="noopener noreferrer" className="underline text-brand-blue-dark">{p.link}</a>
+  return <Fragment key={i}>{p.text}</Fragment>
+})
+
+function AnnouncementBody({ text }) {
+  const blocks = useMemo(() => parseAnnouncement(text), [text])
+  return (
+    <div className="text-sm text-gray-800 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+      {blocks.map((b, i) => (b.list
+        ? <ul key={i} className="list-disc pl-5">{b.list.map((item, j) => <li key={j}>{drawPieces(item)}</li>)}</ul>
+        : <p key={i}>
+            {b.lines.map((line, j) => <Fragment key={j}>{j > 0 && '\n'}{drawPieces(line)}</Fragment>)}
+            {/* A blank last line (before a list) needs a second break to show. */}
+            {!b.lines[b.lines.length - 1].length && '\n'}
+          </p>))}
+    </div>
+  )
+}
+
 // A new announcement, or (with `a`) editing one. An edit tells nobody again.
 function AnnouncementForm({ a, onDone }) {
   const { user, username } = useUser()
   const [text, setText] = useState(a?.body || '')
+  const box = useRef(null)
+  // A toolbar button: change the selected text, then put the cursor back.
+  const format = (change) => {
+    const el = box.current
+    if (!el) return
+    const next = change(text, el.selectionStart, el.selectionEnd)
+    setText(next.value)
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(next.start, next.end) })
+  }
+  const tool = 'p-1.5 rounded text-gray-700 hover:bg-gray-200'
   const [everyone, setEveryone] = useState(a ? !!(a.audience?.everyone || !a.audience?.roles?.length) : true)
   const [roles, setRoles] = useState(() => new Set(a?.audience?.roles || []))
   const [until, setUntil] = useState(dayInput(a?.expires_at))
@@ -117,18 +153,30 @@ function AnnouncementForm({ a, onDone }) {
 
   return (
     <form onSubmit={save} className="rounded-lg border border-gray-200 p-3 space-y-3 bg-gray-50" aria-label={a ? 'Edit announcement' : 'New announcement'}>
-      <textarea
-        value={text}
-        onChange={e => setText(e.target.value)}
-        rows={3}
-        autoFocus
-        placeholder="What does the team need to know?"
-        aria-label="Announcement"
-        className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm text-gray-800 bg-white"
-      />
-      {text.length > MAX - 150 && (
-        <p className={`text-[11px] text-right ${text.length > MAX ? 'text-red-600 font-semibold' : 'text-gray-600'}`}>{text.length} / {MAX}</p>
-      )}
+      <div>
+        {/* mousedown kept from the textarea so the selection stays put on a computer. */}
+        <div className="flex gap-1 mb-1" role="toolbar" aria-label="Formatting">
+          <button type="button" aria-label="Bold" title="Bold" onMouseDown={e => e.preventDefault()} onClick={() => format((v, s, e) => wrapSelection(v, s, e, '**'))} className={tool}><Bold size={14} /></button>
+          <button type="button" aria-label="Italic" title="Italic" onMouseDown={e => e.preventDefault()} onClick={() => format((v, s, e) => wrapSelection(v, s, e, '_'))} className={tool}><Italic size={14} /></button>
+          <button type="button" aria-label="Bullet list" title="Bullet list" onMouseDown={e => e.preventDefault()} onClick={() => format(bulletLines)} className={tool}><List size={14} /></button>
+        </div>
+        <textarea
+          ref={box}
+          value={text}
+          onChange={e => setText(e.target.value)}
+          rows={3}
+          autoFocus
+          placeholder="What does the team need to know?"
+          aria-label="Announcement"
+          className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm text-gray-800 bg-white"
+        />
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+          <p className="text-[11px] text-gray-600">**bold**, _italic_, start a line with - for a list. Links work.</p>
+          {text.length > MAX - 150 && (
+            <p className={`text-[11px] text-right ml-auto ${text.length > MAX ? 'text-red-600 font-semibold' : 'text-gray-600'}`}>{text.length} / {MAX}</p>
+          )}
+        </div>
+      </div>
 
       <div>
         <p className="text-xs font-semibold text-gray-700 mb-1.5">Who is it for?</p>
@@ -188,7 +236,7 @@ function Announcement({ a, isAdmin, onChanged }) {
   if (editing) return <AnnouncementForm a={a} onDone={(saved) => { setEditing(false); if (saved) onChanged() }} />
   return (
     <div className={`rounded-lg border border-gray-200 border-l-4 border-l-brand-yellow-dark p-3 ${expired ? 'opacity-60' : ''}`}>
-      <p className="text-sm text-gray-800 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{a.body}</p>
+      <AnnouncementBody text={a.body} />
       <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-gray-600">
         <span>From {a.created_by || 'a lead'} · {whenText(a.created_at)}</span>
         {a.edited_at && <span title={`Edited ${whenText(a.edited_at)}${a.edited_by ? ` by ${a.edited_by}` : ''}`}>· edited</span>}
