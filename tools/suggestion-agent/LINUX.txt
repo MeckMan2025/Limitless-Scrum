@@ -1,0 +1,41 @@
+Limitless suggestion agent on Linux (the Jetson automation server, yahboom)
+==========================================================================
+
+Unlike Windows, Linux builds: approved plans are built inside bubblewrap (bwrap), the Linux
+counterpart of the Mac's sandbox-exec. The Mac code is unchanged; the Linux code sits behind LINUX.
+
+THE BUILD SANDBOX (agent.py: bwrap_cmd)
+- The whole filesystem is read-only.
+- /home, /root, /tmp, /mnt, /media and /run are replaced by empty folders. So the build sees no
+  logins or keys (gh, Claude, Supabase, Cloudflare, SSH, the agent's own secrets and state), no
+  NAS mount, and no Docker, systemd or D-Bus sockets. Only resolv.conf is put back, for DNS.
+- Writable: only the checkout and the build's own temporary folder (its HOME and TMPDIR).
+- Its own user, PID, IPC and UTS namespaces; all capabilities dropped; no new privileges, so sudo
+  does nothing (the jetson account otherwise has passwordless sudo and Docker access).
+- A clean environment (--clearenv): only sandbox_env's values get in, never a token.
+- The network stays open, as on the Mac: npm ci needs it.
+test_agent.py's LinuxSandboxForReal checks the secrets, Docker socket, read-only system, sudo and
+the writable checkout with a real bwrap run.
+
+SECRETS
+One file per account in ~/.config/limitless-scrum-suggestion-agent/ (folder 700, files 600; a file
+others can read is refused): agent-key, and optionally github-token-limitless-scrum and
+github-token-team-website. Store them with
+  bash tools/suggestion-agent/install-linux.sh --set-secrets
+It asks for each and never shows it.
+
+INSTALL (from the repo root; the timer is left OFF)
+  bash tools/suggestion-agent/install-linux.sh [--alert-email ...]
+Needs: claude, gh, git, node, npm, python3, bwrap, the agent key. Install the ETS agent first if you
+want the phone push through ETS (it reads that agent's config).
+  Folder: ~/.local/share/Limitless-Suggestion-Agent    Log: ~/.local/state/meckley-jobs/limitless-suggestion-agent.log
+  Unit:   limitless-suggestion-agent.timer (every 10 minutes)
+
+CUTOVER (only ONE agent may run)
+1. Mac: launchctl bootout gui/$(id -u)/org.meckman.limitless-suggestion-agent and wait for a
+   running pass to finish (no plan in planning, building or going_live).
+2. Copy ~/Library/Application Support/Limitless-Suggestion-Agent/state.json (and config.json's
+   alert_emails) from the Mac to ~/.local/share/Limitless-Suggestion-Agent/.
+3. Jetson: bash tools/suggestion-agent/install-linux.sh --enable --run-now, then read the log.
+Back to the Mac: systemctl --user disable --now limitless-suggestion-agent.timer, copy state.json
+back, re-run install.sh on the Mac.

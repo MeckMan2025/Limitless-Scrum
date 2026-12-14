@@ -31,6 +31,7 @@ import urllib.request
 
 MAC = sys.platform == "darwin"
 WINDOWS = sys.platform == "win32"
+LINUX = sys.platform.startswith("linux")   # the Jetson automation server; see LINUX.txt
 if WINDOWS:
     import msvcrt
     fcntl = None
@@ -41,11 +42,13 @@ else:
 HOME = os.path.expanduser("~")
 
 
-def default_app(environ=os.environ, home=HOME, windows=WINDOWS):
+def default_app(environ=os.environ, home=HOME, windows=WINDOWS, linux=LINUX):
     """Where the installed copy, its config and state live (LIMITLESS_AGENT_APP overrides it)."""
     if windows:
         base = environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
         return os.path.join(base, "Limitless-Suggestion-Agent")
+    if linux:
+        return os.path.join(home, ".local/share/Limitless-Suggestion-Agent")
     return os.path.join(home, "Library/Application Support/Limitless-Suggestion-Agent")
 
 
@@ -171,7 +174,30 @@ def win_cred_read(target, advapi=None, last_error=None):
     return secret.rstrip("\0").strip() or None
 
 
+# On Linux the secrets are one file per account in this folder (mode 700, files 600), written by
+# install-linux.sh --set-secrets. The build sandbox hides the whole home folder, this one included.
+LINUX_SECRETS = CONF.get("secrets_dir", os.path.join(HOME, ".config", KEYCHAIN_SERVICE))
+
+
+def linux_secret(account, folder=None):
+    """One secret from its file, or None if there is none. Never logged. Refuses a file others can read."""
+    path = os.path.join(folder or LINUX_SECRETS, account)
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return None
+    if st.st_mode & 0o077:
+        raise RuntimeError(f"{path} can be read by other accounts: chmod 600 it")
+    with open(path, encoding="utf-8") as f:
+        return f.read().strip() or None
+
+
 def agent_key():
+    if LINUX:
+        key = linux_secret("agent-key")
+        if not key:
+            raise RuntimeError(f"the agent key is not in {LINUX_SECRETS}/agent-key: install-linux.sh --set-secrets stores it")
+        return key
     if WINDOWS:
         key = win_cred_read(cred_target("agent-key"))
         if not key:
@@ -192,6 +218,11 @@ GIT_TOKEN_HELPER = '!f() { echo username=x-access-token; echo "password=$LIMITLE
 def github_token(repo):
     """The token for this repository from the Keychain (Credential Manager on Windows), or None.
     Never logged."""
+    if LINUX:
+        try:
+            return linux_secret(TOKEN_ACCOUNTS[repo])
+        except Exception:
+            return None
     if WINDOWS:
         try:
             return win_cred_read(cred_target(TOKEN_ACCOUNTS[repo]))
@@ -338,8 +369,8 @@ def sandbox_env(tmp):
 # The build child also runs inside macOS's sandbox (sandbox-exec): code from an approved plan runs
 # there as this same macOS user, so a clean environment alone would still let it read the login
 # Keychain (`security`), ~/.ssh or the gh login straight from disk. Network stays open: npm ci
-# needs it. Without sandbox-exec nothing is built at all, and there is no build sandbox on Windows
-# or Linux, so there nothing is built either (WINDOWS.txt weighs the options).
+# needs it. Without sandbox-exec nothing is built at all. On Linux the build runs in bubblewrap instead
+# (bwrap_cmd, LINUX.txt). There is no build sandbox on Windows, so there nothing is built (WINDOWS.txt).
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 # Read by nothing in the build, so never readable from it. ~/Library is the Keychains, the agent's
 # own config and state, and every app's data; the rest are logins and keys.
@@ -385,8 +416,39 @@ def sandbox_cmd(cmd, profile_path):
     return [SANDBOX_EXEC, "-f", profile_path] + list(cmd)
 
 
+# Linux: bubblewrap. Everything is read-only; the home folders, /root, /tmp, /mnt, /media and /run are
+# replaced by empty folders (so no logins, keys, NAS mount, Docker socket or systemd/D-Bus sockets),
+# and only the checkout and the child's own temporary directory are writable. Own user, PID, IPC and
+# UTS namespaces, no capabilities, no new privileges (so no sudo). Network stays open: npm ci needs it.
+BWRAP = "/usr/bin/bwrap"
+BWRAP_HIDE = ("/home", "/root", "/tmp", "/mnt", "/media", "/run")
+
+
+def bwrap_cmd(cmd, checkout, tmp, env, resolv=None):
+    """argv for running cmd inside the bubblewrap sandbox. env is set inside it with --setenv, after
+    --clearenv, so nothing from the agent's own environment gets in."""
+    real = os.path.realpath
+    resolv = resolv if resolv is not None else real("/etc/resolv.conf")
+    argv = [BWRAP, "--ro-bind", "/", "/"]
+    for d in BWRAP_HIDE:
+        argv += ["--tmpfs", d]
+    if resolv.startswith(tuple(d + "/" for d in BWRAP_HIDE)):   # DNS: resolv.conf usually lives under /run
+        argv += ["--ro-bind", resolv, resolv]
+    argv += ["--dev", "/dev", "--proc", "/proc",
+             "--bind", real(checkout), real(checkout), "--bind", real(tmp), real(tmp),
+             "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
+             "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv"]
+    for k, v in env.items():
+        argv += ["--setenv", k, v]
+    return argv + ["--"] + list(cmd)
+
+
 def require_sandbox():
     """Refuse to build at all rather than build unsandboxed."""
+    if LINUX:
+        if not (os.path.isfile(BWRAP) and os.access(BWRAP, os.X_OK)):
+            raise RuntimeError(f"{BWRAP} is not available (apt install bubblewrap): refusing to run the build unsandboxed")
+        return
     if not MAC:
         raise RuntimeError(f"There is no build sandbox on this computer ({sys.platform}; only macOS's sandbox-exec "
                            "is supported): refusing to run the build unsandboxed. Nothing was built or pushed. "
@@ -401,6 +463,10 @@ def sandboxed(cmds, cwd, timeout=900):
     require_sandbox()
     with tempfile.TemporaryDirectory(prefix="limitless-agent-") as tmp:
         env = sandbox_env(tmp)
+        if LINUX:
+            env["PATH"] = "/usr/local/bin:/usr/bin:/bin"   # the home folder is hidden, so ~/.local/bin is gone
+            return [run(bwrap_cmd(c, cwd, tmp, env), cwd=os.path.join(cwd, sub), timeout=timeout,
+                        env={"PATH": env["PATH"]}) for c, sub in cmds]
         profile = os.path.join(tmp, "build.sb")
         with open(profile, "w") as f:
             f.write(sandbox_profile(cwd, tmp, extra_files=[ets_env_file()]))

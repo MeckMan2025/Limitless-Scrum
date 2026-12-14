@@ -19,6 +19,10 @@ os.environ["LIMITLESS_AGENT_APP"] = _APP
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import agent  # noqa: E402
 
+ON_LINUX = agent.LINUX
+# The tests below simulate a Mac or Windows by patching MAC / WINDOWS; the Linux ones set LINUX themselves.
+agent.LINUX = False
+
 
 def sh(cwd, *cmd):
     subprocess.run(cmd, cwd=cwd, check=True, capture_output=True)
@@ -353,7 +357,7 @@ class Escaping(unittest.TestCase):
 # ---------------------------------------------------------------- platforms (Mac and Windows)
 class DefaultApp(unittest.TestCase):
     def test_mac(self):
-        self.assertEqual(agent.default_app({}, "/Users/x", windows=False),
+        self.assertEqual(agent.default_app({}, "/Users/x", windows=False, linux=False),
                          os.path.join("/Users/x", "Library/Application Support/Limitless-Suggestion-Agent"))
 
     def test_windows(self):
@@ -536,3 +540,93 @@ class InstallPs1(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LinuxSecrets(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        for p in (mock.patch.object(agent, "LINUX", True), mock.patch.object(agent, "WINDOWS", False),
+                  mock.patch.object(agent, "LINUX_SECRETS", self.dir)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def put(self, name, value, mode=0o600):
+        path = os.path.join(self.dir, name)
+        with open(path, "w") as f:
+            f.write(value + "\n")
+        os.chmod(path, mode)
+
+    def test_default_app(self):
+        self.assertEqual(agent.default_app({}, "/home/x", windows=False, linux=True),
+                         "/home/x/.local/share/Limitless-Suggestion-Agent")
+
+    def test_key_and_tokens_from_files(self):
+        self.put("agent-key", "k1")
+        self.put("github-token-limitless-scrum", "t1")
+        self.assertEqual(agent.agent_key(), "k1")
+        self.assertEqual(agent.github_token(agent.CODE), "t1")
+        self.assertIsNone(agent.github_token(agent.SITE))     # no file: the normal gh login
+
+    def test_missing_key(self):
+        with self.assertRaises(RuntimeError) as e:
+            agent.agent_key()
+        self.assertIn("--set-secrets", str(e.exception))
+
+    def test_readable_by_others_refused(self):
+        self.put("agent-key", "k1", 0o644)
+        with self.assertRaises(RuntimeError):
+            agent.agent_key()
+
+
+class LinuxSandbox(unittest.TestCase):
+    def test_command_wrapping(self):
+        argv = agent.bwrap_cmd(["npm", "ci"], "/home/a/co", "/tmp/t", {"HOME": "/tmp/t/home"},
+                               resolv="/run/resolvconf/resolv.conf")
+        self.assertEqual(argv[0], agent.BWRAP)
+        self.assertEqual(argv[-3:], ["--", "npm", "ci"])
+        for d in agent.BWRAP_HIDE:
+            self.assertIn(["--tmpfs", d], [argv[i:i + 2] for i in range(len(argv))])
+        joined = " ".join(argv)
+        self.assertIn("--ro-bind /run/resolvconf/resolv.conf /run/resolvconf/resolv.conf", joined)
+        self.assertIn("--clearenv", argv)
+        self.assertIn("--setenv HOME /tmp/t/home", joined)
+        self.assertLess(argv.index("--clearenv"), argv.index("--setenv"))
+        # the writable binds come after the folders they sit in are hidden
+        self.assertGreater(argv.index("--bind"), argv.index("/run"))
+
+    def test_sandboxed_uses_bwrap_and_a_clean_environment(self):
+        seen = []
+        with mock.patch.object(agent, "LINUX", True), mock.patch.object(agent, "MAC", False), \
+                mock.patch.object(agent, "require_sandbox"), \
+                mock.patch.object(agent, "run", side_effect=lambda cmd, **kw: seen.append((cmd, kw)) or ""), \
+                mock.patch.dict(os.environ, {"GH_TOKEN": "secret"}):
+            agent.sandboxed([(["npm", "ci"], "")], "/home/a/co")
+        cmd, kw = seen[0]
+        self.assertEqual(cmd[0], agent.BWRAP)
+        self.assertNotIn("secret", " ".join(cmd))
+        self.assertEqual(set(kw["env"]), {"PATH"})
+
+
+@unittest.skipUnless(ON_LINUX and os.access(agent.BWRAP, os.X_OK), "needs Linux and bubblewrap")
+class LinuxSandboxForReal(unittest.TestCase):
+    def test_hides_secrets_and_blocks_writes(self):
+        home = os.path.expanduser("~")
+        with tempfile.TemporaryDirectory(dir=home, prefix=".sbx-test-") as co, \
+                tempfile.TemporaryDirectory(prefix="limitless-agent-") as tmp:
+            secret = os.path.join(home, ".sbx-test-secret")
+            with open(secret, "w") as f:
+                f.write("x")
+            self.addCleanup(os.unlink, secret)
+            env = agent.sandbox_env(tmp)
+            env["PATH"] = "/usr/bin:/bin"
+            script = ("test ! -e " + secret + " && echo hidden; "
+                      "test ! -e /run/docker.sock && echo nodocker; "
+                      "touch /etc/sbx 2>/dev/null || echo ro; "
+                      "touch " + os.path.join(co, "ok") + " && echo wrote; "
+                      "sudo -n true 2>/dev/null || echo nosudo; "
+                      "env | grep -c . ")
+            out = subprocess.run(agent.bwrap_cmd(["bash", "-c", script], co, tmp, env), capture_output=True,
+                                 text=True, env={"PATH": "/usr/bin:/bin"}).stdout.split()
+            self.assertEqual(out[:5], ["hidden", "nodocker", "ro", "wrote", "nosudo"])
+            self.assertTrue(os.path.exists(os.path.join(co, "ok")))
