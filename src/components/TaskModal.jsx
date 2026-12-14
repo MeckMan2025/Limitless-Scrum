@@ -52,9 +52,10 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
   const savingRef = useRef(false)
   const [saving, setSaving] = useState(false)
 
-  // Everything but the mentor is required to make a task.
+  // Everything but the mentor and the description is required to make a task.
+  // A description is optional: for quick tasks the title says it all, and
+  // requiring one meant typing filler just to get past the form.
   const titleMissing = !formData.title.trim()
-  const descriptionMissing = !formData.description.trim()
   // A task needs someone to own it: a person, or at least one side of the
   // team. Picking sides is the way to give it to more than one at once.
   const assigneeMissing = formData.assignees.length === 0 && formData.sides.length === 0
@@ -62,7 +63,7 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
   // A mentor is optional: plenty of tasks are ordinary enough that there is
   // nobody in particular to go to, and requiring one meant picking someone
   // arbitrary just to get past the form.
-  const hasErrors = titleMissing || descriptionMissing || assigneeMissing || dueDateMissing
+  const hasErrors = titleMissing || assigneeMissing || dueDateMissing
 
   const handleSubmit = (e) => {
     e.preventDefault()
@@ -99,7 +100,8 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
   }
 
   const saveLabel = task ? 'Save Changes' : requestMode ? 'Send Request' : 'Add Task'
-  const saveDisabled = descriptionMissing || saving
+  // Only while saving: the missing fields are checked, and shown, when Save is pressed.
+  const saveDisabled = saving
   // Spoken name for the top button; it starts with the word it shows.
   const topLabel = task ? 'Save changes' : requestMode ? 'Send request' : 'Save task'
 
@@ -227,23 +229,15 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
-              Description *
+              Description <span className="text-xs font-normal text-gray-600">(optional)</span>
             </label>
             <textarea
               value={formData.description}
-              onChange={(e) => {
-                setFormData({ ...formData, description: e.target.value })
-                if (showErrors && e.target.value.trim()) setShowErrors(false)
-              }}
-              className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-brand-blue-ink focus:border-transparent ${
-                showErrors && descriptionMissing ? 'border-red-500' : ''
-              }`}
+              onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+              className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-brand-blue-ink focus:border-transparent"
               placeholder="Describe the task"
               rows={3}
             />
-            {showErrors && descriptionMissing && (
-              <p className="text-red-600 text-sm mt-1">Description is required</p>
-            )}
           </div>
 
           <div>

@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.1',
+    date: '2026-12-14',
+    items: [
+      "📝 A task's description is now optional: add a title, who's on it and a due date, and you can save it.",
+    ],
+  },
+  {
     version: '1.8.0',
     date: '2026-12-11',
     items: [
