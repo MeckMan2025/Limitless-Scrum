@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.4',
+    date: '2026-12-14',
+    items: [
+      "🔔 Marking a notification read on the home page now clears it from the bell too, so you only deal with it once.",
+    ],
+  },
+  {
     version: '1.8.3',
     date: '2026-12-14',
     items: [
