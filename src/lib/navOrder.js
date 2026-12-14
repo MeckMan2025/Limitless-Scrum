@@ -25,6 +25,19 @@ export const NAV_ITEMS = [
   { id: 'special-controls', label: 'Special Controls' },
 ]
 
+// The lower part of the menu, at its foot, in its usual order. It is ordered
+// on its own: an item moves within its part, never into the other. Log out
+// isn't here: it always stays last, so it is always in the same place.
+export const NAV_FOOT_ITEMS = [
+  { id: 'org-chart', label: 'Org Chart' },
+  { id: 'user-management', label: 'User Management' },
+  { id: 'suggestions', label: 'Suggestions' },
+  { id: 'unfinished-tabs', label: 'Unfinished Tabs' },
+  { id: 'whats-new', label: "What's New" },
+  { id: 'profile', label: 'Profile' },
+  { id: 'settings', label: 'Settings' },
+]
+
 const doc = teamDoc('nav_order', 'scrum-nav-order')
 
 // The team's positions ({} when it has never been reordered).
@@ -36,16 +49,22 @@ export function useNavPositions() {
 // Is there an order at all? (Otherwise the menu keeps its usual look.)
 export const isCustomOrder = (positions) => Object.keys(positions || {}).length > 0
 
-// Save a whole order (every item's place). Rejects if it couldn't be saved.
+// Has any item of this part (NAV_ITEMS or NAV_FOOT_ITEMS) a place? One part
+// can be reordered while the other keeps its usual look.
+export const hasPlaces = (positions, items) => items.some(({ id }) => Number.isInteger(positions?.[id]))
+
+// Save one part's order (every item of it, numbered from 0). Only these ids
+// are written: the team document merges changes, so the other part's places
+// are kept. Rejects if it couldn't be saved.
 export function saveNavOrder(ids) {
   const positions = {}
   ids.forEach((id, i) => { positions[id] = i })
   return doc.set({ positions })
 }
 
-// Back to the usual order: every place removed.
+// Back to the usual order: every place removed, in both parts.
 export function resetNavOrder() {
   const positions = {}
-  for (const { id } of NAV_ITEMS) positions[id] = null
+  for (const { id } of [...NAV_ITEMS, ...NAV_FOOT_ITEMS]) positions[id] = null
   return doc.set({ positions })
 }

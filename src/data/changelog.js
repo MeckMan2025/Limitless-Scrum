@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.3',
+    date: '2026-12-14',
+    items: [
+      "↕️ Settings › Menu order now covers the lower part of the left menu too (Org Chart, User Management, Suggestions, What's New, Profile, Settings). Log out always stays at the bottom.",
+    ],
+  },
+  {
     version: '1.8.2',
     date: '2026-12-14',
     items: [

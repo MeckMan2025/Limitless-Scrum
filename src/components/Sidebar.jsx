@@ -7,7 +7,7 @@ import { useToast } from './ToastProvider'
 import { useFeatures } from '../lib/features'
 import { ChangelogModal } from './ChangelogPopup'
 import { LATEST_VERSION } from '../data/changelog'
-import { NAV_ITEMS, useNavPositions, isCustomOrder, arrange } from '../lib/navOrder'
+import { NAV_ITEMS, NAV_FOOT_ITEMS, useNavPositions, hasPlaces, arrange } from '../lib/navOrder'
 import { useMessages } from '../contexts/MessagesContext'
 import { notifyRequestReviewers } from '../utils/requestRouting'
 
@@ -332,7 +332,9 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
             }
             // The usual look's dividers: above Boards, and above Special Controls.
             const ruleBefore = { boards: feat.home || extraNav || feat.messages, 'special-controls': true }
-            const custom = isCustomOrder(navPositions)
+            // Only this part's places count: reordering the lower part
+            // leaves this one looking as usual.
+            const custom = hasPlaces(navPositions, NAV_ITEMS)
             return arrange(NAV_ITEMS.map((i) => i.id), navPositions)
               .filter((id) => entries[id])
               .map((id) => (
@@ -359,32 +361,47 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
           </div>
         )}
 
-        {/* You and the app: what the three-dot menu used to hold. */}
+        {/* You and the app: what the three-dot menu used to hold. In the
+            order the team's admins chose for this part (navOrder.js); Log
+            out is always last, so it is always in the same place. */}
         <div className="px-2 py-2 border-t border-gray-200 space-y-0.5">
-          {feat.orgChart && member && (
-            <Item wide={wide} icon={GitBranch} label="Org Chart" active={activeTab === 'org-chart'} onClick={() => go('org-chart')} />
-          )}
-          {/* A visiting team's controller gets it too, scoped to their own
-              roster — that is what the account is for. */}
-          {!isGuest && ((!isTeamAccount || teamFullAccess) || canManageOwnTeam) && (
-            <Item wide={wide} icon={Shield} label="User Management" iconClass="text-brand-gold-ink" active={activeTab === 'user-management'} onClick={() => go('user-management')} />
-          )}
-          {feat.suggestions && (
-            <Item wide={wide} icon={Lightbulb} label="Suggestions" iconClass="text-brand-silver-dark" active={activeTab === 'suggestions'} onClick={() => go('suggestions')} />
-          )}
-          {/* Local-only, like RoleSpec and Team Pulse — half-built pages
-              shouldn't be one tap away on the deployed site. */}
-          {feat.specialControls && isCofounder && import.meta.env.DEV && (
-            <Item wide={wide} icon={Construction} label="Unfinished Tabs" iconClass="text-gray-600" active={activeTab === 'unfinished-tabs'} onClick={() => go('unfinished-tabs')} />
-          )}
-          {/* Every What's New entry; the popup shows each version only once. */}
-          <Item
-            wide={wide} icon={Sparkles} label="What's New" iconClass="text-brand-silver-dark"
-            trailing={<span className="text-[10px] text-gray-400 pr-2">v{LATEST_VERSION}</span>}
-            onClick={() => { setShowChangelog(true); setPinned(false); setHovered(false) }}
-          />
-          <Item wide={wide} icon={User} label="Profile" active={activeTab === 'profile'} onClick={() => go('profile')} />
-          <Item wide={wide} icon={Settings} label="Settings" iconClass="text-brand-silver-dark" active={activeTab === 'settings'} onClick={() => go('settings')} />
+          {(() => {
+            const entries = {
+              'org-chart': feat.orgChart && member && (
+                <Item wide={wide} icon={GitBranch} label="Org Chart" active={activeTab === 'org-chart'} onClick={() => go('org-chart')} />
+              ),
+              // A visiting team's controller gets it too, scoped to their own
+              // roster — that is what the account is for.
+              'user-management': !isGuest && ((!isTeamAccount || teamFullAccess) || canManageOwnTeam) && (
+                <Item wide={wide} icon={Shield} label="User Management" iconClass="text-brand-gold-ink" active={activeTab === 'user-management'} onClick={() => go('user-management')} />
+              ),
+              suggestions: feat.suggestions && (
+                <Item wide={wide} icon={Lightbulb} label="Suggestions" iconClass="text-brand-silver-dark" active={activeTab === 'suggestions'} onClick={() => go('suggestions')} />
+              ),
+              // Local-only, like RoleSpec and Team Pulse — half-built pages
+              // shouldn't be one tap away on the deployed site.
+              'unfinished-tabs': feat.specialControls && isCofounder && import.meta.env.DEV && (
+                <Item wide={wide} icon={Construction} label="Unfinished Tabs" iconClass="text-gray-600" active={activeTab === 'unfinished-tabs'} onClick={() => go('unfinished-tabs')} />
+              ),
+              // Every What's New entry; the popup shows each version only once.
+              'whats-new': (
+                <Item
+                  wide={wide} icon={Sparkles} label="What's New" iconClass="text-brand-silver-dark"
+                  trailing={<span className="text-[10px] text-gray-400 pr-2">v{LATEST_VERSION}</span>}
+                  onClick={() => { setShowChangelog(true); setPinned(false); setHovered(false) }}
+                />
+              ),
+              profile: (
+                <Item wide={wide} icon={User} label="Profile" active={activeTab === 'profile'} onClick={() => go('profile')} />
+              ),
+              settings: (
+                <Item wide={wide} icon={Settings} label="Settings" iconClass="text-brand-silver-dark" active={activeTab === 'settings'} onClick={() => go('settings')} />
+              ),
+            }
+            return arrange(NAV_FOOT_ITEMS.map((i) => i.id), navPositions)
+              .filter((id) => entries[id])
+              .map((id) => <div key={id}>{entries[id]}</div>)
+          })()}
           <Item wide={wide} icon={LogOut} label="Log out" danger onClick={() => logout()} />
         </div>
       </aside>

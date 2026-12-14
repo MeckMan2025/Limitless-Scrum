@@ -10,7 +10,7 @@ import { usePermissions } from '../hooks/usePermissions'
 import { THEME_CHOICES, useTheme, setThemeChoice } from '../lib/theme'
 import { requestHomeEdit } from '../lib/homeScreen'
 import RoleDescriptionsEditor from './RoleDescriptionsEditor'
-import { NAV_ITEMS, useNavPositions, isCustomOrder, arrange, saveNavOrder, resetNavOrder } from '../lib/navOrder'
+import { NAV_ITEMS, NAV_FOOT_ITEMS, useNavPositions, hasPlaces, arrange, saveNavOrder, resetNavOrder } from '../lib/navOrder'
 
 export default function SettingsView({ onTabChange }) {
   const { user } = useUser()
@@ -26,11 +26,14 @@ export default function SettingsView({ onTabChange }) {
   // local build, so it isn't offered on the deployed site.
   const navPositions = useNavPositions()
   const navIds = arrange(NAV_ITEMS.filter((i) => i.id !== 'role-spec' || import.meta.env.DEV).map((i) => i.id), navPositions)
-  const navLabel = Object.fromEntries(NAV_ITEMS.map((i) => [i.id, i.label]))
+  // The lower part is its own list (Unfinished Tabs, like RoleSpec, only on
+  // a local build); each list saves only its own places.
+  const navFootIds = arrange(NAV_FOOT_ITEMS.filter((i) => i.id !== 'unfinished-tabs' || import.meta.env.DEV).map((i) => i.id), navPositions)
+  const navLabel = Object.fromEntries([...NAV_ITEMS, ...NAV_FOOT_ITEMS].map((i) => [i.id, i.label]))
   const [navError, setNavError] = useState('')
-  const moveNav = (from, to) => {
-    if (to < 0 || to >= navIds.length) return
-    const next = [...navIds]
+  const moveNav = (ids, from, to) => {
+    if (to < 0 || to >= ids.length) return
+    const next = [...ids]
     const [id] = next.splice(from, 1)
     next.splice(to, 0, id)
     setNavError('')
@@ -151,25 +154,33 @@ export default function SettingsView({ onTabChange }) {
             <ListOrdered size={16} className="text-brand-blue-ink" />
             Menu order
           </h3>
-          <p className="text-xs text-gray-600 mb-3">The order of the menu down the left side. This changes it for everyone on the team. Items someone can't use stay hidden for them.</p>
-          <ol className="space-y-1" aria-label="Menu order">
-            {navIds.map((id, i) => (
-              <li key={id} className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-gray-50">
-                <span className="w-5 text-xs text-gray-500 tabular-nums">{i + 1}</span>
-                <span className="flex-1 text-sm text-gray-700">{navLabel[id]}</span>
-                <button onClick={() => moveNav(i, i - 1)} disabled={i === 0} aria-label={`Move ${navLabel[id]} up`}
-                  className="p-1 rounded text-gray-600 hover:bg-gray-200 disabled:opacity-30 disabled:hover:bg-transparent">
-                  <ArrowUp size={14} />
-                </button>
-                <button onClick={() => moveNav(i, i + 1)} disabled={i === navIds.length - 1} aria-label={`Move ${navLabel[id]} down`}
-                  className="p-1 rounded text-gray-600 hover:bg-gray-200 disabled:opacity-30 disabled:hover:bg-transparent">
-                  <ArrowDown size={14} />
-                </button>
-              </li>
-            ))}
-          </ol>
+          <p className="text-xs text-gray-600 mb-3">The order of the menu down the left side, its upper and its lower part. This changes it for everyone on the team. Items someone can't use stay hidden for them, and Log out always stays at the bottom.</p>
+          {[
+            { ids: navIds, label: 'Menu order' },
+            { ids: navFootIds, label: 'Lower part of the menu', heading: true },
+          ].map(({ ids, label, heading }) => (
+            <div key={label}>
+              {heading && <h4 className="text-xs font-semibold text-gray-600 mt-4 mb-2">{label}</h4>}
+              <ol className="space-y-1" aria-label={label}>
+                {ids.map((id, i) => (
+                  <li key={id} className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-gray-50">
+                    <span className="w-5 text-xs text-gray-500 tabular-nums">{i + 1}</span>
+                    <span className="flex-1 text-sm text-gray-700">{navLabel[id]}</span>
+                    <button onClick={() => moveNav(ids, i, i - 1)} disabled={i === 0} aria-label={`Move ${navLabel[id]} up`}
+                      className="p-1 rounded text-gray-600 hover:bg-gray-200 disabled:opacity-30 disabled:hover:bg-transparent">
+                      <ArrowUp size={14} />
+                    </button>
+                    <button onClick={() => moveNav(ids, i, i + 1)} disabled={i === ids.length - 1} aria-label={`Move ${navLabel[id]} down`}
+                      className="p-1 rounded text-gray-600 hover:bg-gray-200 disabled:opacity-30 disabled:hover:bg-transparent">
+                      <ArrowDown size={14} />
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ))}
           {navError && <p className="text-xs text-red-600 mt-2" role="alert">{navError}</p>}
-          {isCustomOrder(navPositions) && (
+          {(hasPlaces(navPositions, NAV_ITEMS) || hasPlaces(navPositions, NAV_FOOT_ITEMS)) && (
             <button onClick={resetNav} className="mt-3 text-xs font-semibold text-brand-blue-ink hover:underline">
               Back to the usual order
             </button>
