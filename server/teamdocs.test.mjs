@@ -9,6 +9,7 @@ import { start } from './test-harness.mjs'
 import { mergePatch, diffPatch } from '../src/lib/mergePatch.js'
 import { buildGroups, nameTaken, savePatch, removePatch, resetPatch } from '../src/lib/messageGroupRules.js'
 import { peopleNeedReload } from '../src/lib/messagePeople.js'
+import { PICKER_ROLES } from '../src/data/orgRoles.js'
 import { addPositionPatch, groupPatch, removeGroupPatch, orderPatch } from '../src/lib/orgChartRules.js'
 
 let captain, h, lead, pm, member, visitor, finance, cad, mfg, guest, cf2
@@ -380,11 +381,41 @@ const PEOPLE = [
 ]
 const TRAVEL = 'group:0b8e8a52-5a0e-4a53-9d0c-2f1f7d1c9a10'
 const brief = (groups) => groups.map((g) => [g.id, g.name, g.members.map((p) => p.id).join('')])
+// Only the groups with somebody in them.
+const filled = (groups) => brief(groups).filter(([, , who]) => who)
+const POSITIONS = PICKER_ROLES.filter((t) => t !== 'Guest').map((t) => `role:${t}`).sort()
 
-test('message groups: with nothing saved, they are the positions people hold', () => {
-  const positions = [['role:CAD', 'CAD', 'ab'], ['role:Wiring', 'Electrical', 'a'], ['role:Finance', 'Finance', 'c']]
-  for (const nothing of [{}, undefined, null, [], 'x']) assert.deepEqual(brief(buildGroups(nothing, PEOPLE)), positions)
-  assert.deepEqual(buildGroups({}, []), [])
+test('message groups: with nothing saved, they are every position, the empty ones last', () => {
+  const held = [['role:CAD', 'CAD', 'ab'], ['role:Wiring', 'Electrical', 'a'], ['role:Finance', 'Finance', 'c']]
+  for (const nothing of [{}, undefined, null, [], 'x']) {
+    const groups = brief(buildGroups(nothing, PEOPLE))
+    assert.deepEqual(groups.slice(0, held.length), held)
+    assert.ok(groups.slice(held.length).every(([, , who]) => who === ''), 'the rest are empty')
+    assert.deepEqual(groups.map(([id]) => id).sort(), POSITIONS, 'each position once, no Guest or Team')
+  }
+  const nobody = buildGroups({}, [])
+  assert.deepEqual(nobody.map((g) => g.id).sort(), POSITIONS, 'with no people loaded')
+  assert.ok(nobody.every((g) => g.members.length === 0))
+})
+
+test('message groups: a held position outside the role picker has a group too', () => {
+  const people = [...PEOPLE, { id: 'e', display_name: 'Ed', function_tags: ['Travel Lead'] }]
+  assert.deepEqual(brief(buildGroups({}, people)).find(([id]) => id === 'role:Travel Lead'), ['role:Travel Lead', 'Travel Lead', 'e'])
+  assert.ok(!buildGroups({}, PEOPLE).some((g) => g.id === 'role:Travel Lead'), 'only while somebody holds it')
+})
+
+test('message groups: an empty one can be deleted and reset, and fills when someone takes the position', () => {
+  const driver = (saved, people = PEOPLE) => brief(buildGroups(saved, people)).find(([id]) => id === 'role:Driver')
+  const taken = PEOPLE.map((p) => (p.id === 'd' ? { ...p, function_tags: ['Driver'] } : p))
+  assert.deepEqual(driver({}), ['role:Driver', 'Driver', ''])
+  assert.deepEqual(driver({}, taken), ['role:Driver', 'Driver', 'd'])
+  // Renamed ahead of time: the name is waiting for them.
+  assert.deepEqual(driver(savePatch('role:Driver', { name: 'Drivers', roles: ['Driver'], people: [] }), taken), ['role:Driver', 'Drivers', 'd'])
+  const deleted = mergePatch({}, removePatch('role:Driver'))
+  assert.equal(driver(deleted), undefined)
+  assert.equal(driver(deleted, taken), undefined, 'stays deleted once somebody holds it')
+  assert.equal(buildGroups(deleted, PEOPLE, { includeDeleted: true }).find((g) => g.id === 'role:Driver').deleted, true)
+  assert.deepEqual(driver(mergePatch(deleted, resetPatch('role:Driver'))), ['role:Driver', 'Driver', ''])
 })
 
 test('message groups: rename, mix, delete and reset', () => {
@@ -417,15 +448,18 @@ test('message groups: an edited group whose position nobody holds still shows, a
     'role:CAD': { name: 5, roles: 'CAD', people: { a: 1 } }, 'role:Wiring': 'x', 'role:Guest': { name: 'Guests', roles: ['Guest'] },
     'role:': { name: 'x' }, other: { name: 'x' }, [TRAVEL]: { roles: ['Guest', 'Team', 7, null], people: [null, 3, 'd'] },
   }
-  assert.deepEqual(brief(buildGroups(bad, PEOPLE)), [
-    ['role:Wiring', 'Electrical', 'a'], ['role:Finance', 'Finance', 'c'], [TRAVEL, 'Unnamed group', 'd'], ['role:CAD', 'CAD', ''],
+  const groups = buildGroups(bad, PEOPLE)
+  assert.deepEqual(filled(groups), [
+    ['role:Wiring', 'Electrical', 'a'], ['role:Finance', 'Finance', 'c'], [TRAVEL, 'Unnamed group', 'd'],
   ])
+  assert.deepEqual(brief(groups).find(([id]) => id === 'role:CAD'), ['role:CAD', 'CAD', ''])
+  assert.deepEqual(groups.map((x) => x.id).sort(), [...POSITIONS, TRAVEL].sort(), 'no group from a bad id')
 })
 
 test("message groups: a person moves between groups when their positions change", () => {
   const now = PEOPLE.map((p) => (p.id === 'b' ? { ...p, function_tags: ['Finance'] } : p))
   const saved = savePatch(TRAVEL, { name: 'Travel', roles: ['CAD'], people: ['d'] })
-  const members = (people) => Object.fromEntries(brief(buildGroups(saved, people)).map(([id, , who]) => [id, who]))
+  const members = (people) => Object.fromEntries(filled(buildGroups(saved, people)).map(([id, , who]) => [id, who]))
   assert.deepEqual(members(PEOPLE), { 'role:CAD': 'ab', 'role:Wiring': 'a', 'role:Finance': 'c', [TRAVEL]: 'abd' })
   assert.deepEqual(members(now), { 'role:CAD': 'a', 'role:Wiring': 'a', 'role:Finance': 'bc', [TRAVEL]: 'ad' }, 'picked by name stays')
 })

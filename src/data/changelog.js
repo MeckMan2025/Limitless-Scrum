@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.18',
+    date: '2026-12-15',
+    items: [
+      "👥 Every position now has its own message group, even if nobody holds it yet. Empty ones are listed at the bottom of New message and can be picked as soon as someone else has the position. Admins can set them up early in Settings › Message groups.",
+    ],
+  },
+  {
     version: '1.8.17',
     date: '2026-12-15',
     items: [

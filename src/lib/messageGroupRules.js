@@ -2,16 +2,17 @@
 // Admin's saved changes. Plain functions, no browser or Supabase imports, so
 // the server tests run them too (server/teamdocs.test.mjs).
 //
-// Every position somebody holds is a group by itself: id 'role:<stored tag>',
-// named as the app shows the role, holding that one position. Those defaults
-// are never stored, so a newly used role gets its group without anyone doing
-// anything. Only changes are saved (messageGroups.js), laid over them:
+// Every position is a group by itself, even if nobody holds it yet: id
+// 'role:<stored tag>', named as the app shows the role, holding that one
+// position. Those defaults are never stored, so whoever takes a position is in
+// its group without anyone doing anything. Only changes are saved
+// (messageGroups.js), laid over them:
 //   { 'role:CAD': { name, roles: [tags], people: [profile ids] },   edited
 //     'role:Media': { deleted: true },                              deleted
 //     'group:<uuid>': { name, roles, people } }                     an Admin's own
 // A group's members are everyone holding one of its positions, plus its people.
 
-import { roleLabel } from '../data/orgRoles.js'
+import { PICKER_ROLES, roleLabel } from '../data/orgRoles.js'
 
 // Tags that are account kinds, not jobs: nobody is messaged "as a Guest".
 const NOT_POSITIONS = ['Guest', 'Team']
@@ -24,8 +25,9 @@ const strings = (v) => (Array.isArray(v) ? [...new Set(v.filter((x) => typeof x 
 const positionsIn = (v) => strings(v).filter((t) => !NOT_POSITIONS.includes(t))
 const nameIn = (v) => (typeof v === 'string' ? v.trim() : '')
 
-// Every position these people hold, as stored tags.
-export const heldPositions = (people) => [...new Set(people.flatMap((p) => positionsIn(p.function_tags)))]
+// Every position, as stored tags, each once: the role picker's, held or not,
+// and any other these people hold.
+export const allPositions = (people) => positionsIn([...PICKER_ROLES, ...people.flatMap((p) => strings(p.function_tags))])
 
 // Who is in a group, each person once, out of `people` (those who can receive
 // messages). Ids of anyone else, such as people who have left, count for nothing.
@@ -34,12 +36,12 @@ export function groupMembers({ roles, people: ids }, people) {
   return people.filter((p) => picked.has(String(p.id)) || positionsIn(p.function_tags).some((t) => roles.includes(t)))
 }
 
-// The groups, biggest first: { id, name, roles, people, custom, changed,
+// The groups, biggest first and empty ones last: { id, name, roles, people, custom, changed,
 // deleted, members }. Deleted positions' groups only with includeDeleted, as
 // their defaults, for Settings to offer them back.
 export function buildGroups(saved, people, { includeDeleted = false } = {}) {
   const changes = isPlain(saved) ? Object.entries(saved).filter(([, g]) => isPlain(g)) : []
-  const groups = new Map(heldPositions(people).map((tag) => [ROLE + tag, defaultGroup(tag)]))
+  const groups = new Map(allPositions(people).map((tag) => [ROLE + tag, defaultGroup(tag)]))
   for (const [id, g] of changes) {
     const custom = id.startsWith(CUSTOM)
     const tag = id.startsWith(ROLE) ? id.slice(ROLE.length) : ''

@@ -2,14 +2,15 @@ import { useEffect, useMemo, useState } from 'react'
 import { Users, Plus, Search } from 'lucide-react'
 import { roleLabel } from '../data/orgRoles'
 import { useMessages, MAX_GROUP } from '../contexts/MessagesContext'
-import { buildGroups, groupMembers, heldPositions, nameTaken } from '../lib/messageGroupRules'
+import { buildGroups, groupMembers, allPositions, nameTaken } from '../lib/messageGroupRules'
 import { useMessageGroups, newGroupId } from '../lib/messageGroups'
 import { useToast } from './ToastProvider'
 
 // Settings › Message groups: the groups offered when someone starts a new
 // message, for Admins only (server/teamDocs.js message_groups). Every position
-// somebody holds is a group already; here they are renamed, changed, deleted
-// and put back, and new ones made (src/lib/messageGroupRules.js).
+// is a group already, even if nobody holds it yet; here they are renamed,
+// changed, deleted and put back, and new ones made
+// (src/lib/messageGroupRules.js).
 
 const MAX_NAME = 60
 const field = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue-dark'
@@ -38,9 +39,10 @@ function GroupForm({ start, isNew, groups, people, canSave, onSave, onClose }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  // Positions somebody holds, and any ticked one nobody holds any more.
+  // Every position, held or not, and any ticked one that is neither in the
+  // role picker nor held any more.
   const positions = useMemo(
-    () => [...new Set([...heldPositions(people), ...start.roles])].sort((a, b) => roleLabel(a).localeCompare(roleLabel(b))),
+    () => [...new Set([...allPositions(people), ...start.roles])].sort((a, b) => roleLabel(a).localeCompare(roleLabel(b))),
     [people, start.roles],
   )
   const s = q.trim().toLowerCase()
@@ -157,7 +159,7 @@ export default function MessageGroupsEditor() {
         Message groups
       </h3>
       <p className="text-xs text-gray-600 mb-3">
-        The groups anyone can pick when they start a new message. Each position has one already. Everyone on the team can see the groups and who is in them. Conversations already started keep their people.
+        The groups anyone can pick when they start a new message. Each position has one already, even if nobody holds it yet. Everyone on the team can see the groups and who is in them. Conversations already started keep their people.
       </p>
       {!loaded && !error && <p className="text-xs text-gray-600 mb-2 animate-pulse" role="status">Loading message groups...</p>}
       {error && (

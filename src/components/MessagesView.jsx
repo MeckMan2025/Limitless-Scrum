@@ -117,7 +117,7 @@ function ConversationList({ conversations, personById, me, openId, onOpen }) {
 // is in it right now (lib/messageGroupRules.js), so the count beside it is how
 // many people it adds.
 function NewMessagePicker({ people, onSent, onOpen, onCancel }) {
-  const { sendGroup, refreshPeople } = useMessages()
+  const { me, allPeople, sendGroup, refreshPeople } = useMessages()
   // Once, on opening: live changes keep the list current from there, except
   // for your own positions (lib/messagePeople.js).
   useEffect(() => { refreshPeople() }, [refreshPeople])
@@ -133,10 +133,18 @@ function NewMessagePicker({ people, onSent, onOpen, onCancel }) {
   // The groups with somebody to write to, biggest first. `people` leaves you
   // out, so a group of only you has nobody in it here.
   const groups = useMemo(() => buildGroups(saved, people).filter(g => g.members.length > 0), [saved, people])
+  // The positions' groups with nobody but you in them, by name: shown so
+  // people can see they exist, never picked. From allPeople, so a position
+  // only you hold is here even if the role picker doesn't have it. None until
+  // the people have loaded, or full groups would look empty for a moment.
+  const emptyGroups = useMemo(() => (allPeople.length === 0 ? [] : buildGroups(saved, allPeople)
+    .filter(g => !g.custom && g.members.every(p => String(p.id) === me))
+    .sort((a, b) => a.name.localeCompare(b.name))), [saved, allPeople, me])
 
   const s = q.trim().toLowerCase()
   const shownPeople = s ? people.filter(p => p.display_name.toLowerCase().includes(s)) : people
   const shownGroups = s ? groups.filter(g => g.name.toLowerCase().includes(s)) : groups
+  const shownEmpty = s ? emptyGroups.filter(g => g.name.toLowerCase().includes(s)) : emptyGroups
 
   // Everyone in a ticked group.
   const viaGroups = useMemo(
@@ -230,7 +238,10 @@ function NewMessagePicker({ people, onSent, onOpen, onCancel }) {
             </Row>
           )
         })}
-        {shownPeople.length === 0 && shownGroups.length === 0 && <p className="p-6 text-center text-sm text-gray-600">Nobody by that name.</p>}
+        {/* Below People, so a long list of them doesn't push teammates down. */}
+        {shownEmpty.length > 0 && <p className={heading}>No one else in these yet</p>}
+        {shownEmpty.map(g => <p key={g.id} className="truncate px-3 py-2 text-sm text-gray-500">{g.name}</p>)}
+        {shownPeople.length === 0 && shownGroups.length === 0 && shownEmpty.length === 0 && <p className="p-6 text-center text-sm text-gray-600">Nobody by that name.</p>}
       </div>
 
       <div className="border-t border-gray-100 p-2.5 space-y-2">
