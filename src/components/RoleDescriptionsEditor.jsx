@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect } from 'react'
+import { useMemo, useState } from 'react'
 import { BookOpen } from 'lucide-react'
 import { ROLE_DESC, roleLabel } from '../data/orgRoles'
 import { ROLE_GUIDE } from '../data/roleGuide'
@@ -7,7 +7,9 @@ import { useToast } from './ToastProvider'
 
 // Settings › Role descriptions: a team's own wording for its roles, shown on
 // the Org Chart, in User Management's role pickers and in the role guide.
-// Empty fields show the built-in default; Reset puts a role back entirely.
+// Each box starts with the wording in use now, the team's or the built-in
+// default. Only real changes are saved: a box cleared, or the same as its
+// default, uses the default. Reset puts a role back entirely.
 // Each team has its own copy (src/lib/roleDescriptions.js), changed by its
 // leads and admins (server/teamDocs.js).
 
@@ -18,6 +20,15 @@ const ROLES = [...new Set([...Object.keys(ROLE_DESC), ...Object.keys(guideOf)])]
   .sort((a, b) => roleLabel(a).localeCompare(roleLabel(b)))
 const lines = (v) => (Array.isArray(v) ? v.join('\n') : '')
 const toList = (s) => s.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 20)
+// The built-in wording as the boxes show it; empty where there is none.
+const defaultsOf = (role) => ({
+  desc: ROLE_DESC[role] || '', summary: guideOf[role]?.summary || '',
+  objectives: lines(guideOf[role]?.objectives), sources: lines(guideOf[role]?.sources),
+})
+// The boxes as they are stored.
+const tidy = (f) => ({
+  desc: f.desc.trim(), summary: f.summary.trim(), objectives: toList(f.objectives), sources: toList(f.sources),
+})
 
 export default function RoleDescriptionsEditor() {
   const { overrides, save, reset } = useRoleDescriptions()
@@ -25,25 +36,43 @@ export default function RoleDescriptionsEditor() {
   const [role, setRole] = useState(ROLES[0])
   const mine = overrides[role] || {}
   const guide = guideOf[role]
-  const blank = useMemo(() => ({
-    desc: mine.desc || '', summary: mine.summary || '', objectives: lines(mine.objectives), sources: lines(mine.sources),
-  }), [mine.desc, mine.summary, mine.objectives, mine.sources]) // eslint-disable-line react-hooks/exhaustive-deps
-  const [form, setForm] = useState(blank)
+  // The wording in use now: the team's, or the default where it has none.
+  const start = useMemo(() => {
+    const def = defaultsOf(role)
+    return {
+      desc: mine.desc || def.desc, summary: mine.summary || def.summary,
+      objectives: lines(mine.objectives) || def.objectives, sources: lines(mine.sources) || def.sources,
+    }
+  }, [role, mine.desc, mine.summary, mine.objectives, mine.sources]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Only the boxes typed in, over the wording in use. So a save that fails (the
+  // stored copy changes and changes back) keeps what was typed, and emptying
+  // this shows the wording in use again.
+  const [edits, setEdits] = useState({})
+  const form = { ...start, ...edits }
   const [busy, setBusy] = useState(false)
-  useEffect(() => { setForm(blank) }, [role, blank])
 
-  const changed = JSON.stringify(form) !== JSON.stringify(blank)
+  const changed = JSON.stringify(form) !== JSON.stringify(start)
   const tooLong = [form.desc, form.summary].some(v => v.length > MAX)
-  const set = (k) => (e) => setForm(f => ({ ...f, [k]: e.target.value }))
+  const set = (k) => (e) => { const v = e.target.value; setEdits(x => ({ ...x, [k]: v })) }
+  const pickRole = (e) => { setRole(e.target.value); setEdits({}) }
   const run = async (fn, ok) => {
     setBusy(true)
-    try { await fn(); addToast(ok, 'success') } catch (e) { addToast(e?.message || "Couldn't save that. Try again.", 'error') }
+    try { await fn(); setEdits({}); addToast(ok, 'success') } catch (e) { addToast(e?.message || "Couldn't save that. Try again.", 'error') }
     setBusy(false)
   }
-  const onSave = () => run(() => save(role, {
-    desc: form.desc.trim(), summary: form.summary.trim(), objectives: toList(form.objectives), sources: toList(form.sources),
-  }), `Saved the description of ${roleLabel(role)}`)
   const onReset = () => run(() => reset(role), `${roleLabel(role)} is back to the default`)
+  // A field that says the same as its default is sent empty ("use the
+  // default"), so it keeps following the built-in wording when that changes.
+  const onSave = () => {
+    const fields = tidy(form)
+    const def = tidy(defaultsOf(role))
+    for (const k of Object.keys(fields)) {
+      if (JSON.stringify(fields[k]) === JSON.stringify(def[k])) fields[k] = Array.isArray(fields[k]) ? [] : ''
+    }
+    // Nothing of the team's own left: not an edited role any more.
+    if (Object.values(fields).every(v => v.length === 0)) return onReset()
+    return run(() => save(role, fields), `Saved the description of ${roleLabel(role)}`)
+  }
 
   const field = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue-dark'
   const customized = Object.keys(overrides).filter(r => overrides[r])
@@ -55,10 +84,10 @@ export default function RoleDescriptionsEditor() {
         Role descriptions
       </h3>
       <p className="text-xs text-gray-600 mb-3">
-        Your team's own wording for each role, shown on the Org Chart, in the role pickers and in the role guide. Leave a field empty to use the default.
+        Your team's own wording for each role, shown on the Org Chart, in the role pickers and in the role guide. Each box starts with the wording in use now. To go back to the default, clear a box and save.
       </p>
       <label className="block text-xs font-semibold text-gray-600 mb-1" htmlFor="role-desc-role">Role</label>
-      <select id="role-desc-role" value={role} onChange={e => setRole(e.target.value)} className={`${field} mb-3`}>
+      <select id="role-desc-role" value={role} onChange={pickRole} disabled={busy} className={`${field} mb-3`}>
         {ROLES.map(r => <option key={r} value={r}>{roleLabel(r)}{overrides[r] ? ' (edited)' : ''}</option>)}
       </select>
 

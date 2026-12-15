@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.7',
+    date: '2026-12-15',
+    items: [
+      "📖 Settings › Role descriptions now opens with each role's current wording already in the boxes, so leads can change a word or two without retyping it all.",
+    ],
+  },
+  {
     version: '1.8.6',
     date: '2026-12-15',
     items: [
