@@ -1519,7 +1519,6 @@ function App() {
         tabs={tabs}
         activeTab={activeTab}
         onTabChange={setActiveTab}
-        onAddTab={handleAddTab}
         onlineUsers={onlineUsers}
         isTeamAccount={effectiveIsTeam}
       />
@@ -1675,7 +1674,7 @@ function App() {
           onClearViewing={() => { setViewingProfileId(null); if (profileReturnTab) { setActiveTab(profileReturnTab); setProfileReturnTab(null) } }}
         />
       ) : activeTab === 'settings' ? (
-        <SettingsView onTabChange={setActiveTab} />
+        <SettingsView onTabChange={setActiveTab} onAddBoard={handleAddTab} />
       ) : activeTab === 'role-spec' && import.meta.env.DEV ? (
         <RoleSpec />
       ) : activeTab === 'logs' || activeTab.startsWith('logs-') ? (

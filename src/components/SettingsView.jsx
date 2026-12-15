@@ -9,13 +9,14 @@ import { FEATURES, useFeatures, setFeature, useFeaturesStatus } from '../lib/fea
 import { usePermissions } from '../hooks/usePermissions'
 import { THEME_CHOICES, useTheme, setThemeChoice } from '../lib/theme'
 import { requestHomeEdit } from '../lib/homeScreen'
+import BoardsSettings from './BoardsSettings'
 import RoleDescriptionsEditor from './RoleDescriptionsEditor'
 import MessageGroupsEditor from './MessageGroupsEditor'
 import AppVisits from './AppVisits'
 import { isHomeTeamNumber } from '../data/team'
 import { NAV_ITEMS, NAV_FOOT_ITEMS, useNavPositions, hasPlaces, arrange, saveNavOrder, resetNavOrder } from '../lib/navOrder'
 
-export default function SettingsView({ onTabChange }) {
+export default function SettingsView({ onTabChange, onAddBoard }) {
   const { user } = useUser()
   const features = useFeatures()
   // The switches are the whole team's, so leads flip them: ours, not a
@@ -158,6 +159,9 @@ export default function SettingsView({ onTabChange }) {
           </button>
         </section>
       )}
+
+      {/* ─── Boards: add one, or ask for one; hidden for guests ─── */}
+      <BoardsSettings onAddBoard={onAddBoard} />
 
       {/* ─── Menu order ─── The left menu, for everyone on the team (S5). */}
       {canSwitch && (

@@ -1,15 +1,12 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
-import { restHeaders } from '../lib/restHeaders'
-import { ScrollText, Plus, FolderKanban, ClipboardList, ChevronRight, ChevronsRight, ChevronsLeft, LineChart, CalendarCheck, Settings, User, LogOut, GitBranch, Calendar, Shield, Home, Gamepad2, MessageCircle, Lightbulb, UserCog, LayoutGrid, Construction, Sparkles } from 'lucide-react'
+import { ScrollText,FolderKanban, ClipboardList, ChevronRight, ChevronsRight, ChevronsLeft, LineChart, CalendarCheck, Settings, User, LogOut, GitBranch, Calendar, Shield, Home, Gamepad2, MessageCircle, Lightbulb, UserCog, LayoutGrid, Construction, Sparkles } from 'lucide-react'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
-import { useToast } from './ToastProvider'
 import { useFeatures } from '../lib/features'
 import { ChangelogModal } from './ChangelogPopup'
 import { LATEST_VERSION } from '../data/changelog'
 import { NAV_ITEMS, NAV_FOOT_ITEMS, useNavPositions, hasPlaces, arrange } from '../lib/navOrder'
 import { useMessages } from '../contexts/MessagesContext'
-import { notifyRequestReviewers } from '../utils/requestRouting'
 
 // The navigation: a rail of icons down the left edge that is always there.
 //
@@ -78,17 +75,14 @@ function SubItem({ label, active, onClick }) {
 const Rule = () => <hr className="my-1.5 border-gray-200" />
 
 
-function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAccount }) {
-  const { logout, username, user } = useUser()
-  const { canManageOwnTeam, teamFullAccess, isGuest, canEditContent, canRequestContent, isCofounder, canViewSpecialControls } = usePermissions()
-  const { addToast } = useToast()
+function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
+  const { logout } = useUser()
+  const { canManageOwnTeam, teamFullAccess, isGuest, isCofounder, canViewSpecialControls } = usePermissions()
   // Optional features switched off in Settings have no icon here.
   const feat = useFeatures()
   const navPositions = useNavPositions()
   const { unreadTotal } = useMessages()
   const extraNav = ['home', 'attendance', 'frcScouting', 'calendar', 'logs', 'specialControls'].some(k => feat[k])
-  const [newTabName, setNewTabName] = useState('')
-  const [isAdding, setIsAdding] = useState(false)
   const [showChangelog, setShowChangelog] = useState(false)
   // Wide when the mouse is over it, or when the arrows opened it (touch).
   const [hovered, setHovered] = useState(false)
@@ -109,8 +103,6 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
     if (!wide) {
       setBoardsOpen(false)
       setLogsOpen(false)
-      setIsAdding(false)
-      setNewTabName('')
     }
   }, [wide])
 
@@ -120,40 +112,6 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
     onTabChange(tab)
     setPinned(false)
     setHovered(false)
-  }
-
-  const handleAddTab = (e) => {
-    e.preventDefault()
-    if (!newTabName.trim()) return
-    onAddTab(newTabName.trim())
-    setNewTabName('')
-    setIsAdding(false)
-  }
-
-  const handleRequestBoard = async (e) => {
-    e.preventDefault()
-    if (!newTabName.trim()) return
-    const request = {
-      id: String(Date.now()) + Math.random().toString(36).slice(2),
-      type: 'board',
-      data: { name: newTabName.trim() },
-      requested_by: username,
-      requested_by_user_id: user?.id,
-      status: 'pending',
-    }
-    setNewTabName('')
-    setIsAdding(false)
-    addToast('Board request submitted for approval', 'success')
-    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
-    fetch(`${supabaseUrl}/rest/v1/requests`, {
-      method: 'POST',
-      headers: {
-        ...restHeaders(),
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(request),
-    }).catch(err => console.error('Failed to request board:', err))
-    notifyRequestReviewers(request)
   }
 
   const boardTabs = tabs.filter(t => !SYSTEM_TYPES.includes(t.type))
@@ -308,47 +266,6 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
                 {boardTabs.map((tab) => (
                   <SubItem key={tab.id} label={tab.name} active={activeTab === tab.id} onClick={() => go(tab.id)} />
                 ))}
-
-                {/* Add/Request Board — hidden for guests */}
-                {(canEditContent || canRequestContent) && (
-                  <div className="pt-1">
-                    {isAdding ? (
-                      <form onSubmit={canEditContent ? handleAddTab : handleRequestBoard} className="space-y-2 px-2">
-                        <input
-                          type="text"
-                          value={newTabName}
-                          onChange={(e) => setNewTabName(e.target.value)}
-                          placeholder="Board name"
-                          className="w-full px-3 py-1.5 border border-gray-300 bg-white text-gray-800 rounded-lg text-sm focus:ring-2 focus:ring-brand-blue-ink focus:border-transparent"
-                          autoFocus
-                        />
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => { setIsAdding(false); setNewTabName('') }}
-                            className="flex-1 px-3 py-1 text-xs text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="submit"
-                            className="flex-1 px-3 py-1 text-xs text-brand-black bg-brand-yellow hover:bg-brand-yellow-dark rounded-lg"
-                          >
-                            {canEditContent ? 'Create' : 'Request'}
-                          </button>
-                        </div>
-                      </form>
-                    ) : (
-                      <button
-                        onClick={() => { setIsAdding(true); setPinned(true) }}
-                        className="w-full flex items-center justify-center gap-1 px-3 py-1.5 bg-brand-blue/30 hover:bg-brand-blue/50 rounded-lg transition-colors text-gray-800 font-medium text-sm whitespace-nowrap"
-                      >
-                        <Plus size={14} />
-                        {canEditContent ? 'Add Board' : 'Request Board'}
-                      </button>
-                    )}
-                  </div>
-                )}
               </div>
             )}
                 </>

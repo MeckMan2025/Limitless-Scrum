@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.14',
+    date: '2026-12-15',
+    items: [
+      "🗂️ Adding a board has moved from the left menu to Settings › Boards, so the menu lists only your boards. If you request boards instead of adding them, that's there too.",
+    ],
+  },
+  {
     version: '1.8.13',
     date: '2026-12-15',
     items: [
