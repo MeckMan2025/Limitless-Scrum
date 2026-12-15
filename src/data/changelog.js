@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.11',
+    date: '2026-12-15',
+    items: [
+      "👥 Messages now has groups you can pick when you start a new message. Your positions are already there as groups, and Admins can rename them, choose who is in them, delete them or add new ones in Settings › Message groups.",
+    ],
+  },
+  {
     version: '1.8.10',
     date: '2026-12-15',
     items: [

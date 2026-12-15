@@ -18,7 +18,8 @@
 // of our own team.
 //
 // 4. Some documents' contents are checked before they are merged (CHECKS):
-//    the role descriptions (Settings › Role descriptions) are text only.
+//    the role descriptions (Settings › Role descriptions) are text only, and
+//    the message groups (Settings › Message groups) names, positions and people.
 
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { publish } from './realtime.js'
@@ -63,6 +64,9 @@ const WRITERS = {
   nav_order: leads,
   // The team's wording for its roles (Settings › Role descriptions).
   role_descriptions: leads,
+  // The groups a new message can go to (Settings › Message groups): Admins,
+  // as the app shows the Co-Founder tag, not every lead.
+  message_groups: (p) => tagsOf(p).includes('Co-Founder'),
   // Reviewing ideas is the co-founders' (the bell's Ideas panel). Each changes
   // only their own vote (votes).
   idea_votes: (p) => tagsOf(p).includes('Co-Founder'),
@@ -91,9 +95,37 @@ function checkRoleDescriptions(data) {
   return null
 }
 
+// Message groups (src/lib/messageGroupRules.js): { [id]: null (gone, or back
+// to the position's default) or { name, roles: [], people: [], deleted: true } }.
+// An id is 'role:<stored tag>' or 'group:<uuid>'.
+const GROUP_ID = /^(role:(?=.*\S).{1,60}|group:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i
+const MAX_GROUPS = 100, MAX_GROUP_ROLES = 60, MAX_GROUP_PEOPLE = 200, MAX_GROUP_BYTES = 128 * 1024
+const idList = (v, most) => Array.isArray(v) && v.length <= most && v.every((x) => typeof x === 'string' && x.trim() !== '' && x.length <= 60)
+function checkMessageGroups(data) {
+  const groups = Object.entries(data)
+  if (groups.length > MAX_GROUPS) return 'Too many groups at once'
+  for (const [id, g] of groups) {
+    if (!GROUP_ID.test(id)) return "That isn't a message group's id"
+    if (g === null) continue
+    if (!isPlain(g)) return 'A message group is an object'
+    for (const [k, v] of Object.entries(g)) {
+      if (!['name', 'roles', 'people', 'deleted'].includes(k)) return `A message group's ${k} can't be set`
+      if (v === null) continue
+      if (k === 'name' && !(typeof v === 'string' && v.trim() && v.trim().length <= 60)) return "A group's name is 1 to 60 characters"
+      if (k === 'roles' && !idList(v, MAX_GROUP_ROLES)) return `A group has at most ${MAX_GROUP_ROLES} positions`
+      if (k === 'people' && !idList(v, MAX_GROUP_PEOPLE)) return `A group has at most ${MAX_GROUP_PEOPLE} people picked by name`
+      if (k === 'deleted' && v !== true) return 'A group is deleted or it is not'
+    }
+  }
+  return null
+}
+
 // By base id, every team's copy alike: a change is checked before it is
 // merged; the merged document may be at most maxBytes.
-const CHECKS = { role_descriptions: { check: checkRoleDescriptions, maxBytes: MAX_BYTES } }
+const CHECKS = {
+  role_descriptions: { check: checkRoleDescriptions, maxBytes: MAX_BYTES },
+  message_groups: { check: checkMessageGroups, maxBytes: MAX_GROUP_BYTES },
+}
 
 // Known by its base id: 'app_settings' and a visiting team's 'app_settings@1234' alike.
 const known = (id) => { const { base } = docTeam(id); return Object.hasOwn(WRITERS, base) || base.startsWith(CONTRACT) }
@@ -120,6 +152,7 @@ function refusal(p, claims, id, scope) {
   if (base.startsWith(CONTRACT)) return base === CONTRACT + claims.sub ? null : 'You can only answer for yourself'
   const may = WRITERS[base]
   if (may && !may(p)) return base === 'idea_votes' ? 'Only a co-founder votes on ideas'
+    : base === 'message_groups' ? 'Only an Admin can change the message groups'
     : (base === 'feature_switches' || base === 'home_screen') ? "Only a lead can change the team's settings"
       : "Only a lead, or someone in this role, can change this"
   return null

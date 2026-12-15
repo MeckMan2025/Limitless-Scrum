@@ -10,6 +10,7 @@ import { usePermissions } from '../hooks/usePermissions'
 import { THEME_CHOICES, useTheme, setThemeChoice } from '../lib/theme'
 import { requestHomeEdit } from '../lib/homeScreen'
 import RoleDescriptionsEditor from './RoleDescriptionsEditor'
+import MessageGroupsEditor from './MessageGroupsEditor'
 import { NAV_ITEMS, NAV_FOOT_ITEMS, useNavPositions, hasPlaces, arrange, saveNavOrder, resetNavOrder } from '../lib/navOrder'
 
 export default function SettingsView({ onTabChange }) {
@@ -17,7 +18,7 @@ export default function SettingsView({ onTabChange }) {
   const features = useFeatures()
   // The switches are the whole team's, so leads flip them: ours, not a
   // visiting team's login (the server refuses those too: server/teamDocs.js).
-  const { canEditTeamSettings: canSwitch, canEditRoleDescriptions } = usePermissions()
+  const { canEditTeamSettings: canSwitch, canEditRoleDescriptions, canEditMessageGroups } = usePermissions()
   // Not until the switches have come from the server on this computer: until
   // then they show this device's guess, which may be all off.
   const { loaded: featuresLoaded, error: featuresError, retry: retryFeatures } = useFeaturesStatus()
@@ -350,6 +351,9 @@ export default function SettingsView({ onTabChange }) {
 
       {/* ─── Role descriptions: this team's leads and admins (server/teamDocs.js) ─── */}
       {canEditRoleDescriptions && <RoleDescriptionsEditor />}
+
+      {/* ─── Message groups: Admins only (server/teamDocs.js) ─── */}
+      {features.messages && canEditMessageGroups && <MessageGroupsEditor />}
 
       {/* ─── Change Password ─── */}
       <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 mb-6">

@@ -46,7 +46,7 @@ const rest = (path, init = {}) => fetch(`${url}/rest/v1/${path}`, {
 })
 
 const MessagesContext = createContext({
-  enabled: false, messages: [], people: [], conversations: [], unreadTotal: 0,
+  enabled: false, messages: [], people: [], allPeople: [], conversations: [], unreadTotal: 0,
   personById: () => null, send: async () => {}, sendGroup: async () => null, retry: () => {}, markRead: () => {},
   deleteConversation: async () => true, setActiveThread: () => {},
 })
@@ -317,7 +317,9 @@ export function MessagesProvider({ children }) {
     const conversations = Object.values(convs).sort((a, b) => byTime(b.last, a.last))
     const unreadTotal = conversations.reduce((n, c) => n + c.unread, 0)
     return {
-      enabled, me, messages, people: people.filter(p => String(p.id) !== me), conversations, unreadTotal,
+      // people: who you can write to. allPeople: you too, for the message
+      // groups (MessageGroupsEditor), which an Admin can put themselves in.
+      enabled, me, messages, people: people.filter(p => String(p.id) !== me), allPeople: people, conversations, unreadTotal,
       personById, send, sendGroup, retry, markRead, deleteConversation, setActiveThread,
     }
   }, [byId, people, enabled, me, send, sendGroup, retry, markRead, deleteConversation, setActiveThread])

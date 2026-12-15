@@ -116,6 +116,9 @@ export function usePermissions() {
     // The team's wording for its roles: each team keeps its own copy, so a
     // visiting team's leads edit theirs (server/teamDocs.js role_descriptions).
     canEditRoleDescriptions: hasLeadTag && !isTeam,
+    // The groups a new message can go to: Admins (the Co-Founder tag) only,
+    // not every lead. Same rule as server/teamDocs.js message_groups.
+    canEditMessageGroups: isCofounder && !isGuest && !isTeam,
 
     // View permissions (all tiers including guest)
     canViewBoards: true,
