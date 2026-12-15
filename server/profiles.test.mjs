@@ -66,6 +66,16 @@ test("a member edits their own name, bio and status, and the app's heartbeat wor
   assert.equal(beat.status, 200)
 })
 
+test("a member saves the Recently live boxes they dismissed on their own profile, not on anyone else's", async () => {
+  // As the Dismiss button does it (SuggestionPlans.jsx).
+  const r = await patch(member, member.id, { dismissed_live_plans: ['plan-1', 'plan-2'] }, '&select=id')
+  assert.equal(r.status, 200)
+  assert.equal(r.body.length, 1, 'the saved row comes back')
+  assert.deepEqual((await get(member, member.id)).dismissed_live_plans, ['plan-1', 'plan-2'])
+  assert.equal((await patch(member, lead.id, { dismissed_live_plans: ['plan-1'] })).status, 403)
+  assert.equal((await get(lead, lead.id)).dismissed_live_plans, undefined)
+})
+
 test("a member can't change their own roles or other powers (403)", async () => {
   for (const body of [
     { function_tags: ['Co-Founder'] }, { role: 'lead' }, { authority_tier: 'top' }, { is_authority_admin: true },

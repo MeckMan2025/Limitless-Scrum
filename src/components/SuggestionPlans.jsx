@@ -37,10 +37,21 @@ const KIND = { change: 'Change recommended', no_change: 'No change recommended',
 const WAITING = ['needs_attention', 'on_preview', 'plan_ready']
 const MOVING = ['requested', 'planning', 'changes_requested', 'approved', 'building', 'go_live_requested', 'going_live']
 
-// Every plan, kept up to date, and whether this person may approve them.
-export function usePlans(enabled) {
+// The last few plans that went live, newest first: the Recently live boxes.
+const newestLive = (plans) => Object.values(plans)
+  .filter((p) => p.status === 'live')
+  .sort((a, b) => String(b.live_at).localeCompare(String(a.live_at)))
+  .slice(0, 5)
+
+// Every plan, kept up to date, and whether this person may approve them. For
+// an approver, also the Recently live boxes they have dismissed: a list of
+// plan ids on their own profile, so it only changes their own page.
+export function usePlans(enabled, userId) {
   const [plans, setPlans] = useState({})
   const [canApprove, setCanApprove] = useState(false)
+  const [dismissed, setDismissed] = useState([])
+  const [dismissedLoaded, setDismissedLoaded] = useState(false)
+  const [dismissing, setDismissing] = useState(false)
 
   useEffect(() => {
     if (!enabled) return
@@ -77,7 +88,50 @@ export function usePlans(enabled) {
     }
   }, [])
 
-  return { plans, canApprove, act }
+  // Only a list that really loaded counts as loaded: saving on top of a failed
+  // load would wipe the earlier dismissals.
+  useEffect(() => {
+    setDismissed([]); setDismissedLoaded(false)
+    if (!canApprove || !userId) return
+    let gone = false
+    fetch(`${supabaseUrl}/rest/v1/profiles?id=eq.${userId}&select=dismissed_live_plans`, { headers: restHeaders() })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((rows) => {
+        if (gone || !Array.isArray(rows) || !rows.length) return
+        const ids = rows[0].dismissed_live_plans
+        setDismissed(Array.isArray(ids) ? ids : [])
+        setDismissedLoaded(true)
+      })
+      .catch(() => {})
+    return () => { gone = true }
+  }, [canApprove, userId])
+
+  // Clear one Recently live box from this person's page. Resolves to an error
+  // message, or '' when it worked. One save at a time, because each save
+  // writes the whole list and two at once would overwrite each other.
+  const dismissLive = async (planId) => {
+    if (dismissing || !dismissedLoaded) return ''
+    setDismissing(true)
+    try {
+      // Ids no longer among the newest are dropped, so the list stays short.
+      const recent = newestLive(plans).map((p) => p.id)
+      const next = [...new Set([...dismissed, planId])].filter((id) => recent.includes(id))
+      const res = await fetch(`${supabaseUrl}/rest/v1/profiles?id=eq.${userId}&select=id`, {
+        method: 'PATCH', headers: jsonHeaders({ Prefer: 'return=representation' }), body: JSON.stringify({ dismissed_live_plans: next }),
+      })
+      const rows = res.ok ? await res.json() : []
+      if (!rows.length) throw new Error(res.ok ? 'no row came back' : res.statusText)
+      setDismissed(next)
+      return ''
+    } catch (err) {
+      console.error('Failed to dismiss a live plan:', err)
+      return "Couldn't dismiss that. Try again."
+    } finally {
+      setDismissing(false)
+    }
+  }
+
+  return { plans, canApprove, act, dismissed, dismissedLoaded, dismissing, dismissLive }
 }
 
 export function PlanBadge({ plan }) {
@@ -99,7 +153,8 @@ function Section({ title, children }) {
 
 const btn = 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors text-xs font-medium disabled:opacity-40'
 
-export function PlanCard({ plan, suggestion, canApprove, act, formatDate }) {
+// onDismiss is only passed once the person's dismissed list has loaded.
+export function PlanCard({ plan, suggestion, canApprove, act, formatDate, onDismiss, dismissing }) {
   const [open, setOpen] = useState(WAITING.includes(plan.status))
   const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [feedback, setFeedback] = useState('')
@@ -202,6 +257,11 @@ export function PlanCard({ plan, suggestion, canApprove, act, formatDate }) {
                 <X size={14} /> Reject
               </button>
             )}
+            {plan.status === 'live' && onDismiss && (
+              <button disabled={dismissing} onClick={async () => { setError(''); setError(await onDismiss(plan.id)) }} className={`${btn} bg-gray-50 hover:bg-gray-100 text-gray-500`}>
+                <X size={14} /> Dismiss
+              </button>
+            )}
           </div>
           {plan.status === 'on_preview' && (
             <p className="text-[11px] text-gray-400">Go live puts this release, and anything else on the preview, on the live site in a minute or two.</p>
@@ -214,19 +274,24 @@ export function PlanCard({ plan, suggestion, canApprove, act, formatDate }) {
 }
 
 // The top of the reviewers' Suggestions page: what is waiting on an approver,
-// what is on its way, and the last few that went live.
-export function PlansPanel({ plans, suggestions, canApprove, act, formatDate }) {
+// what is on its way, and the last few that went live (less any this approver
+// has dismissed).
+export function PlansPanel({ plans, suggestions, canApprove, act, formatDate, dismissed, dismissedLoaded, dismissing, dismissLive }) {
   const all = Object.values(plans)
   const byId = Object.fromEntries(suggestions.map((s) => [s.id, s]))
   const waiting = all.filter((p) => WAITING.includes(p.status)).sort((a, b) => WAITING.indexOf(a.status) - WAITING.indexOf(b.status))
   const moving = all.filter((p) => MOVING.includes(p.status))
-  const live = all.filter((p) => p.status === 'live').sort((a, b) => String(b.live_at).localeCompare(String(a.live_at))).slice(0, 5)
+  // Picked first, then hidden, so an older release never moves up to fill the gap.
+  const live = newestLive(plans).filter((p) => !dismissed.includes(p.id))
   if (!waiting.length && !moving.length && !live.length) return null
 
   const group = (label, rows) => rows.length > 0 && (
     <div className="space-y-2">
       <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wide">{label} <span className="font-normal">({rows.length})</span></h3>
-      {rows.map((p) => <PlanCard key={p.id} plan={p} suggestion={byId[p.id]} canApprove={canApprove} act={act} formatDate={formatDate} />)}
+      {rows.map((p) => (
+        <PlanCard key={p.id} plan={p} suggestion={byId[p.id]} canApprove={canApprove} act={act} formatDate={formatDate}
+          onDismiss={dismissedLoaded ? dismissLive : null} dismissing={dismissing} />
+      ))}
     </div>
   )
   return (

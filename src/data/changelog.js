@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.12',
+    date: '2026-12-15',
+    items: [
+      "🧹 Plan approvers can now dismiss each Recently live box on the Suggestions page once they've seen it. It clears only from their own page, and the suggestion stays under Approved.",
+    ],
+  },
+  {
     version: '1.8.11',
     date: '2026-12-15',
     items: [
