@@ -117,7 +117,10 @@ function ConversationList({ conversations, personById, me, openId, onOpen }) {
 // is in it right now (lib/messageGroupRules.js), so the count beside it is how
 // many people it adds.
 function NewMessagePicker({ people, onSent, onOpen, onCancel }) {
-  const { sendGroup } = useMessages()
+  const { sendGroup, refreshPeople } = useMessages()
+  // Once, on opening: live changes keep the list current from there, except
+  // for your own positions (lib/messagePeople.js).
+  useEffect(() => { refreshPeople() }, [refreshPeople])
   const { saved } = useMessageGroups()
   const { addToast } = useToast()
   const [q, setQ] = useState('')

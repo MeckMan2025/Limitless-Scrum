@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Users, Plus, Search } from 'lucide-react'
 import { roleLabel } from '../data/orgRoles'
 import { useMessages, MAX_GROUP } from '../contexts/MessagesContext'
@@ -125,7 +125,10 @@ function GroupForm({ start, isNew, groups, people, canSave, onSave, onClose }) {
 
 export default function MessageGroupsEditor() {
   // Everyone who can receive messages, you included: an Admin can be in a group.
-  const { allPeople } = useMessages()
+  const { allPeople, refreshPeople } = useMessages()
+  // Once, on opening: live changes keep the list current from there, except
+  // for your own positions (lib/messagePeople.js).
+  useEffect(() => { refreshPeople() }, [refreshPeople])
   const { saved, loaded, error, retry, save, remove, reset } = useMessageGroups()
   const { addToast } = useToast()
   const [editing, setEditing] = useState(null) // { start, isNew }

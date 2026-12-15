@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { start } from './test-harness.mjs'
 import { mergePatch, diffPatch } from '../src/lib/mergePatch.js'
 import { buildGroups, nameTaken, savePatch, removePatch, resetPatch } from '../src/lib/messageGroupRules.js'
+import { peopleNeedReload } from '../src/lib/messagePeople.js'
 
 let captain, h, lead, pm, member, visitor, finance, cad, mfg, guest, cf2
 const ON = ['home', 'calendar', 'attendance', 'onlineNow']
@@ -418,6 +419,58 @@ test('message groups: an edited group whose position nobody holds still shows, a
   assert.deepEqual(brief(buildGroups(bad, PEOPLE)), [
     ['role:Wiring', 'Electrical', 'a'], ['role:Finance', 'Finance', 'c'], [TRAVEL, 'Unnamed group', 'd'], ['role:CAD', 'CAD', ''],
   ])
+})
+
+test("message groups: a person moves between groups when their positions change", () => {
+  const now = PEOPLE.map((p) => (p.id === 'b' ? { ...p, function_tags: ['Finance'] } : p))
+  const saved = savePatch(TRAVEL, { name: 'Travel', roles: ['CAD'], people: ['d'] })
+  const members = (people) => Object.fromEntries(brief(buildGroups(saved, people)).map(([id, , who]) => [id, who]))
+  assert.deepEqual(members(PEOPLE), { 'role:CAD': 'ab', 'role:Wiring': 'a', 'role:Finance': 'c', [TRAVEL]: 'abd' })
+  assert.deepEqual(members(now), { 'role:CAD': 'a', 'role:Wiring': 'a', 'role:Finance': 'bc', [TRAVEL]: 'ad' }, 'picked by name stays')
+})
+
+test('message people: which live profile changes load the list again', () => {
+  const ME = 'a'
+  const list = [
+    { id: 'a', display_name: 'Ana', avatar_url: null, authority_tier: 'teammate', function_tags: ['CAD', 'Wiring'] },
+    { id: 'b', display_name: 'Ben', avatar_url: null, authority_tier: 'teammate', function_tags: ['CAD', 'Media'] },
+  ]
+  // A whole row, as the server sends a teammate's.
+  const row = (extra = {}) => ({ ...list[1], team_number: null, last_seen_at: '2026-12-15T10:00:30Z', updated_at: '2026-12-15T10:00:30Z', ...extra })
+  const update = (r, onTeam = true) => peopleNeedReload(list, { eventType: 'UPDATE', new: r, old: {} }, ME, onTeam)
+  const insert = (r, onTeam = true) => peopleNeedReload(list, { eventType: 'INSERT', new: r, old: {} }, ME, onTeam)
+  const remove = (id) => peopleNeedReload(list, { eventType: 'DELETE', new: {}, old: { id } }, ME, true)
+
+  assert.equal(update(row({ function_tags: ['CAD', 'Media', 'Finance'] })), true, 'position added')
+  assert.equal(update(row({ function_tags: ['CAD'] })), true, 'position removed')
+  assert.equal(update(row({ function_tags: null })), true, 'all positions removed')
+  assert.equal(update(row({ display_name: 'Benny' })), true, 'renamed')
+  assert.equal(update(row({ avatar_url: '/ben.png' })), true, 'new photo')
+  assert.equal(update(row({ authority_tier: 'leader' })), true, 'new tier')
+
+  assert.equal(update(row()), false, 'last seen only')
+  assert.equal(update(row({ function_tags: ['Media', 'CAD'] })), false, 'the same positions in another order')
+
+  // Shortened rows: no positions in them, which is not "no positions".
+  const short = (id, name) => ({ id, display_name: name, team_number: null, avatar_url: null })
+  assert.equal(update(short('a', 'Ana')), false, "the viewer's own")
+  assert.equal(update(short('b', 'Ben')), true, "a listed teammate's")
+  assert.equal(update(short('z', 'Zed')), false, "someone not listed")
+
+  assert.equal(insert(row({ id: 'n', display_name: 'New' })), true, 'new teammate')
+  assert.equal(update(row({ id: 'n', display_name: 'New' })), true, 'a guest made a teammate')
+  assert.equal(insert(row({ id: 'n', display_name: '' })), false, 'no name yet, so not listed')
+  assert.equal(remove('b'), true, 'removed teammate')
+  assert.equal(remove('z'), false, 'someone who was never listed')
+
+  assert.equal(update(row({ authority_tier: 'guest' })), true, 'became a guest')
+  assert.equal(update(row({ function_tags: ['Guest'] })), true, 'became a guest, by tag')
+  assert.equal(update(row({ id: 'g', authority_tier: 'guest' })), false, "a guest's last seen")
+
+  assert.equal(update({ ...short('b', 'Ben'), team_number: '1234' }, false), true, 'moved to another team')
+  assert.equal(update({ ...short('v', 'Vee'), team_number: '1234' }, false), false, "another team's person")
+  assert.equal(insert(row({ id: 'v', team_number: '1234' }), false), false, "another team's new person")
+  assert.equal(peopleNeedReload(list, { eventType: 'UPDATE', new: {}, old: {} }, ME, true), false, 'nothing in it')
 })
 
 const GROUPS = 'message_groups'

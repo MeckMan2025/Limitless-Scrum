@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.15',
+    date: '2026-12-15',
+    items: [
+      "👥 Message groups now update on their own when someone's positions change, so a new message goes to the people who hold the position now. Conversations you've already started keep the same people.",
+    ],
+  },
+  {
     version: '1.8.14',
     date: '2026-12-15',
     items: [

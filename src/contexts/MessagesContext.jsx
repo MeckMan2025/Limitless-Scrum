@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../supabase'
 import { restHeaders } from '../lib/restHeaders'
-import { storedTeamScope } from '../lib/teamScope'
+import { storedTeamScope, rowIsMine } from '../lib/teamScope'
+import { canReceive, peopleNeedReload } from '../lib/messagePeople'
 import { useUser } from './UserContext'
 import { useFeatures } from '../lib/features'
 import { useToast } from '../components/ToastProvider'
@@ -18,6 +19,8 @@ import { channelName } from '../lib/realtimeChannel'
 //   - loads again whenever that socket (re)subscribes, the page comes back
 //     into view, or the network comes back, so nothing sent while the laptop
 //     slept or the signal dropped goes missing;
+//   - keeps the list of teammates current the same way, so the message groups
+//     follow people's positions (lib/messagePeople.js says which changes count);
 //   - sends optimistically: your message shows at once, under an id chosen
 //     here that the server keeps, and is marked if it fails;
 //   - a message to several people starts a group conversation (sendGroup):
@@ -28,15 +31,10 @@ import { channelName } from '../lib/realtimeChannel'
 //   - toasts "New message from <name>" (never the text) unless you are
 //     already looking at that thread, at most once every 20 seconds per sender.
 
-// Guests and team (shared) logins have no Messages tab, so they are not
-// offered as recipients. The server refuses them too (server/dm.js canReceive).
-const canReceive = (p) => {
-  const tags = Array.isArray(p.function_tags) ? p.function_tags : []
-  return p.authority_tier !== 'guest' && !tags.includes('Guest') && !tags.includes('Team')
-}
-
 export const MAX_BODY = 2000
 const TOAST_GAP_MS = 20000
+// Several profile changes close together make one reload of the people.
+const PEOPLE_RELOAD_MS = 500
 const LOAD_LIMIT = 2000
 
 const url = import.meta.env.VITE_SUPABASE_URL
@@ -48,7 +46,7 @@ const rest = (path, init = {}) => fetch(`${url}/rest/v1/${path}`, {
 const MessagesContext = createContext({
   enabled: false, messages: [], people: [], allPeople: [], conversations: [], unreadTotal: 0,
   personById: () => null, send: async () => {}, sendGroup: async () => null, retry: () => {}, markRead: () => {},
-  deleteConversation: async () => true, setActiveThread: () => {},
+  deleteConversation: async () => true, setActiveThread: () => {}, refreshPeople: async () => {},
 })
 
 const byTime = (a, b) => String(a.created_at).localeCompare(String(b.created_at))
@@ -82,6 +80,10 @@ export function MessagesProvider({ children }) {
   const lastToast = useRef({}) // sender id -> ms
   const peopleRef = useRef([])
   peopleRef.current = people
+  // Loading the people: which load is the newest, whether it is still on its
+  // way, the live changes that came meanwhile, and the timer for the next one.
+  const peopleLoad = useRef({ turn: 0, busy: false, held: [], timer: null })
+  const loadPeopleRef = useRef(null)
   // The messages as of the last render, for the live handler and the
   // read-marking to look at without waiting for React.
   const byIdRef = useRef({})
@@ -112,26 +114,52 @@ export function MessagesProvider({ children }) {
     } catch { /* offline: the next reconnect loads again */ }
   }, [enabled])
 
+  // A live change to somebody's profile: load the people again, shortly, if it
+  // changes who is listed or what is shown of them.
+  const onProfileChange = useCallback((payload) => {
+    const l = peopleLoad.current
+    // The answer on its way may be from before this change, and the list here
+    // is about to be replaced: look at it again once that answer is in.
+    if (l.busy) { l.held.push(payload); return }
+    if (l.timer) return
+    if (!peopleNeedReload(peopleRef.current, payload, me, rowIsMine(payload.new))) return
+    l.timer = setTimeout(() => { l.timer = null; loadPeopleRef.current?.() }, PEOPLE_RELOAD_MS)
+  }, [me])
+
   const loadPeople = useCallback(async () => {
     if (!enabled) return
+    const l = peopleLoad.current
+    const turn = ++l.turn
+    l.busy = true
     try {
       const res = await rest(`profiles?${storedTeamScope()}&select=id,display_name,avatar_url,authority_tier,function_tags`)
       if (!res.ok) return
       const rows = await res.json()
-      setPeople(rows.filter(p => p.id && p.display_name && canReceive(p)).map(p => ({ ...p, function_tags: Array.isArray(p.function_tags) ? p.function_tags : [] })).sort((a, b) => a.display_name.localeCompare(b.display_name)))
-    } catch { /* ignore */ }
-  }, [enabled])
+      // A newer load has started (or we signed out): its answer is the one to use.
+      if (turn !== l.turn) return
+      const next = rows.filter(p => p.id && p.display_name && canReceive(p)).map(p => ({ ...p, function_tags: Array.isArray(p.function_tags) ? p.function_tags : [] })).sort((a, b) => a.display_name.localeCompare(b.display_name))
+      peopleRef.current = next // for the held changes below, before React renders
+      setPeople(next)
+    } catch { /* offline: keep the list we have */ } finally {
+      if (turn === l.turn) {
+        l.busy = false
+        l.held.splice(0).forEach(onProfileChange)
+      }
+    }
+  }, [enabled, onProfileChange])
+  loadPeopleRef.current = loadPeople
 
   useEffect(() => {
     if (!enabled) { setById({}); setPeople([]); return }
     load(); loadPeople()
-    const onVisible = () => { if (document.visibilityState === 'visible') load() }
+    const onVisible = () => { if (document.visibilityState === 'visible') { load(); loadPeople() } }
+    const onOnline = () => { load(); loadPeople() }
     document.addEventListener('visibilitychange', onVisible)
-    window.addEventListener('online', load)
+    window.addEventListener('online', onOnline)
     window.addEventListener('focus', load)
     return () => {
       document.removeEventListener('visibilitychange', onVisible)
-      window.removeEventListener('online', load)
+      window.removeEventListener('online', onOnline)
       window.removeEventListener('focus', load)
     }
   }, [enabled, load, loadPeople])
@@ -171,6 +199,23 @@ export function MessagesProvider({ children }) {
       .subscribe((status) => { if (status === 'SUBSCRIBED') load() })
     return () => { supabase.removeChannel(channel) }
   }, [enabled, me, load, toastFor])
+
+  // Teammates, on a channel of their own.
+  useEffect(() => {
+    if (!enabled) return
+    const l = peopleLoad.current
+    const channel = supabase
+      .channel(channelName(`message-people-${me}`))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, onProfileChange)
+      // Every (re)subscribe: whatever changed while we weren't listening.
+      .subscribe((status) => { if (status === 'SUBSCRIBED') loadPeople() })
+    return () => {
+      supabase.removeChannel(channel)
+      clearTimeout(l.timer)
+      // A new turn, so an answer still on its way is dropped.
+      Object.assign(l, { turn: l.turn + 1, busy: false, held: [], timer: null })
+    }
+  }, [enabled, me, loadPeople, onProfileChange])
 
   // ---- writing ----------------------------------------------------------------------
 
@@ -320,9 +365,9 @@ export function MessagesProvider({ children }) {
       // people: who you can write to. allPeople: you too, for the message
       // groups (MessageGroupsEditor), which an Admin can put themselves in.
       enabled, me, messages, people: people.filter(p => String(p.id) !== me), allPeople: people, conversations, unreadTotal,
-      personById, send, sendGroup, retry, markRead, deleteConversation, setActiveThread,
+      personById, send, sendGroup, retry, markRead, deleteConversation, setActiveThread, refreshPeople: loadPeople,
     }
-  }, [byId, people, enabled, me, send, sendGroup, retry, markRead, deleteConversation, setActiveThread])
+  }, [byId, people, enabled, me, send, sendGroup, retry, markRead, deleteConversation, setActiveThread, loadPeople])
 
   return <MessagesContext.Provider value={value}>{children}</MessagesContext.Provider>
 }
