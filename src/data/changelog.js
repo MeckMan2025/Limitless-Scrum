@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.16',
+    date: '2026-12-15',
+    items: [
+      "🗂️ Boards now stays in view in the left menu on shorter screens. Online Now hides when there isn't room for it, and the icons at the bottom move closer together if Boards needs more space.",
+    ],
+  },
+  {
     version: '1.8.15',
     date: '2026-12-15',
     items: [
