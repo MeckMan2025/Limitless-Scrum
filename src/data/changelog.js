@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.9',
+    date: '2026-12-15',
+    items: [
+      "💡 The Suggestions box now keeps what you've typed if you go to another screen, so you can come back and finish it. It stays on that device until you submit it, clear it or log out.",
+    ],
+  },
+  {
     version: '1.8.8',
     date: '2026-12-15',
     items: [

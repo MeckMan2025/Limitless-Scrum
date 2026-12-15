@@ -107,6 +107,24 @@ function ReplyBubble({ s, formatDate }) {
   )
 }
 
+// A half-written suggestion, kept on this device until it is sent, cleared or
+// the person logs out (which empties localStorage). Keyed by account id so one
+// person's text never shows to another on a shared computer.
+const draftKey = (userId) => `scrum-suggestion-draft-${userId}`
+
+function readDraft(userId) {
+  if (!userId) return ''
+  try { return localStorage.getItem(draftKey(userId)) || '' } catch { return '' }
+}
+
+function saveDraft(userId, text) {
+  if (!userId) return
+  try {
+    if (text) localStorage.setItem(draftKey(userId), text)
+    else localStorage.removeItem(draftKey(userId))
+  } catch { /* storage full or blocked: the box still works, it just isn't kept */ }
+}
+
 function SuggestionsView() {
   const { username, user } = useUser()
   const { canReviewSuggestions, canSubmitSuggestions, myTeamNumber} = usePermissions()
@@ -114,6 +132,13 @@ function SuggestionsView() {
   const [suggestions, setSuggestions] = useState([])
   const [newSuggestion, setNewSuggestion] = useState('')
   const [submitError, setSubmitError] = useState('')
+
+  // Bring back what this person had typed. The account can arrive after the
+  // page opens, so anything already in the box wins over the saved copy.
+  useEffect(() => {
+    const saved = readDraft(user?.id)
+    if (saved) setNewSuggestion(prev => prev || saved)
+  }, [user?.id])
 
   const isReviewer = canReviewSuggestions
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
@@ -198,6 +223,7 @@ function SuggestionsView() {
 
     setSuggestions(prev => [suggestion, ...prev])
     setNewSuggestion('')
+    saveDraft(user?.id, '')
 
     try {
       const { error } = await supabase
@@ -340,7 +366,7 @@ function SuggestionsView() {
       </h2>
       <textarea
         value={newSuggestion}
-        onChange={(e) => setNewSuggestion(e.target.value)}
+        onChange={(e) => { setNewSuggestion(e.target.value); saveDraft(user?.id, e.target.value) }}
         placeholder="Type your suggestion here..."
         rows={4}
         className="w-full px-4 py-3 border rounded-xl focus:ring-2 focus:ring-brand-yellow focus:border-transparent resize-none text-sm"
