@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.6',
+    date: '2026-12-15',
+    items: [
+      "📂 When you widen the left menu, your boards are now listed right away if there's room for all of them. On smaller screens, press Boards to see them, as before.",
+    ],
+  },
+  {
     version: '1.8.5',
     date: '2026-12-14',
     items: [

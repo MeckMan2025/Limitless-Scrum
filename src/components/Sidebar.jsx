@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { restHeaders } from '../lib/restHeaders'
 import { ScrollText, Plus, FolderKanban, ClipboardList, ChevronRight, ChevronsRight, ChevronsLeft, LineChart, CalendarCheck, Settings, User, LogOut, GitBranch, Calendar, Shield, Home, Gamepad2, MessageCircle, Lightbulb, UserCog, LayoutGrid, Construction, Sparkles } from 'lucide-react'
 import { useUser } from '../contexts/UserContext'
@@ -14,10 +14,13 @@ import { notifyRequestReviewers } from '../utils/requestRouting'
 // The navigation: a rail of icons down the left edge that is always there.
 //
 // Pointing at it with a mouse widens it over the page to show each icon's
-// name (and the list of boards); moving away narrows it again. On a touch
-// screen, where there is no pointing, the arrows at the top do the same. There
-// is no menu button: every page keeps a 56px column free for the rail (the
-// spacer below), so nothing on a page sits under it.
+// name; moving away narrows it again. On a touch screen, where there is no
+// pointing, the arrows at the top do the same. There is no menu button: every
+// page keeps a 56px column free for the rail (the spacer below), so nothing on
+// a page sits under it.
+//
+// Widening it also lists the boards, if all of them fit without scrolling. If
+// not, the list starts closed and pressing Boards opens it.
 //
 // What's New, Profile, Settings, the Org Chart, User Management, Suggestions and Log out
 // used to be behind a three-dot menu. They are icons at the foot of the rail.
@@ -92,6 +95,9 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
   const [pinned, setPinned] = useState(false)
   const wide = hovered || pinned
   const [boardsOpen, setBoardsOpen] = useState(false)
+  // True while the list of boards is open only to see whether it fits.
+  const [checkingFit, setCheckingFit] = useState(false)
+  const navRef = useRef(null)
   const [logsOpen, setLogsOpen] = useState(false)
   // Nav mode: 'role' = just your role/division tabs, 'general' = the general app, 'all' = everything.
   const [navModeRaw, setNavMode] = useState(() => localStorage.getItem('scrum-nav-mode') || 'all')
@@ -155,6 +161,26 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
   const isLogsActive = activeTab === 'logs-outreach' || activeTab === 'logs-expenses'
   const member = !isGuest && (!isTeamAccount || teamFullAccess)
 
+  // Just widened: open the boards to measure them. Already open means the
+  // narrow Boards icon was pressed, and that opens the list, fit or not. Only
+  // `wide` is watched, so a list closed by hand stays closed until next time.
+  useLayoutEffect(() => {
+    if (wide && !boardsOpen && boardTabs.length > 0) {
+      setBoardsOpen(true)
+      setCheckingFit(true)
+    }
+  }, [wide])
+
+  // Close them again if the menu would have to scroll. Both are layout effects,
+  // which run before the screen is painted, so a list that is too long never
+  // flashes.
+  useLayoutEffect(() => {
+    if (!checkingFit) return
+    const nav = navRef.current
+    if (nav && nav.scrollHeight > nav.clientHeight) setBoardsOpen(false)
+    setCheckingFit(false)
+  }, [checkingFit])
+
   return (
     <>
       {/* The column every page leaves free for the rail. */}
@@ -188,7 +214,7 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
           </button>
         </div>
 
-        <nav className="nav-rail-scroll px-2 pb-2 flex-1 overflow-y-auto overflow-x-hidden space-y-0.5">
+        <nav ref={navRef} className="nav-rail-scroll px-2 pb-2 flex-1 overflow-y-auto overflow-x-hidden space-y-0.5">
           {/* Role / Gen / All — filters which nav sections show below.
               Local-only while the role experiences are unfinished. */}
           {import.meta.env.DEV && wide && extraNav && (!isTeamAccount || teamFullAccess) && (
@@ -263,7 +289,10 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
                 )}
               </>
               ),
-              // Boards: the list opens under the icon when the rail is wide.
+              // Boards: the list is under the icon when the rail is wide, open
+              // from the start if it all fits (the layout effects above);
+              // pressing Boards opens or closes it. Its text must not wrap: it
+              // is measured while the rail is still widening.
               boards: !inRole && (
                 <>
             <Item
@@ -312,7 +341,7 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
                     ) : (
                       <button
                         onClick={() => { setIsAdding(true); setPinned(true) }}
-                        className="w-full flex items-center justify-center gap-1 px-3 py-1.5 bg-brand-blue/30 hover:bg-brand-blue/50 rounded-lg transition-colors text-gray-800 font-medium text-sm"
+                        className="w-full flex items-center justify-center gap-1 px-3 py-1.5 bg-brand-blue/30 hover:bg-brand-blue/50 rounded-lg transition-colors text-gray-800 font-medium text-sm whitespace-nowrap"
                       >
                         <Plus size={14} />
                         {canEditContent ? 'Add Board' : 'Request Board'}
@@ -346,10 +375,13 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
           })()}
         </nav>
 
-        {/* Online Now: names need the room, so only when wide. */}
+        {/* Online Now: names need the room, so only when wide. The heading
+            neither wraps nor overflows (which would add a sideways scrollbar)
+            while the rail widens: either would take height from the boards
+            just as they are measured. */}
         {wide && feat.onlineNow && onlineUsers && onlineUsers.length > 0 && (
           <div className="px-4 py-3 border-t border-gray-200 max-h-40 overflow-y-auto">
-            <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Online Now</h3>
+            <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2 whitespace-nowrap overflow-hidden">Online Now</h3>
             <div className="space-y-1.5">
               {onlineUsers.map((u) => (
                 <div key={u.username} className="flex items-center gap-2 text-sm text-gray-600">
