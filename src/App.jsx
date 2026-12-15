@@ -250,7 +250,7 @@ const mapTask = (t) => ({
   priority: t.priority || 'medium',
   createdAt: t.created_at,
   completedAt: t.completed_at,
-  // { business: { by, at }, ... }: who has signed it off at 100% (lib/taskSignoff.js).
+  // { business: { by, by_id, at, as? }, ... }: who has signed it off at 100% (lib/taskSignoff.js).
   doneSignoffs: t.done_signoffs || {},
 })
 
@@ -1945,6 +1945,7 @@ function App() {
                                   leaveIsImmediate={hasLeadTag}
                                   onMarkDone={handleMarkDone}
                                   currentUser={username}
+                                  myId={user?.id}
                                   isGuest={isGuest}
                                   myTags={functionTags || []}
                                   boards={teamBoards}

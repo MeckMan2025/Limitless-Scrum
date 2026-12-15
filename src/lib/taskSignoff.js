@@ -15,6 +15,10 @@
 //   leads (Co-Founder, Mentor, Coach, Team Lead) do not stand in. One person
 //   holding both departments' tags signs both.
 // - A task with no department can be marked done by any lead.
+// - Once someone else has signed for one of the task's departments, a Project
+//   Manager (not the Co-Project Manager) may stand in for the leads still
+//   missing, all at once. Their own sign-off never counts as the someone else,
+//   so two people always check a task completed this way.
 //
 // Shared by the app (what to show) and the server (what to allow:
 // server/taskSignoff.js), so the two can't disagree. No imports but the role
@@ -79,18 +83,44 @@ export const signerTags = (key) => (key === ANY_LEAD ? LEAD_TAGS : SIGNERS[key] 
 
 export const canSign = (tags, key) => (tags || []).some(t => signerTags(key).includes(t))
 
-// The departments still waiting, and the ones this person can sign now.
-export function signoffState(task, tags) {
+// The role that may stand in for a missing lead, and what such a sign-off is
+// marked with (done_signoffs[dept].as).
+export const STAND_IN_TAG = 'Project Manager'
+
+// Did someone other than this person ({ id, name }) make this sign-off? By
+// account id; by name for sign-offs saved before 1.8.8, which have no by_id.
+// When it can't be told, no: a stand-in needs a second person for certain.
+const sameName = (s) => String(s ?? '').trim().toLowerCase()
+function signedByAnother(signoff, me) {
+  if (!signoff) return false
+  if (signoff.by_id && me?.id) return String(signoff.by_id) !== String(me.id)
+  const by = sameName(signoff.by), name = sameName(me?.name)
+  return !!by && !!name && by !== name
+}
+
+// The departments this person can stand in for now: every one still waiting
+// that they can't sign as its own lead, once another person has signed one.
+export function standInDepartments(task, tags, me) {
+  if (!(tags || []).includes(STAND_IN_TAG)) return []
+  const done = task?.done_signoffs ?? task?.doneSignoffs ?? {}
+  const depts = departmentsOf(task)
+  if (!depts.some(d => signedByAnother(done[d], me))) return []
+  return depts.filter(d => !done[d] && !canSign(tags, d))
+}
+
+// The departments still waiting, the ones this person can sign now, and the
+// ones they can stand in for (me: { id, name }; without it, none).
+export function signoffState(task, tags, me) {
   const done = task?.done_signoffs ?? task?.doneSignoffs ?? {}
   const depts = departmentsOf(task)
   const waiting = depts.filter(d => !done[d])
-  return { depts, done, waiting, mine: waiting.filter(d => canSign(tags, d)) }
+  return { depts, done, waiting, mine: waiting.filter(d => canSign(tags, d)), standIn: standInDepartments(task, tags, me) }
 }
 
-// "Business ✓ Lee · Technical ⏳"
+// "Business ✓ Lee · Technical ⏳", or "Technical ✓ Pam (Project Manager)" for a stand-in
 export function signoffSummary(task) {
   const { depts, done } = signoffState(task, [])
-  return depts.map(d => `${departmentLabel(d)} ${done[d] ? `✓ ${String(done[d].by || '').split(' ')[0]}` : '⏳'}`).join(' · ')
+  return depts.map(d => `${departmentLabel(d)} ${done[d] ? `✓ ${String(done[d].by || '').split(' ')[0]}${done[d].as ? ` (${done[d].as})` : ''}` : '⏳'}`).join(' · ')
 }
 
 // Did an edit change which departments the task involves?

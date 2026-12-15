@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.8',
+    date: '2026-12-15',
+    items: [
+      "✅ When a finished task is waiting on several departments, the Project Manager can now sign off for the leads still missing, once at least one other lead has signed. The task shows who signed for whom.",
+    ],
+  },
+  {
     version: '1.8.7',
     date: '2026-12-15',
     items: [

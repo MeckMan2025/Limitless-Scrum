@@ -1,18 +1,25 @@
 import { Calendar, User, Pencil, Trash2, Zap, LogOut, Hand, CheckCircle, LifeBuoy, Star } from 'lucide-react'
 import { isTeamAssignee, teamLabel, SIDES, boardSides, boardForSide, sideKeyForBoard } from '../lib/taskTeams'
 import { taskLabel } from '../lib/taskProject'
-import { signoffState, signoffSummary } from '../lib/taskSignoff'
+import { signoffState, signoffSummary, departmentLabel } from '../lib/taskSignoff'
 
 const UP_FOR_GRABS = '__up_for_grabs__'
 const EVERYONE = '__everyone__'
 
-function TaskCard({ task, isDragging, onEdit, onDelete, canEdit, onOpen, onClaim, onLeaveTask, onMarkDone, currentUser, isGuest, myTags = [], leaveIsImmediate = false, boards }) {
+function TaskCard({ task, isDragging, onEdit, onDelete, canEdit, onOpen, onClaim, onLeaveTask, onMarkDone, currentUser, myId, isGuest, myTags = [], leaveIsImmediate = false, boards }) {
   const isOverdue = task.dueDate && new Date(task.dueDate) < new Date() && task.status !== 'done'
   const isUpForGrabs = task.assignee === UP_FOR_GRABS
   const isEveryone = task.assignee === EVERYONE
   // A task can be on several people now, so it is mine if I'm anywhere on it.
   const onIt = task.assignees?.length ? task.assignees : [task.assignee].filter(Boolean)
   const isAssignedToMe = currentUser && onIt.some(a => a?.toLowerCase() === currentUser.toLowerCase())
+
+  // What pressing Mark Done would sign: my own departments, and the ones I can
+  // stand in for as Project Manager. The label names them all when I stand in.
+  const { mine, standIn, waiting } = signoffState(task, myTags, { id: myId, name: currentUser })
+  const signLabel = standIn.length > 0
+    ? `Sign off for ${waiting.filter(d => mine.includes(d) || standIn.includes(d)).map(departmentLabel).join(' and ')}`
+    : 'Mark Done'
 
   const priorityBorder = {
     critical: 'border-l-red-500',
@@ -124,22 +131,23 @@ function TaskCard({ task, isDragging, onEdit, onDelete, canEdit, onOpen, onClaim
       </div>
 
       {/* At 100%: the department leads sign it off (lib/taskSignoff.js).
-          Mark Done only for someone who can sign a department still
-          waiting; everyone sees who has signed and who hasn't. */}
+          The button only for someone who can sign, or stand in for, a
+          department still waiting; everyone sees who has signed and who
+          hasn't. */}
       {task.status === 'done' && (
         <p className="mt-2 text-[11px] text-gray-700 leading-snug" data-signoff>
           <span className="font-semibold">Waiting for sign-off:</span> {signoffSummary(task)}
         </p>
       )}
-      {task.status === 'done' && !isGuest && onMarkDone && signoffState(task, myTags).mine.length > 0 && (
+      {task.status === 'done' && !isGuest && onMarkDone && (mine.length > 0 || standIn.length > 0) && (
         <button
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => { e.stopPropagation(); onMarkDone(task.id) }}
           className="mt-2 w-full flex items-center justify-center gap-1.5 px-3 py-1.5 bg-green-50 hover:bg-green-100 text-green-700 text-xs font-medium rounded-lg transition-colors"
         >
-          <CheckCircle size={12} />
-          Mark Done
+          <CheckCircle size={12} className="shrink-0" />
+          {signLabel}
         </button>
       )}
 
