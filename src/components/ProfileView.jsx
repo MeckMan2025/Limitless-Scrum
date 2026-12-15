@@ -15,6 +15,8 @@ import { taskLabel } from '../lib/taskProject'
 import { getSideStyle, getSideLabel, getSides, SIDE_HEX, SIDE_LABEL } from '../utils/sideColors'
 import { presencePct } from '../lib/attendanceTiming'
 import { PICKER_ROLES, roleLabel } from '../data/orgRoles'
+import { useOrgChart } from '../lib/orgChart'
+import { ownPositions } from '../lib/orgChartRules'
 
 const STATUS_OPTIONS = [
   { value: 'available', label: 'Available', icon: CheckCircle, color: 'text-green-700', bg: 'bg-green-50' },
@@ -29,9 +31,6 @@ const DISCIPLINE_OPTIONS = [
   'Design', 'Testing', 'Business', 'Strategy',
 ]
 
-
-// The role catalog the Org Chart and User Management use (data/orgRoles.js).
-const ROLE_OPTIONS = PICKER_ROLES
 
 const DEFAULT_PROFILE_DATA = {
   discipline: '',
@@ -69,6 +68,10 @@ function MiniTrend({ points }) {
 function ProfileView({ viewingProfileId, onClearViewing }) {
   const { username, nickname: savedNickname, useNickname: savedUseNickname, user, authorityTier, primaryRoleLabel, functionTags, shortBio, isTeam, teamNumber } = useUser()
   const { isOnline } = usePresenceContext()
+  // The role catalog the Org Chart and User Management use (data/orgRoles.js),
+  // and the positions the team's Admins added.
+  const { saved: orgChart } = useOrgChart()
+  const roleOptions = [...PICKER_ROLES, ...ownPositions(orgChart).map(p => p.tag)]
   const effectiveIsTeam = isTeam || !!(user?.email && /^team\d+@teams\.radical$/.test(user.email.toLowerCase())) || (functionTags && functionTags.includes('Team'))
   const { role, secondaryRoles, isElevated, tier, isAuthorityAdmin, canAdminAccounts, myTeamNumber, isSeniorLead: seniorFromPermissions } = usePermissions()
   // One rule for whose rows these are — see lib/teamScope.js.
@@ -839,7 +842,7 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
                   className="w-full px-3 py-2 border rounded-lg text-sm bg-white focus:ring-2 focus:ring-brand-yellow focus:border-transparent"
                 >
                   <option value="">+ Add a role…</option>
-                  {ROLE_OPTIONS.filter(r => !(vpTags || []).includes(r)).map(r => (
+                  {roleOptions.filter(r => !(vpTags || []).includes(r)).map(r => (
                     <option key={r} value={r} disabled={seniorOnly(r)} title={seniorOnly(r) ? SENIOR_ONLY_TIP : undefined}>
                       {roleLabel(r)}{seniorOnly(r) ? ' (senior leads only)' : ''}
                     </option>

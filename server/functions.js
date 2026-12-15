@@ -12,6 +12,7 @@ import { publish } from './realtime.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 import { accountRoles } from '../src/lib/inviteRoles.js'
 import { newUnknownRoles, unknownMessage } from '../src/lib/roleCatalog.js'
+import { teamPositions } from './orgPositions.js'
 import { handlePlanAction, isApproverAccountOrEmail } from './planRules.js'
 import { handleNotify } from './notify.js'
 import { fireDue } from './scheduled.js'
@@ -86,7 +87,9 @@ async function adminCreateUser(who, body) {
   const { email, password, displayName, role } = body || {}
   if (!email || !password || !displayName) return fail(400, 'email, password, and displayName are required')
   if (String(password).length < MIN_PASSWORD) return fail(400, `Password must be at least ${MIN_PASSWORD} characters`)
-  const unknown = newUnknownRoles('', role)
+  // The built-in roles, and the positions added by the Admins of the team the
+  // account is for (orgPositions.js).
+  const unknown = newUnknownRoles('', role, await teamPositions(who.team))
   if (unknown.length) return fail(400, unknownMessage(unknown))
   // `role` is an invitation's (comma-separated) when the account is made from
   // one. A senior role, or 'lead', is only a senior lead's to give: anyone

@@ -6,9 +6,12 @@ import { supabase } from '../supabase'
 import NotificationBell from './NotificationBell'
 import { usePresenceContext } from '../contexts/PresenceContext'
 import OnlineDot from './OnlineDot'
-import { DEPARTMENTS, DRIVE_TEAM_ROLES, SAFETY_ROLES, TEAM_LEAD_ROLE, CATALOG_ROLES, LEADERSHIP_TAGS, roleLabel } from '../data/orgRoles'
+import { TEAM_LEAD_ROLE, LEADERSHIP_TAGS, roleLabel } from '../data/orgRoles'
 // The team's own wording for a role, or the default (Settings › Role descriptions).
 import { roleDesc, useRoleDescriptions } from '../lib/roleDescriptions'
+// The groups, what is in them and their order, with the Admins' changes (Settings › Org chart).
+import { useOrgChart } from '../lib/orgChart'
+import { buildChart, flatGroups } from '../lib/orgChartRules'
 import { channelName } from '../lib/realtimeChannel'
 
 const STATUS_MAP = {
@@ -177,7 +180,7 @@ function RoleBox({ role, people, theme, onClick }) {
       <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-full mb-2 w-52 z-20
         opacity-0 group-hover:opacity-100 transition-opacity">
         <div className="bg-gray-800 text-white text-[11px] leading-snug rounded-lg px-3 py-2 shadow-lg text-center">
-          {roleDesc(role.tag) || role.desc}
+          {roleDesc(role.tag) || role.desc || 'Custom team role.'}
           <div className="absolute left-1/2 -translate-x-1/2 top-full w-2 h-2 bg-gray-800 rotate-45 -mt-1" />
         </div>
       </div>
@@ -185,36 +188,40 @@ function RoleBox({ role, people, theme, onClick }) {
   )
 }
 
-// ── Business department (single orange box, flat roles) ──
-const DEPT_ICON = { business: Briefcase, hardware: Wrench, software: Cpu, presentation: PresentationIcon }
+// By the built-in groups' ids; a group an Admin added shows Users.
+const GROUP_ICON = { business: Briefcase, hardware: Wrench, software: Cpu, presentation: PresentationIcon, drive: Gamepad2, safety: HardHat }
 
 // ── One department box. Business, Technical and Software are peers: each owns
 // its own lead, and none of them sits under another. A team that is part of
 // a department (Presentation, in Business) is drawn inside its box: its lead
-// on the department's co-lead line, its roles below. ──
-function Department({ dept, leads, coLeads, membersByTag, onClick, subs = [], captionFor }) {
+// on the department's co-lead line, its roles below. A group an Admin added
+// has no lead, so no Lead line. ──
+function Department({ dept, leads, coLeads, membersByTag, onClick, captionFor }) {
   const theme = THEME[dept.color] || THEME.blue
-  const Icon = DEPT_ICON[dept.key] || Cpu
+  const Icon = GROUP_ICON[dept.id] || Users
+  const { subs } = dept
   return (
     <div className={`h-full flex flex-col rounded-2xl border-2 shadow-sm p-4 ${theme.box}`}>
       <div className="flex items-center justify-center gap-2 mb-1">
         <Icon size={20} className={theme.title} />
-        <h2 className={`text-lg font-black ${theme.title}`}>{dept.label}</h2>
+        <h2 className={`text-lg font-black text-center break-words min-w-0 ${theme.title}`}>{dept.name}</h2>
       </div>
-      <LeadLine label={dept.label} leads={leads} coLeads={coLeads} theme={theme} onClick={onClick} captionFor={captionFor} />
+      {dept.leadTag && <LeadLine label={dept.name} leads={leads} coLeads={coLeads} theme={theme} onClick={onClick} captionFor={captionFor} />}
+      {!dept.roles.length && !subs.length && <p className="text-xs italic text-gray-500 text-center">No positions yet</p>}
       <div className="grid grid-cols-1 gap-2.5 flex-1">
         {dept.roles.map(role => (
           <RoleBox key={role.tag} role={role} people={membersByTag(role.tag)} theme={theme} onClick={onClick} />
         ))}
         {subs.map(sub => {
           const subTheme = THEME[sub.color] || theme
-          const SubIcon = DEPT_ICON[sub.key] || Cpu
+          const SubIcon = GROUP_ICON[sub.id] || Users
           return (
-            <div key={sub.key} className={`rounded-xl border-2 p-2.5 ${subTheme.box}`}>
+            <div key={sub.id} className={`rounded-xl border-2 p-2.5 ${subTheme.box}`}>
               <div className="flex items-center justify-center gap-1.5 mb-2">
                 <SubIcon size={16} className={subTheme.title} />
-                <h3 className={`text-sm font-black ${subTheme.title}`}>{sub.label}</h3>
+                <h3 className={`text-sm font-black text-center break-words min-w-0 ${subTheme.title}`}>{sub.name}</h3>
               </div>
+              {!sub.roles.length && !sub.coLeadTag && <p className="text-xs italic text-gray-500 text-center">No positions yet</p>}
               <div className="grid grid-cols-1 gap-2">
                 {/* Its co-lead is a title, shown with its members. */}
                 {[...(sub.coLeadTag ? [{ tag: sub.coLeadTag }] : []), ...sub.roles].map(role => (
@@ -234,7 +241,7 @@ function Department({ dept, leads, coLeads, membersByTag, onClick, subs = [], ca
 function RoleGroup({ title, icon: Icon, color, roles, membersByTag, onClick, cols }) {
   const theme = THEME[color]
   return (
-    <div className={`rounded-2xl border-2 shadow-sm p-4 mt-4 ${theme.box}`}>
+    <div className={`rounded-2xl border-2 shadow-sm p-4 ${theme.box}`}>
       <div className="flex items-center justify-center gap-2 mb-3">
         <Icon size={20} className={theme.title} />
         <h2 className={`text-lg font-black ${theme.title}`}>{title}</h2>
@@ -352,6 +359,8 @@ function ProjectManagerNote({ people, onClick }) {
 // ── Main Component ──
 function OrgChart({ onViewProfile }) {
   useRoleDescriptions() // re-draw when the team rewords a role
+  const { saved } = useOrgChart()
+  const chart = buildChart(saved)
   const [profiles, setProfiles] = useState([])
   const [loading, setLoading] = useState(true)
 
@@ -397,22 +406,22 @@ function OrgChart({ onViewProfile }) {
 
   const membersByTag = (tag) => profiles.filter(p => hasTag(p, tag))
 
-  // Include any custom role tags that aren't in the catalog or leadership set
-  const catalogTags = new Set(CATALOG_ROLES.map(r => r.tag))
+  // Include any custom role tags that aren't on the chart or in the leadership set
+  const chartTags = new Set(flatGroups(chart).flatMap(g => g.roles.map(r => r.tag)))
   // Tags that are settings, not jobs. FullAccess marks a team that runs the
   // whole app and Team marks a shared login; neither is something a person
   // does, and the org chart showing "FullAccess" as a department was just this
   // list sweeping up every unfamiliar tag.
   const NOT_A_ROLE = new Set(['Team', 'FullAccess', 'Guest'])
   const extraTags = [...new Set(profiles.flatMap(p => p.function_tags || []))]
-    .filter(t => !LEADERSHIP_TAGS.has(t) && !catalogTags.has(t) && !NOT_A_ROLE.has(t))
+    .filter(t => !LEADERSHIP_TAGS.has(t) && !chartTags.has(t) && !NOT_A_ROLE.has(t))
   const extraTech = extraTags.map(t => ({ tag: t, desc: roleDesc(t) || 'Custom team role.' }))
 
-  // Custom (non-catalog) role tags get appended to Software.
-  const departments = DEPARTMENTS.map(d =>
-    d.key === 'software' && extraTech.length
-      ? { ...d, roles: [...d.roles, ...extraTech] }
-      : d
+  // Those get appended to Software.
+  const groups = chart.map(g =>
+    g.id === 'software' && extraTech.length
+      ? { ...g, roles: [...g.roles, ...extraTech] }
+      : g
   )
   const projectManagers = profiles.filter(p => hasTag(p, 'Project Manager') || hasTag(p, 'Co-Project Manager'))
   const teamLeads = profiles.filter(p => hasTag(p, 'Team Lead'))
@@ -454,33 +463,41 @@ function OrgChart({ onViewProfile }) {
               {/* The student team captain, over all of it */}
               <TeamLeadBox people={teamLeads} onClick={handleCardClick} />
 
-              {/* Departments: Business (orange) · Technical (blue) · Software (green) · Presentation (teal, part of Business) */}
+              {/* The groups, in the team's order. As built in: Business (orange) · Technical (blue) ·
+                  Software (green) · Presentation (teal, part of Business), then the drive team and
+                  safety, which is the whole team's, each across the full width. */}
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-stretch">
-                {departments.filter(d => !d.parent).map(dept => {
-                  const subs = departments.filter(d => d.parent === dept.key)
+                {groups.map(dept => {
+                  if (dept.id === 'drive') {
+                    return (
+                      <div key={dept.id} className="col-span-full">
+                        <RoleGroup title={dept.name} icon={GROUP_ICON.drive} color={dept.color} roles={dept.roles}
+                          membersByTag={membersByTag} onClick={handleCardClick} cols="grid-cols-1 sm:grid-cols-2 lg:grid-cols-5" />
+                      </div>
+                    )
+                  }
+                  if (dept.id === 'safety') {
+                    return (
+                      <div key={dept.id} className="col-span-full w-full max-w-sm mx-auto">
+                        <RoleGroup title={dept.name} icon={GROUP_ICON.safety} color={dept.color} roles={dept.roles}
+                          membersByTag={membersByTag} onClick={handleCardClick} cols="grid-cols-1" />
+                      </div>
+                    )
+                  }
                   // A part's lead (the Presentation Lead) is one of this department's co-leads.
-                  const subLeadOf = (p) => subs.find(s => hasTag(p, s.leadTag))
+                  const subLeadOf = (p) => dept.subs.find(s => s.leadTag && hasTag(p, s.leadTag))
                   return (
                     <Department
-                      key={dept.key}
+                      key={dept.id}
                       dept={dept}
                       leads={profiles.filter(p => hasTag(p, dept.leadTag))}
                       coLeads={profiles.filter(p => hasTag(p, dept.coLeadTag) || subLeadOf(p))}
-                      captionFor={(p) => (!hasTag(p, dept.coLeadTag) && subLeadOf(p) ? `co-lead · ${subLeadOf(p).label}` : 'co-lead')}
-                      subs={subs}
+                      captionFor={(p) => (!hasTag(p, dept.coLeadTag) && subLeadOf(p) ? `co-lead · ${subLeadOf(p).name}` : 'co-lead')}
                       membersByTag={membersByTag}
                       onClick={handleCardClick}
                     />
                   )
                 })}
-              </div>
-
-              {/* The drive team, then safety, which is the whole team's */}
-              <RoleGroup title="Drive Team" icon={Gamepad2} color="purple" roles={DRIVE_TEAM_ROLES}
-                membersByTag={membersByTag} onClick={handleCardClick} cols="grid-cols-1 sm:grid-cols-2 lg:grid-cols-5" />
-              <div className="max-w-sm mx-auto">
-                <RoleGroup title="Safety" icon={HardHat} color="red" roles={SAFETY_ROLES}
-                  membersByTag={membersByTag} onClick={handleCardClick} cols="grid-cols-1" />
               </div>
 
               {/* Project Managers — ombre sticky note, its own box */}

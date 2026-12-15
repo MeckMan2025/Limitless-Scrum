@@ -100,3 +100,52 @@ test('admin-create-user and cli approve refuse unknown roles too', async () => {
   h.cli('approve', 'cli-ok@example.org', 'Programming')
   assert.equal((await h.rest(P.pm.token, 'GET', '/approved_emails?email=eq.cli-ok@example.org')).body.length, 1)
 })
+
+test("positions an Admin added (Settings > Org chart) can be given, on that team only, while they are there", async () => {
+  await person('admin', 'admin@example.org', 'Co-Founder', 'Ada Admin')
+  await person('visitor', 'visitor@example.org', 'Programming', 'Vee Visitor')
+  assert.equal((await h.rest(P.pm.token, 'PATCH', `/profiles?id=eq.${P.visitor.id}`, { body: { team_number: '1234' } })).status, 200)
+  const orgChart = async (change) => {
+    const r = await h.rest(P.admin.token, 'POST', '/scouting_schedule', {
+      body: { id: 'org_chart', data: change }, headers: { Prefer: 'resolution=merge-duplicates, return=representation' },
+    })
+    assert.equal(r.status, 201, JSON.stringify(r.body))
+  }
+  let n = 0
+  const account = (role) => h.api('POST', '/functions/v1/admin-create-user', { auth: P.pm.token, body: { email: `own-${++n}@example.org`, password: 'test-password-1', displayName: `Own ${n}`, role } })
+  const inviteAs = (role, extra = {}) => invite({ email: `own-inv-${++n}@example.org`, role, ...extra })
+
+  // Not before it is added.
+  assert.equal((await setTags(P.member, ['Programming', 'Travel Lead'])).status, 400)
+  assert.equal((await inviteAs('Travel Lead')).status, 400)
+  assert.equal((await account('Travel Lead')).status, 400)
+
+  await orgChart({ positions: { 'Travel Lead': { desc: 'Buses.' } } })
+  assert.equal((await setTags(P.member, ['Programming', 'Travel Lead'])).status, 200)
+  assert.deepEqual(await tagsOf(P.member), ['Programming', 'Travel Lead'])
+  assert.equal((await inviteAs('Programming, Travel Lead')).status, 201)
+  const made = await account('Travel Lead')
+  assert.equal(made.status, 200, JSON.stringify(made.body))
+  assert.deepEqual(await tagsOf({ id: made.body.userId }), ['Travel Lead'])
+  // Who may give roles is as before.
+  assert.equal((await h.rest(P.member.token, 'PATCH', `/profiles?id=eq.${P.member.id}`, { body: { function_tags: ['Travel Lead'] } })).status, 403)
+
+  // Another team's people don't get ours.
+  assert.equal((await setTags(P.visitor, ['Travel Lead'])).status, 400)
+  assert.equal((await inviteAs('Travel Lead', { team_number: '1234' })).status, 400)
+
+  // Reserved names stay refused, even written straight into the document.
+  await db.pool.query(`update rows set data = jsonb_set(jsonb_set(data, '{data,positions,FullAccess}', '{}'), '{data,positions,Admin}', '{}') where tbl = 'scouting_schedule' and id = 'org_chart'`)
+  for (const name of ['FullAccess', 'Admin']) {
+    assert.equal((await setTags(P.member, ['Programming', 'Travel Lead', name])).status, 400, `${name}: profile`)
+    assert.equal((await inviteAs(name)).status, 400, `${name}: invitation`)
+    assert.equal((await account(name)).status, 400, `${name}: new account`)
+  }
+
+  // Once deleted it isn't given any more; someone who has it keeps it until it is removed.
+  await orgChart({ positions: { 'Travel Lead': null } })
+  assert.equal((await setTags(P.member, ['Programming', 'Travel Lead', 'CAD'])).status, 200, 'already held')
+  assert.equal((await setTags(P.legacy, ['CAD', 'Travel Lead'])).status, 400)
+  assert.equal((await inviteAs('Travel Lead')).status, 400)
+  assert.equal((await account('Travel Lead')).status, 400)
+})

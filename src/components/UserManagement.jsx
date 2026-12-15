@@ -13,13 +13,10 @@ import NotificationBell from './NotificationBell'
 import { getSideStyle } from '../utils/sideColors'
 import { PICKER_ROLES, ROLE_PICKER_GROUPS, roleLabel } from '../data/orgRoles'
 import { roleDesc, roleGuide, useRoleDescriptions } from '../lib/roleDescriptions'
+import { useOrgChart } from '../lib/orgChart'
+import { ownPositions, ownPickerGroups } from '../lib/orgChartRules'
 import { SENIOR_TAGS } from '../hooks/usePermissions'
 import { channelName } from '../lib/realtimeChannel'
-
-// Every role, its group and its description come from the one catalog the
-// Org Chart uses (data/orgRoles.js). Values are stored tags; show roleLabel().
-const ALL_ROLES = PICKER_ROLES
-const ROLE_GROUPS = ROLE_PICKER_GROUPS
 
 // Permanent accounts that NO ONE can delete (protected in the UI + delete guard).
 // everythingthatsscrum@gmail.com is the team's permanent Co-Founder account ("ETS").
@@ -77,6 +74,12 @@ const inviteName = (email) => {
 
 function UserManagement({ onViewProfile }) {
   useRoleDescriptions() // re-draw when the team rewords a role
+  // Every role, its group and its description come from the one catalog the
+  // Org Chart uses (data/orgRoles.js), then the positions the team's Admins
+  // added (Settings › Org chart). Values are stored tags; show roleLabel().
+  const { saved: orgChart } = useOrgChart()
+  const allRoles = [...PICKER_ROLES, ...ownPositions(orgChart).map(p => p.tag)]
+  const roleGroups = [...ROLE_PICKER_GROUPS, ...ownPickerGroups(orgChart)]
   const { user, username } = useUser()
   const { canManageUsers, canAdminAccounts, canChangeRoles, canRequestRoles, hasLeadTag, canManageOwnTeam, myTeamNumber, isSeniorLead } = usePermissions()
   const SCOPE = teamScope(myTeamNumber)
@@ -1455,7 +1458,7 @@ function UserManagement({ onViewProfile }) {
                       <div>
                         <label className="block text-xs font-medium text-gray-500 mb-1.5">Roles (decides their side &amp; access)</label>
                         <div className="space-y-2.5">
-                          {ROLE_GROUPS.map(group => (
+                          {roleGroups.map(group => (
                             <div key={group.label}>
                               <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-1">{group.label}</p>
                               <div className="flex flex-wrap gap-1.5">
@@ -1661,7 +1664,7 @@ function UserManagement({ onViewProfile }) {
         if (!member) return null
         const isCofounder = (member.function_tags || []).includes('Co-Founder')
         const memberRoles = member.function_tags || []
-        const available = ALL_ROLES.filter(r => !memberRoles.includes(r) && !(isCofounder && r === 'Co-Founder'))
+        const available = allRoles.filter(r => !memberRoles.includes(r) && !(isCofounder && r === 'Co-Founder'))
         return (
           <div className="fixed inset-0 bg-black/40 flex items-end sm:items-center justify-center z-50" onClick={() => setRolePickerOpen(null)}>
             <div className="bg-white rounded-t-xl sm:rounded-xl shadow-xl w-full sm:w-80 max-h-[60vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
@@ -1675,7 +1678,7 @@ function UserManagement({ onViewProfile }) {
                 <p className="text-sm text-gray-400 px-4 py-6 text-center">All roles assigned</p>
               ) : (
                 <div className="py-1">
-                  {ROLE_GROUPS.map(group => {
+                  {roleGroups.map(group => {
                     const roles = group.roles.filter(r => available.includes(r))
                     if (roles.length === 0) return null
                     return (
@@ -1714,12 +1717,12 @@ function UserManagement({ onViewProfile }) {
               </button>
             </div>
             {(() => {
-              const available = ALL_ROLES.filter(r => !myRoles.includes(r))
+              const available = allRoles.filter(r => !myRoles.includes(r))
               return available.length === 0 ? (
                 <p className="text-sm text-gray-400 px-4 py-6 text-center">You have all available roles</p>
               ) : (
                 <div className="py-1">
-                  {ROLE_GROUPS.map(group => {
+                  {roleGroups.map(group => {
                     const roles = group.roles.filter(r => available.includes(r))
                     if (roles.length === 0) return null
                     return (

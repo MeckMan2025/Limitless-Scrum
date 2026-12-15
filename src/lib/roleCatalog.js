@@ -5,7 +5,8 @@
 // it is newly given. Tags a profile or invitation already holds (from
 // before this check) stay, so those can still be edited.
 // Shared by the server's rules (profiles, invitations, account creation and
-// the CLI) so they agree.
+// the CLI) so they agree. `extra` is the positions the team's Admins added
+// (server/orgPositions.js); without it only the built-in roles count.
 
 import { PICKER_ROLES } from '../data/orgRoles.js'
 
@@ -16,15 +17,15 @@ export const KNOWN_TAGS = new Set([...PICKER_ROLES, 'Team'])
 const NOT_TAGS = new Set(['member', 'teammate', 'guest', 'lead'])
 
 // The tags in `after` that aren't in the catalog and weren't in `before`.
-export function newUnknownTags(before, after) {
+export function newUnknownTags(before, after, extra = []) {
   const had = new Set(Array.isArray(before) ? before : [])
-  return (Array.isArray(after) ? after : []).filter((t) => !KNOWN_TAGS.has(t) && !had.has(t))
+  return (Array.isArray(after) ? after : []).filter((t) => !KNOWN_TAGS.has(t) && !had.has(t) && !extra.includes(t))
 }
 
 // The same for role lists written as text ("Programming, CAD"), as
 // invitations and admin-create-user carry them.
 const words = (role) => String(role ?? '').split(',').map((r) => r.trim()).filter((r) => r && !NOT_TAGS.has(r.toLowerCase()))
-export const newUnknownRoles = (before, after) => newUnknownTags(words(before), words(after))
+export const newUnknownRoles = (before, after, extra = []) => newUnknownTags(words(before), words(after), extra)
 
 // The answer when some are refused.
 export const unknownMessage = (tags) =>

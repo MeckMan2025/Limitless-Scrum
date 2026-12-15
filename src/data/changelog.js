@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.17',
+    date: '2026-12-15',
+    items: [
+      "🧭 Admins can now shape the Org Chart in Settings › Org chart: add positions with descriptions, make groups or sub-departments, move positions between them and change the order. New positions can be given to people right away; they don't change what anyone can do in the app.",
+    ],
+  },
+  {
     version: '1.8.16',
     date: '2026-12-15',
     items: [

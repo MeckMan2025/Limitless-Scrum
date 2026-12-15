@@ -5,6 +5,8 @@ import { restHeaders } from '../lib/restHeaders'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { ROLE_PICKER_GROUPS, roleLabel } from '../data/orgRoles'
+import { useOrgChart } from '../lib/orgChart'
+import { ownPickerGroups } from '../lib/orgChartRules'
 import { storedTeamScope } from '../lib/teamScope'
 import { channelName } from '../lib/realtimeChannel'
 import { notify } from '../lib/notify'
@@ -90,6 +92,9 @@ function AnnouncementBody({ text }) {
 // A new announcement, or (with `a`) editing one. An edit tells nobody again.
 function AnnouncementForm({ a, onDone }) {
   const { user, username } = useUser()
+  // The built-in positions, then the ones the team's Admins added.
+  const { saved: orgChart } = useOrgChart()
+  const groups = [...GROUPS, ...ownPickerGroups(orgChart)]
   const [text, setText] = useState(a?.body || '')
   const box = useRef(null)
   // A toolbar button: change the selected text, then put the cursor back.
@@ -186,7 +191,7 @@ function AnnouncementForm({ a, onDone }) {
         </div>
         {!everyone && (
           <div className="mt-2 space-y-2">
-            {GROUPS.map(g => (
+            {groups.map(g => (
               <div key={g.label}>
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 mb-1">{g.label}</p>
                 <div className="flex flex-wrap gap-1.5">

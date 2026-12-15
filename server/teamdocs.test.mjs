@@ -9,6 +9,7 @@ import { start } from './test-harness.mjs'
 import { mergePatch, diffPatch } from '../src/lib/mergePatch.js'
 import { buildGroups, nameTaken, savePatch, removePatch, resetPatch } from '../src/lib/messageGroupRules.js'
 import { peopleNeedReload } from '../src/lib/messagePeople.js'
+import { addPositionPatch, groupPatch, removeGroupPatch, orderPatch } from '../src/lib/orgChartRules.js'
 
 let captain, h, lead, pm, member, visitor, finance, cad, mfg, guest, cf2
 const ON = ['home', 'calendar', 'attendance', 'onlineNow']
@@ -525,4 +526,75 @@ test('message groups: only sensible ids, fields and sizes', async () => {
   const big = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [uuid(i), { name: `g${i}`, roles: [], people }]))
   assert.equal((await save(lead, big, GROUPS)).status, 413)
   assert.deepEqual(await read(GROUPS), before, 'nothing bad stored')
+})
+
+// ---- the Org Chart ----------------------------------------------------------
+
+const ORG = 'org_chart'
+const gid = (n) => `group:00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+
+test('the Org Chart: only an Admin of that team changes it; everyone on the team reads it', async () => {
+  const change = { ...groupPatch(gid(1), { name: 'Travel', color: 'teal', parent: '' }), ...addPositionPatch('Travel Lead', { desc: 'Buses.', group: gid(1) }) }
+  assert.equal((await save(lead, change, ORG)).status, 201)
+  const stored = { groups: { [gid(1)]: { name: 'Travel', color: 'teal' } }, positions: { 'Travel Lead': { desc: 'Buses.' } }, placed: { 'Travel Lead': gid(1) } }
+  assert.deepEqual(await read(ORG), stored)
+  for (const [who, name] of [[pm, 'a Project Manager'], [captain, 'a Team Lead'], [member, 'a member'], [guest, 'a guest'], [visitor, "another team's lead"]]) {
+    assert.equal((await save(who, { order: { safety: 0 } }, ORG)).status, 403, name)
+    assert.equal((await h.rest(who.token, 'PATCH', `/scouting_schedule?id=eq.${ORG}`, { body: { data: { order: { safety: 0 } } } })).status, 403, `${name}: PATCH`)
+  }
+  assert.equal((await save(pm, change, ORG)).body.message, 'Only an Admin can change the Org Chart')
+  // A visiting team's own copy is its own Admin's.
+  const theirs = await h.signup('vadmin@example.org', 'Co-Founder')
+  assert.equal((await h.rest(theirs.token, 'POST', '/profiles', { body: { id: theirs.id, display_name: 'Vic Admin' } })).status, 201)
+  assert.equal((await h.rest(lead.token, 'PATCH', `/profiles?id=eq.${theirs.id}`, { body: { team_number: '1234' } })).status, 200)
+  assert.equal((await save(theirs, { positions: { Cook: {} } }, `${ORG}@1234`)).status, 201)
+  assert.equal((await save(theirs, { positions: { Cook: {} } }, ORG)).status, 403, 'not ours')
+  assert.equal((await save(lead, { positions: { Cook: {} } }, `${ORG}@1234`)).status, 403, 'nor we theirs')
+  assert.equal((await save(visitor, { positions: { Cook: {} } }, `${ORG}@1234`)).status, 403, 'nor a lead of theirs')
+  assert.equal((await h.rest(lead.token, 'DELETE', `/scouting_schedule?id=eq.${ORG}`)).status, 403)
+  assert.deepEqual(await read(ORG), stored, 'unchanged')
+})
+
+test('the Org Chart: edits merge; null takes one thing away, or the order', async () => {
+  const both = await Promise.all([
+    save(lead, orderPatch(['safety', 'business']), ORG),
+    save(cf2, groupPatch(gid(2), { name: 'Awards', color: 'red', parent: 'business' }), ORG),
+  ])
+  assert.ok(both.every((r) => r.status === 201))
+  assert.equal((await save(cf2, { groups: { [gid(2)]: { color: 'blue' } }, placed: { Finance: gid(2) } }, ORG)).status, 201)
+  let now = await read(ORG)
+  assert.deepEqual(now.groups[gid(2)], { name: 'Awards', color: 'blue', parent: 'business' })
+  assert.deepEqual(now.order, { safety: 0, business: 1 })
+  assert.deepEqual(now.placed, { 'Travel Lead': gid(1), Finance: gid(2) })
+  assert.equal((await save(lead, { order: null, placed: { Finance: null } }, ORG)).status, 201)
+  now = await read(ORG)
+  assert.equal(now.order, undefined)
+  assert.deepEqual(now.placed, { 'Travel Lead': gid(1) })
+  assert.ok(now.positions['Travel Lead'], 'the rest stays')
+})
+
+test('the Org Chart: only sensible names, colors, places and sizes, one level deep', async () => {
+  const before = await read(ORG)
+  const g = (fields) => ({ groups: { [gid(3)]: { name: 'Hotels', color: 'red', ...fields } } })
+  const many = (n, one) => Object.fromEntries(Array.from({ length: n }, (_, i) => one(i)))
+  const bad = [
+    { owner: 'me' }, { positions: null }, { positions: ['Cook'] }, { groups: null }, { placed: null }, { order: ['business'] },
+    { positions: { cook: {} } }, { positions: { 'Food, Drinks': {} } }, { positions: { ['X'.repeat(41)]: {} } }, { positions: { 'Cook ': {} } },
+    { positions: { Admin: {} } }, { positions: { FullAccess: {} } }, { positions: { FULLACCESS: {} } }, { positions: { Electrical: {} } }, { positions: { 'Team Lead': {} } },
+    { positions: { Cook: 'x' } }, { positions: { Cook: { desc: 5 } } }, { positions: { Cook: { desc: 'x'.repeat(601) } } }, { positions: { Cook: { access: 'all' } } },
+    { groups: { business: { name: 'x' } } }, { groups: { 'group:1': { name: 'x' } } }, g({ name: ' ' }), g({ name: 'x'.repeat(41) }), g({ name: null }), g({ color: 'pink' }), g({ owner: 'me' }),
+    g({ parent: 'presentation' }), g({ parent: 'drive' }), g({ parent: gid(9) }), g({ parent: gid(3) }), g({ parent: gid(2) }),
+    { groups: { [gid(1)]: { parent: 'business' }, [gid(3)]: { name: 'Hotels', color: 'red', parent: gid(1) } } },
+    { placed: { 'Team Lead': 'business' } }, { placed: { 'Presentation Lead': 'business' } }, { placed: { CAD: 'nowhere' } }, { placed: { CAD: 5 } },
+    { order: { business: -1 } }, { order: { business: 1.5 } }, { order: { business: '1' } }, { order: { nowhere: 1 } }, { order: { business: 1000 } },
+    { positions: many(61, (i) => [`Cook ${i}`, {}]) }, { groups: many(31, (i) => [gid(100 + i), { name: `g${i}`, color: 'red' }]) },
+  ]
+  for (const change of bad) assert.equal((await save(lead, change, ORG)).status, 400, JSON.stringify(change).slice(0, 90))
+  const big = { placed: many(2000, (i) => [`${'X'.repeat(35)}${i}`, 'software']) }
+  assert.equal((await save(lead, big, ORG)).status, 413)
+  assert.deepEqual(await read(ORG), before, 'nothing bad stored')
+  // One level is fine, and a group with others inside can't go: they'd be left without one.
+  assert.equal((await save(lead, g({ parent: gid(1) }), ORG)).status, 201)
+  assert.equal((await save(lead, removeGroupPatch(gid(1)), ORG)).status, 400)
+  assert.equal((await save(lead, removeGroupPatch(gid(3)), ORG)).status, 201)
 })

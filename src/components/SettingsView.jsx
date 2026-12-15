@@ -12,6 +12,7 @@ import { requestHomeEdit } from '../lib/homeScreen'
 import BoardsSettings from './BoardsSettings'
 import RoleDescriptionsEditor from './RoleDescriptionsEditor'
 import MessageGroupsEditor from './MessageGroupsEditor'
+import OrgChartEditor from './OrgChartEditor'
 import AppVisits from './AppVisits'
 import { isHomeTeamNumber } from '../data/team'
 import { NAV_ITEMS, NAV_FOOT_ITEMS, useNavPositions, hasPlaces, arrange, saveNavOrder, resetNavOrder } from '../lib/navOrder'
@@ -21,7 +22,7 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
   const features = useFeatures()
   // The switches are the whole team's, so leads flip them: ours, not a
   // visiting team's login (the server refuses those too: server/teamDocs.js).
-  const { canEditTeamSettings: canSwitch, canEditRoleDescriptions, canEditMessageGroups, canViewAppVisits, myTeamNumber } = usePermissions()
+  const { canEditTeamSettings: canSwitch, canEditRoleDescriptions, canEditMessageGroups, canEditOrgChart, canViewAppVisits, myTeamNumber } = usePermissions()
   // A switch that does nothing for a visiting team isn't shown to one.
   const visiting = !!myTeamNumber && !isHomeTeamNumber(myTeamNumber)
   const switches = FEATURES.filter(f => !(f.homeOnly && visiting))
@@ -366,6 +367,9 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
 
       {/* ─── Role descriptions: this team's leads and admins (server/teamDocs.js) ─── */}
       {canEditRoleDescriptions && <RoleDescriptionsEditor />}
+
+      {/* ─── Org chart: Admins only (server/teamDocs.js) ─── */}
+      {canEditOrgChart && <OrgChartEditor />}
 
       {/* ─── Message groups: Admins only (server/teamDocs.js) ─── */}
       {features.messages && canEditMessageGroups && <MessageGroupsEditor />}

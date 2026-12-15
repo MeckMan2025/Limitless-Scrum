@@ -30,6 +30,7 @@ import { parsePrefer, conflictColumns, upsertTarget, insertClash } from './restW
 import { inviteRoles } from '../src/lib/inviteRoles.js'
 import { newUnknownTags, unknownMessage } from '../src/lib/roleCatalog.js'
 import { ADMIN_TAGS, SENIOR_TAGS, teamKey, isTeamLogin, authorizeAdmin } from './functions.js'
+import { teamPositions } from './orgPositions.js'
 
 // Fields that grant power or reach. Must cover everything UserContext.jsx,
 // usePermissions.js and functions.js read to decide what someone may do.
@@ -156,12 +157,14 @@ export async function guardProfiles(method, query, body, req, claims) {
       const r = adminMay(asAdmin, row, next)
       if (r) return r
     }
-    // Only roles from the team's list can be given (roleCatalog.js); ones a
-    // profile already holds stay. After who-may-do-it, so a member still
-    // hears 403. Not at sign-up: those come from the invitation, checked
-    // when it was written.
-    if (!signUp && 'function_tags' in next) {
-      const bad = newUnknownTags(tagsOf(row), tagsOf(next))
+    // Only roles from the team's list can be given (roleCatalog.js), or
+    // positions added by the Admins of the team they are on, or being moved
+    // to (orgPositions.js); ones a profile already holds stay. After
+    // who-may-do-it, so a member still hears 403. Not at sign-up: those come
+    // from the invitation, checked when it was written.
+    if (!signUp && 'function_tags' in next && newUnknownTags(tagsOf(row), tagsOf(next)).length) {
+      const team = teamKey('team_number' in next ? next.team_number : row?.team_number)
+      const bad = newUnknownTags(tagsOf(row), tagsOf(next), await teamPositions(team))
       if (bad.length) return deny(unknownMessage(bad), 400)
     }
     const n = nameAllowed(all, row, next)
