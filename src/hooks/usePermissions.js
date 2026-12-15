@@ -125,6 +125,10 @@ export function usePermissions() {
     // How often each person opens the app: Admins on our own team only. Same
     // rule as server/appVisits.js reportRefusal.
     canViewAppVisits: isCofounder && !isGuest && !functionTags.includes('Guest') && !isTeam && !functionTags.includes('Team') && !onVisitingTeam,
+    // Who voted for what on an anonymous poll that says they can look: Admins
+    // and Team Leads, not the other leads. Same rule as server/pollRules.js
+    // pollVoters, which decides; this only shows the button.
+    canSeePollVoters: !!(functionTags && ['Co-Founder', 'Team Lead'].some(t => functionTags.includes(t))) && !isGuest && !functionTags.includes('Guest') && !isTeam && !functionTags.includes('Team'),
 
     // View permissions (all tiers including guest)
     canViewBoards: true,

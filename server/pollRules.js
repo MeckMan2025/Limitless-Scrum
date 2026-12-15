@@ -2,7 +2,8 @@
 // rest.js's generic code, because who may do what is the whole point.
 //
 //   polls       { id, team_number, question, options[], anonymous, created_by,
-//                 created_by_id, created_at, closes_at?, closed, edited_at? }
+//                 created_by_id, created_at, closes_at?, closed, edited_at?,
+//                 leads_see_voters? (true on anonymous polls since 1.8.19) }
 //   poll_votes  { id, poll_id, user_id, voter_name, option, team_number,
 //                 created_at, updated_at }
 //                 id is `${poll_id}:${user_id}` on a tracked poll. On an
@@ -12,10 +13,17 @@
 //
 // A poll is tracked (everyone sees who voted for what) or anonymous, chosen
 // when it's made and fixed after. On an anonymous poll nobody, admins
-// included, ever gets a voter's name or id back: not in a read, not over
-// realtime. Each vote shows only its option, and your own vote also carries
-// your user_id so the app knows it's yours. Read filters run on what you may
-// see, so ?user_id=eq.<someone> finds nothing.
+// included, gets a voter's name or id back from a read or over realtime. Each
+// vote shows only its option, and your own vote also carries your user_id so
+// the app knows it's yours. Read filters run on what you may see, so
+// ?user_id=eq.<someone> finds nothing.
+//
+// The one way to the names is pollVoters (functions.js poll-voters): Admins
+// (the Co-Founder tag) and Team Leads, on their own team's polls, and only
+// where the poll carries leads_see_voters. The server stamps that on each new
+// anonymous poll, whose voters are told who can look before they choose, and
+// no request can set or remove it. Anonymous polls from before 1.8.19 promised
+// that nobody sees who voted for what; they have no stamp and stay secret.
 //
 // - Only account admins (functions.js authorizeAdmin: a home-team lead, or a
 //   visiting team's full-access controller) create polls, on their own team.
@@ -43,6 +51,9 @@ import { callerScope } from './teamScope.js'
 
 export const POLL_TABLES = ['polls', 'poll_votes']
 const MAX_OPTIONS = 6
+// Who may see an anonymous poll's voters. Same rule as canSeePollVoters in
+// src/hooks/usePermissions.js.
+const VOTER_VIEWER_TAGS = ['Co-Founder', 'Team Lead']
 const json = (status, body, headers = {}) => ({ status, body, headers })
 const refuse = (status, message) => json(status, { code: status === 403 ? '42501' : 'PGRST100', message, details: null, hint: null })
 
@@ -51,7 +62,8 @@ async function profileOf(id) {
     .find((r) => String(r.id) === String(id)) || null
 }
 
-// The caller's team (null = home), name, and whether they may vote.
+// The caller's team (null = home), name, whether they may vote, and whether
+// they may see who voted on an anonymous poll that says so.
 async function whoIs(claims) {
   const p = await profileOf(claims.sub)
   const tags = Array.isArray(p?.function_tags) ? p.function_tags : []
@@ -59,7 +71,11 @@ async function whoIs(claims) {
   // The app's rule (usePermissions): no tier means guest.
   const guest = !p || tags.includes('Guest') || (!teamLogin && (p.authority_tier || 'guest') === 'guest')
   // One definition of "your team" (teamScope.js); no profile: undefined, matching no poll.
-  return { team: (await callerScope(claims))?.team, name: p?.display_name || claims.email || 'Someone', canVote: !!p && !guest && !teamLogin }
+  const person = !!p && !guest && !teamLogin
+  return {
+    team: (await callerScope(claims))?.team, name: p?.display_name || claims.email || 'Someone',
+    canVote: person, canSeeVoters: person && tags.some((t) => VOTER_VIEWER_TAGS.includes(t)),
+  }
 }
 
 // Everyone on one team, for realtime.
@@ -102,6 +118,29 @@ function cleanPoll(input, old) {
   }
   if ('closed' in input) out.closed = !!input.closed
   return out
+}
+
+// Who voted for what on an anonymous poll, for those the poll says can look
+// (the top of this file). Answers functions.js poll-voters with
+// { voters: [{ option, name }] }, by name: no ids or times, and nothing is
+// published. Names are read from the profiles now, never stored on a vote.
+export async function pollVoters(claims, pollId) {
+  const no = (status, error) => ({ status, body: { error } })
+  const id = String(pollId ?? '')
+  const me = await whoIs(claims)
+  const poll = (await readTable(pool, 'polls', new URLSearchParams({ id: `eq.${id}` })))
+    .find((p) => String(p.id) === id && teamKey(p.team_number) === me.team)
+  if (!poll) return no(404, 'No such poll')
+  if (!me.canSeeVoters) return no(403, 'Only Admins and Team Leads can see who voted')
+  if (poll.anonymous !== true || poll.leads_see_voters !== true) return no(403, "This poll doesn't let anyone look up who voted")
+
+  const votes = (await readTable(pool, 'poll_votes', new URLSearchParams({ poll_id: `eq.${id}` })))
+    .filter((v) => String(v.poll_id) === id)
+  const names = new Map((await readTable(pool, 'profiles')).map((p) => [String(p.id), String(p.display_name ?? '').trim() || 'No name yet']))
+  const voters = votes
+    .map((v) => ({ option: v.option, name: names.get(String(v.user_id)) ?? 'Former member' }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+  return { status: 200, body: { voters } }
 }
 
 export async function handlePolls(method, table, query, body, req, claims) {
@@ -162,7 +201,9 @@ export async function handlePolls(method, table, query, body, req, claims) {
       for (const input of incoming) {
         const clean = cleanPoll(input || {}, null)
         if (typeof clean === 'string') return refuse(400, clean)
-        rows.push({ closes_at: null, closed: false, ...clean, anonymous: input?.anonymous === true, id: randomUUID(),
+        const anonymous = input?.anonymous === true
+        // leads_see_voters is the server's alone: cleanPoll drops one a request sends, here and on an edit.
+        rows.push({ closes_at: null, closed: false, ...clean, anonymous, ...(anonymous ? { leads_see_voters: true } : {}), id: randomUUID(),
           team_number: teamNumber, created_by: me.name, created_by_id: String(claims.sub), created_at: now })
       }
       await transaction(async (db) => { await lockTable(db, 'polls'); for (const r of rows) await putRow(db, 'polls', r) })

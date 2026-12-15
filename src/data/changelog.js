@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.19',
+    date: '2026-12-15',
+    items: [
+      "📊 Admins and Team Leads can now press See who voted on new anonymous polls. Everyone else still sees only the counts, and the poll says so before you vote. Anonymous polls posted before this update stay secret from everyone.",
+    ],
+  },
+  {
     version: '1.8.18',
     date: '2026-12-15',
     items: [

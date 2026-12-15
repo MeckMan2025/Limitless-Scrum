@@ -17,6 +17,7 @@ import { handlePlanAction, isApproverAccountOrEmail } from './planRules.js'
 import { handleNotify } from './notify.js'
 import { fireDue } from './scheduled.js'
 import { reportRefusal, visitReport, forgetVisits } from './appVisits.js'
+import { pollVoters } from './pollRules.js'
 
 // Must match ACCOUNT_ADMIN_TAGS in src/hooks/usePermissions.js.
 export const ADMIN_TAGS = [
@@ -219,6 +220,9 @@ export async function handleFunction(method, name, body, claims) {
     const refusal = await reportRefusal(claims)
     return refusal ? fail(403, refusal) : { status: 200, body: await visitReport() }
   }
+  // Who voted for what on an anonymous poll, for Admins and Team Leads
+  // (pollRules.js). Only ever answered to the caller: never publish any of it.
+  if (name === 'poll-voters') return pollVoters(claims, body?.poll_id)
   // Notifications are made by the server from the event they are about (notify.js).
   if (name === 'notify') return handleNotify(body, claims)
 
