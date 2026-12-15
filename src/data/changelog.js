@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.10',
+    date: '2026-12-15',
+    items: [
+      "💡 Approved suggestions now say that Claude will write a plan automatically. The \"Ask Claude for a plan\" button appears for plan approvers only if no plan has started after an hour.",
+    ],
+  },
+  {
     version: '1.8.9',
     date: '2026-12-15',
     items: [

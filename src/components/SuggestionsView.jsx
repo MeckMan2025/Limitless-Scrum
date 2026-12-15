@@ -92,6 +92,16 @@ const STATUS_STYLES = {
   denied: 'bg-red-100 text-red-600',
 }
 
+// The suggestion agent looks for newly approved ideas every 10 minutes and
+// plans them by itself. Only an idea still without a plan an hour after its
+// approval (or with no approval time saved) may need an approver to ask.
+const PLAN_WAIT_MS = 60 * 60 * 1000
+
+function planIsComing(s) {
+  const decided = s.decided_at ? new Date(s.decided_at).getTime() : NaN
+  return Date.now() - decided < PLAN_WAIT_MS // false when the time is missing or invalid
+}
+
 // A reviewer's reply, under the idea. The server stamps who wrote it and when.
 function ReplyBubble({ s, formatDate }) {
   if (!s.reply) return null
@@ -257,7 +267,10 @@ function SuggestionsView() {
     if (!suggestion) return
     setSubmitError('')
     const change = priority !== undefined ? { status, priority } : { status }
-    setSuggestions(prev => prev.map(s => s.id === id ? { ...s, ...change } : s))
+    // decided_at is only for the copy on screen, so the card can say right away
+    // that a plan is coming; the server stamps the real one.
+    const decided_at = new Date().toISOString()
+    setSuggestions(prev => prev.map(s => s.id === id ? { ...s, ...change, decided_at } : s))
 
     // Checked: an approval that never saved would never reach the suggestion
     // agent, and used to look approved until the page reloaded.
@@ -475,9 +488,11 @@ function SuggestionsView() {
                             <PlanBadge plan={plans[s.id]} />
                             <span className="text-[11px] text-gray-400">{plans[s.id].title ? `Plan: ${plans[s.id].title}` : 'Details under Plans and releases'}</span>
                           </div>
+                        ) : planIsComing(s) ? (
+                          <p className="mt-2 text-[11px] text-gray-400">Claude will write a plan automatically, usually starting within 10 minutes. No need to ask.</p>
                         ) : (
                           <div className="mt-2 flex items-center gap-2 flex-wrap">
-                            <p className="text-[11px] text-gray-400">Claude writes a plan for approved ideas; it shows up under Plans and releases.</p>
+                            <p className="text-[11px] text-gray-400">No plan has started yet.</p>
                             {canApprove && (
                               <button
                                 onClick={async () => { setPlanError(''); const e = await act('request_plan', s.id); if (e) setPlanError(e) }}
