@@ -10,7 +10,8 @@
 //
 // Every table is open to everyone signed in, except direct_messages: who may
 // read and write those is decided in dm.js, and nowhere else. And
-// suggestion_plans, which is read-only here (planRules.js).
+// suggestion_plans, which is read-only here (planRules.js). And app_visits,
+// which nobody reads or writes here (appVisits.js).
 
 import { notifyStoredChanges } from './notify.js'
 import { randomUUID } from 'node:crypto'
@@ -38,6 +39,7 @@ import { guardSuggestions } from './suggestionRules.js'
 import { NOTICE_TABLES, guardNotices } from './noticeRules.js'
 import { PLAN_TABLE, guardPlans } from './planRules.js'
 import { SCHEDULED, guardScheduled } from './scheduledRule.js'
+import { VISITS_TABLE, noteHeartbeat } from './appVisits.js'
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 
@@ -98,6 +100,8 @@ export async function handleRest(method, path, query, body, req, claims) {
 
   const table = decodeURIComponent(path.replace(/^\//, '').split('/')[0])
   if (!validTable(table)) return pgError(404, 'PGRST205', `Could not find the table 'public.${table}'`)
+  // How often each person opens the app: not here, even for an Admin (functions.js app-visits).
+  if (table === VISITS_TABLE) return pgError(403, '42501', "App checks can't be read or changed here")
   normalizeBody(table, body)
   const pref = parsePrefer(req.headers.prefer)
   if (pref.invalid) return pgError(400, 'PGRST102', 'Prefer: resolution must be merge-duplicates or ignore-duplicates, once')
@@ -285,6 +289,12 @@ export async function handleRest(method, path, query, body, req, claims) {
     }).catch(refused)
     if (updated instanceof Error) return updated.pgrst
     publish(changes)
+    // The app's heartbeat, on your own profile: maybe a check (appVisits.js).
+    // Counting never fails the heartbeat.
+    if (table === 'profiles' && patch.last_seen_at) {
+      const own = changes.find((c) => c.table === 'profiles' && String(c.old_record?.id) === String(claims.sub))
+      if (own) await noteHeartbeat(own.old_record, claims).catch((e) => console.error('app checks: could not count:', e.message))
+    }
     if (tw) await notifySignoff(tw).catch((e) => console.error('sign-off notifications:', e.message))
     await notifyStoredChanges(changes, claims).catch((e) => console.error('notify:', e))
     if (!wantRows && !single) return json(204, undefined)

@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.13',
+    date: '2026-12-15',
+    items: [
+      "📊 Admins can now see how many times each person checked the app on each of the last 7 days, with weekly and monthly averages, in Settings › App checks. It starts off: a lead can turn on App check counts in Settings › Features, and counting begins then.",
+    ],
+  },
+  {
     version: '1.8.12',
     date: '2026-12-15',
     items: [

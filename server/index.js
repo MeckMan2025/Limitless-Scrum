@@ -31,6 +31,7 @@ import { handleRest } from './rest.js'
 import { withAudit, audited, purgeAudit } from './audit.js'
 import { seedPolls } from './pollRules.js'
 import { purgeTrash } from './taskTrash.js'
+import { purgeVisits } from './appVisits.js'
 import { handleStorage, openFile } from './storage.js'
 import { handleFunction } from './functions.js'
 import { attachRealtime } from './realtime.js'
@@ -205,6 +206,10 @@ setInterval(purge, 3 * 60 * 60 * 1000).unref()
 const purgeLog = () => purgeAudit().then((n) => { if (n) console.log(`Audit log: removed ${n} entr${n === 1 ? 'y' : 'ies'} over 90 days old`) }, (e) => console.error('Audit purge failed:', e.message))
 await purgeLog()
 setInterval(purgeLog, 24 * 60 * 60 * 1000).unref()
+// App check counts are kept 30 days (appVisits.js): now, and daily.
+const purgeChecks = () => purgeVisits().then((n) => { if (n) console.log(`App checks: removed ${n} daily count(s) over 30 days old`) }, (e) => console.error('App checks purge failed:', e.message))
+await purgeChecks()
+setInterval(purgeChecks, 24 * 60 * 60 * 1000).unref()
 server.listen(PORT, LISTEN_HOST, () => console.log(`Limitless Scrum on :${PORT}${BASE}/`))
 // Calendar reminders, every minute (scheduled.js).
 startScheduler()

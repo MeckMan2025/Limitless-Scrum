@@ -15,6 +15,7 @@ import { newUnknownRoles, unknownMessage } from '../src/lib/roleCatalog.js'
 import { handlePlanAction, isApproverAccountOrEmail } from './planRules.js'
 import { handleNotify } from './notify.js'
 import { fireDue } from './scheduled.js'
+import { reportRefusal, visitReport, forgetVisits } from './appVisits.js'
 
 // Must match ACCOUNT_ADMIN_TAGS in src/hooks/usePermissions.js.
 export const ADMIN_TAGS = [
@@ -188,6 +189,7 @@ async function adminDeleteUser(who, caller, body) {
     publish([{ table: 'profiles', type: 'DELETE', old_record: old }])
     await purgeAttendance(old)
   }
+  await forgetVisits(userId)
   return { status: 200, body: { success: true, email: user?.email ?? null } }
 }
 
@@ -209,6 +211,11 @@ export async function handleFunction(method, name, body, claims) {
 
   // A plan approver's buttons on the Suggestions page (planRules.js).
   if (name === 'suggestion-plan') return handlePlanAction(claims, body)
+  // How often each person opens the app, for our Admins (appVisits.js).
+  if (name === 'app-visits') {
+    const refusal = await reportRefusal(claims)
+    return refusal ? fail(403, refusal) : { status: 200, body: await visitReport() }
+  }
   // Notifications are made by the server from the event they are about (notify.js).
   if (name === 'notify') return handleNotify(body, claims)
 

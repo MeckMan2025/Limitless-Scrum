@@ -37,6 +37,9 @@ export const FEATURES = [
   { key: 'popups', label: 'Pop-ups', desc: 'Meeting recaps, the Daily Pulse and rating reminders.' },
   { key: 'onlineNow', label: 'Online now', desc: 'Who else has the app open, at the bottom of the sidebar.' },
   { key: 'intro', label: 'Intro screen', desc: 'The "Tap to enter" screen when the app opens.' },
+  // homeOnly: our own team's. Nobody is counted on a visiting team
+  // (server/appVisits.js), so Settings doesn't offer them the switch.
+  { key: 'appVisits', label: 'App check counts', desc: 'Counts how many times a day each person opens the app. Only Admins see the numbers.', homeOnly: true },
 ]
 
 // Pages every account keeps whatever is switched off: where the switches are,

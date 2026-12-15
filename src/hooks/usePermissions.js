@@ -119,6 +119,9 @@ export function usePermissions() {
     // The groups a new message can go to: Admins (the Co-Founder tag) only,
     // not every lead. Same rule as server/teamDocs.js message_groups.
     canEditMessageGroups: isCofounder && !isGuest && !isTeam,
+    // How often each person opens the app: Admins on our own team only. Same
+    // rule as server/appVisits.js reportRefusal.
+    canViewAppVisits: isCofounder && !isGuest && !functionTags.includes('Guest') && !isTeam && !functionTags.includes('Team') && !onVisitingTeam,
 
     // View permissions (all tiers including guest)
     canViewBoards: true,

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { start } from './test-harness.mjs'
 
 let h, lead, pm, member, other, coach, visitor
+let db, visits // this process's own db.js and appVisits.js, for the app check tests
 const get = async (who, id) => (await h.rest(who.token, 'GET', `/profiles?id=eq.${id}`)).body[0]
 const patch = (who, id, body, extra = '') => h.rest(who.token, 'PATCH', `/profiles?id=eq.${id}${extra}`, { body })
 const upsert = (who, body) => h.rest(who.token, 'POST', '/profiles', { body, headers: { Prefer: 'return=representation,resolution=merge-duplicates' } })
@@ -28,7 +29,7 @@ before(async () => {
     assert.equal((await selfInsert(who, name)).status, 201, name)
   }
 })
-after(async () => { await h?.stop() })
+after(async () => { await db?.pool.end(); await h?.stop() })
 
 // ---- sign-up ---------------------------------------------------------------------
 
@@ -219,4 +220,167 @@ test("a visiting team's controller manages only their own team's people", async 
   assert.equal((await patch(coach, visitor.id, { team_number: '9999' })).status, 403, 'not onto another team')
   assert.equal((await patch(coach, other.id, { function_tags: [] })).status, 403, 'not a home member')
   assert.equal((await patch(coach, lead.id, { function_tags: [] })).status, 403)
+})
+
+// ---- app checks (appVisits.js) -----------------------------------------------------------------
+// Over HTTP where the clock doesn't matter; where it does, appVisits.js in this
+// process on the same database, told what time it is. Its memory of heartbeats
+// is its own, as a restarted server's would be.
+
+const MIN = 60 * 1000
+const beat = (who) => patch(who, who.id, { last_seen_at: new Date().toISOString() })
+const report = (who) => h.api('POST', '/functions/v1/app-visits', { auth: who.token, body: {} })
+const setSwitch = (who, on) => h.rest(who.token, 'POST', '/scouting_schedule', {
+  body: { id: 'feature_switches', data: { appVisits: on } }, headers: { Prefer: 'resolution=merge-duplicates, return=representation' },
+})
+const claimsOf = (who) => ({ sub: who.id, email: who.email })
+// { day: count } for one person.
+const countsOf = async (who) => Object.fromEntries((await db.pool.query(
+  `select data from rows where tbl = 'app_visits' and data->>'user_id' = $1 order by id`, [who.id])).rows.map((r) => [r.data.day, r.data.count]))
+const clearCounts = () => db.pool.query(`delete from rows where tbl = 'app_visits'`)
+const setProfile = (who, fields) => db.pool.query(`update rows set data = data || $2::jsonb where tbl = 'profiles' and id = $1`, [who.id, JSON.stringify(fields)])
+const total = (counts) => Object.values(counts).reduce((a, b) => a + b, 0)
+
+test('app checks: nothing counts, and nobody sees a report, while the switch is off', async () => {
+  for (const k of ['PGHOST', 'PGPORT', 'PGUSER', 'PGDATABASE']) process.env[k] = h.env[k]
+  db = await import('./db.js')
+  visits = await import('./appVisits.js')
+  assert.equal((await beat(other)).status, 200)
+  assert.deepEqual(await countsOf(other), {})
+  const r = await report(lead)
+  assert.equal(r.status, 403)
+  assert.match(r.body.error, /switched off/)
+})
+
+test('app checks: two quick heartbeats count once', async () => {
+  assert.equal((await setSwitch(pm, true)).status, 201, 'any lead can switch it on')
+  assert.equal((await beat(pm)).status, 200)
+  assert.equal((await beat(pm)).status, 200)
+  assert.equal(total(await countsOf(pm)), 1)
+  // Someone else writing on your profile is not you opening the app.
+  await patch(lead, visitor.id, { short_bio: 'x' })
+  assert.equal(total(await countsOf(lead)), 0)
+})
+
+test('app checks: a return after 30 minutes counts again, also after a restart', async () => {
+  await clearCounts()
+  const t = Date.parse('2026-03-02T18:00:00Z')
+  const seen = (ms) => ({ last_seen_at: new Date(ms).toISOString() })
+  // Nothing remembered: the stored time decides.
+  assert.equal(await visits.noteHeartbeat(seen(t - 10 * MIN), claimsOf(other), t), false, 'a restart is not a check')
+  // Remembered: this server's clock decides, whatever the device stored.
+  assert.equal(await visits.noteHeartbeat(seen(t - 999 * MIN), claimsOf(other), t + 29 * MIN), false)
+  assert.equal(await visits.noteHeartbeat(seen(t), claimsOf(other), t + 59 * MIN), true, '30 minutes after the last one')
+  assert.equal(await visits.noteHeartbeat(seen(t), claimsOf(lead), t), false)
+  assert.equal(await visits.noteHeartbeat(seen(t - 31 * MIN), claimsOf(coach), t), false, 'a team login')
+  assert.equal(await visits.noteHeartbeat({}, claimsOf(visitor), t), false, 'a visiting team')
+  assert.deepEqual(await countsOf(other), { '2026-03-02': 1 })
+  // Two devices opened in the same moment.
+  const both = await Promise.all([0, 1].map((i) => visits.noteHeartbeat(seen(t), claimsOf(other), t + 120 * MIN + i)))
+  assert.deepEqual(both, [true, false])
+  assert.deepEqual(await countsOf(other), { '2026-03-02': 2 })
+})
+
+test("app checks: a day is the team's, in Central time, winter and summer", async () => {
+  assert.equal(visits.dayOf(Date.parse('2026-07-15T04:59:00Z')), '2026-07-14')
+  assert.equal(visits.dayOf(Date.parse('2026-07-15T05:01:00Z')), '2026-07-15')
+  await clearCounts()
+  assert.equal(await visits.noteHeartbeat({}, claimsOf(pm), Date.parse('2026-01-15T05:40:00Z')), true, '11:40 pm')
+  assert.equal(await visits.noteHeartbeat({}, claimsOf(pm), Date.parse('2026-01-15T06:20:00Z')), true, '12:20 am')
+  assert.deepEqual(await countsOf(pm), { '2026-01-14': 1, '2026-01-15': 1 })
+})
+
+test('app checks: both averages, with partial history, and the cleanup after 30 days', async () => {
+  await clearCounts()
+  const noon = (day) => Date.parse(`${day}T17:00:00Z`)
+  const none = await visits.visitReport(noon('2026-03-10'))
+  assert.equal(none.since, null)
+  assert.ok(none.people.length && none.people.every((p) => p.week === 0 && p.month === 0))
+
+  for (const t of [0, 60, 120]) assert.equal(await visits.noteHeartbeat({}, claimsOf(member), noon('2026-03-10') + t * MIN), true)
+  assert.equal(await visits.noteHeartbeat({}, claimsOf(member), noon('2026-03-12')), true)
+  const on = async (day) => {
+    const r = await visits.visitReport(noon(day))
+    return { ...r, me: r.people.find((p) => p.id === member.id) }
+  }
+
+  const early = await on('2026-03-12')
+  assert.equal(early.since, '2026-03-10')
+  assert.deepEqual(early.days, ['2026-03-06', '2026-03-07', '2026-03-08', '2026-03-09', '2026-03-10', '2026-03-11', '2026-03-12'])
+  assert.deepEqual(early.me.counts, [0, 0, 0, 0, 3, 0, 1])
+  assert.deepEqual([early.weekDays, early.monthDays, early.me.week, early.me.month], [3, 3, 4 / 3, 4 / 3])
+  // Our people only, by name, those with no checks at zero.
+  const names = early.people.map((p) => p.name)
+  assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b)))
+  assert.ok(names.includes('Paula PM') && !names.includes('Casey Coach') && !names.includes('Val Visitor'))
+  assert.deepEqual(early.people.find((p) => p.id === pm.id).counts, [0, 0, 0, 0, 0, 0, 0])
+
+  const later = await on('2026-03-20')
+  assert.deepEqual([later.weekDays, later.monthDays, later.me.week, later.me.month], [7, 11, 0, 4 / 11])
+  const full = await on('2026-04-08')
+  assert.deepEqual([full.monthDays, full.me.month], [30, 4 / 30], 'the 30th day still reaches the first')
+  assert.equal((await on('2026-04-09')).me.month, 1 / 30)
+
+  assert.equal(await visits.purgeVisits(noon('2026-04-09')), 0, '30 days old stays')
+  assert.equal(await visits.purgeVisits(noon('2026-04-10')), 1, 'older goes')
+  assert.deepEqual(await countsOf(member), { '2026-03-12': 1 })
+  assert.equal((await on('2026-04-10')).since, '2026-03-10', 'when counting began is not forgotten with it')
+})
+
+test('app checks: only an Admin on our own team gets the report', async () => {
+  const ok = await report(lead)
+  assert.equal(ok.status, 200)
+  assert.equal(ok.body.days.length, 7)
+  assert.ok(ok.body.people.some((p) => p.id === member.id))
+  for (const [why, who] of [['a member', member], ['a Project Manager', pm], ['a Programming Lead', other], ['a team login', coach], ['a visiting team', visitor]]) {
+    const r = await report(who)
+    assert.equal(r.status, 403, why)
+    assert.equal(r.body.people, undefined, why)
+  }
+  assert.equal((await h.api('POST', '/functions/v1/app-visits', { body: {} })).status, 401, 'signed out')
+
+  // Holding the Admin role is not enough for a guest, a team login or a visiting team.
+  const { rows } = await db.pool.query(`select id, data from rows where tbl = 'profiles' and id = any($1)`, [[member.id, coach.id, visitor.id]])
+  await setProfile(member, { function_tags: ['Co-Founder'], authority_tier: 'guest' })
+  await setProfile(coach, { function_tags: ['Co-Founder', 'Team'], team_number: null })
+  await setProfile(visitor, { function_tags: ['Co-Founder'] })
+  for (const [why, who] of [['guest', member], ['team login', coach], ['visiting team', visitor]]) assert.equal((await report(who)).status, 403, why)
+  for (const r of rows) await db.pool.query(`update rows set data = $2 where tbl = 'profiles' and id = $1`, [r.id, r.data])
+})
+
+test('app checks: nobody reaches app_visits directly, even an Admin', async () => {
+  const before = (await db.pool.query(`select id, data from rows where tbl = 'app_visits' order by id`)).rows
+  assert.ok(before.length)
+  const row = { id: `${member.id}:2026-03-12`, user_id: member.id, day: '2026-03-12', count: 99 }
+  for (const who of [lead, pm, member, coach, visitor]) {
+    assert.equal((await h.rest(who.token, 'GET', '/app_visits?select=*')).status, 403)
+    assert.equal((await h.rest(who.token, 'HEAD', '/app_visits?select=*')).status, 403)
+    assert.equal((await h.rest(who.token, 'POST', '/app_visits', { body: row, headers: { Prefer: 'resolution=merge-duplicates' } })).status, 403)
+    assert.equal((await h.rest(who.token, 'PATCH', `/app_visits?user_id=eq.${member.id}`, { body: { count: 99 } })).status, 403)
+    assert.equal((await h.rest(who.token, 'DELETE', `/app_visits?user_id=eq.${member.id}`)).status, 403)
+  }
+  assert.deepEqual((await db.pool.query(`select id, data from rows where tbl = 'app_visits' order by id`)).rows, before)
+})
+
+test('app checks: a counting failure still lets the heartbeat save; a deleted account takes its counts along', async () => {
+  const late = await h.signup('late@example.org')
+  const leaving = await h.signup('leaving@example.org')
+  for (const [who, name] of [[late, 'Lou Late'], [leaving, 'Lee Leaving']]) assert.equal((await selfInsert(who, name)).status, 201)
+
+  // No count can be written.
+  await db.pool.query(`alter table rows add constraint no_app_visits check (tbl <> 'app_visits') not valid`)
+  try {
+    const r = await beat(late)
+    assert.equal(r.status, 200)
+    assert.ok(r.body[0].last_seen_at)
+  } finally {
+    await db.pool.query('alter table rows drop constraint no_app_visits')
+  }
+  assert.ok((await get(late, late.id)).last_seen_at, 'saved')
+  assert.deepEqual(await countsOf(late), {})
+
+  assert.equal((await beat(leaving)).status, 200)
+  assert.equal(total(await countsOf(leaving)), 1)
+  assert.equal((await h.api('POST', '/functions/v1/admin-delete-user', { auth: lead.token, body: { userId: leaving.id } })).status, 200)
+  assert.deepEqual(await countsOf(leaving), {})
 })

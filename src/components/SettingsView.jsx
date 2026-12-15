@@ -11,6 +11,8 @@ import { THEME_CHOICES, useTheme, setThemeChoice } from '../lib/theme'
 import { requestHomeEdit } from '../lib/homeScreen'
 import RoleDescriptionsEditor from './RoleDescriptionsEditor'
 import MessageGroupsEditor from './MessageGroupsEditor'
+import AppVisits from './AppVisits'
+import { isHomeTeamNumber } from '../data/team'
 import { NAV_ITEMS, NAV_FOOT_ITEMS, useNavPositions, hasPlaces, arrange, saveNavOrder, resetNavOrder } from '../lib/navOrder'
 
 export default function SettingsView({ onTabChange }) {
@@ -18,7 +20,10 @@ export default function SettingsView({ onTabChange }) {
   const features = useFeatures()
   // The switches are the whole team's, so leads flip them: ours, not a
   // visiting team's login (the server refuses those too: server/teamDocs.js).
-  const { canEditTeamSettings: canSwitch, canEditRoleDescriptions, canEditMessageGroups } = usePermissions()
+  const { canEditTeamSettings: canSwitch, canEditRoleDescriptions, canEditMessageGroups, canViewAppVisits, myTeamNumber } = usePermissions()
+  // A switch that does nothing for a visiting team isn't shown to one.
+  const visiting = !!myTeamNumber && !isHomeTeamNumber(myTeamNumber)
+  const switches = FEATURES.filter(f => !(f.homeOnly && visiting))
   // Not until the switches have come from the server on this computer: until
   // then they show this device's guess, which may be all off.
   const { loaded: featuresLoaded, error: featuresError, retry: retryFeatures } = useFeaturesStatus()
@@ -44,9 +49,15 @@ export default function SettingsView({ onTabChange }) {
     setNavError('')
     resetNavOrder().catch((e) => setNavError(e?.message || 'Could not reset the menu order. Try again.'))
   }
+  // The switch being saved: it shows as flipped at once, but App checks must
+  // wait for the server, which refuses the numbers while its copy is off.
+  const [savingSwitch, setSavingSwitch] = useState('')
   const flip = (key) => {
     setSwitchError('')
-    setFeature(key, !features[key])?.catch?.((e) => setSwitchError(e?.message || 'Could not save that switch. Try again.'))
+    setSavingSwitch(key)
+    Promise.resolve(setFeature(key, !features[key]))
+      .catch((e) => setSwitchError(e?.message || 'Could not save that switch. Try again.'))
+      .finally(() => setSavingSwitch((k) => (k === key ? '' : k)))
   }
   const { isSupported: pushSupported, isSubscribed: pushSubscribed, permission: pushPermission, subscribe: pushSubscribe, unsubscribe: pushUnsubscribe } = usePushNotifications()
   const { choice: themeChoice } = useTheme()
@@ -212,7 +223,7 @@ export default function SettingsView({ onTabChange }) {
         )}
         {switchError && <p className="text-xs text-red-600 mb-2" role="alert">{switchError}</p>}
         <div className="divide-y divide-gray-100">
-          {FEATURES.map(f => (
+          {switches.map(f => (
             <div key={f.key} className="flex items-center justify-between gap-4 py-2.5">
               <div className="min-w-0">
                 <p className="text-sm font-medium text-gray-700">{f.label}</p>
@@ -354,6 +365,9 @@ export default function SettingsView({ onTabChange }) {
 
       {/* ─── Message groups: Admins only (server/teamDocs.js) ─── */}
       {features.messages && canEditMessageGroups && <MessageGroupsEditor />}
+
+      {/* ─── App checks: our Admins only (server/appVisits.js) ─── */}
+      {features.appVisits && savingSwitch !== 'appVisits' && canViewAppVisits && <AppVisits />}
 
       {/* ─── Change Password ─── */}
       <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 mb-6">

@@ -1,0 +1,148 @@
+// How often each person opens the app ("App checks" in Settings), for Admins.
+//
+// A check is opening the app, or coming back to it, after at least 30 minutes
+// away. The browser sends nothing extra for it: while the app is on screen it
+// already writes last_seen_at on the person's profile every 30 seconds
+// (App.jsx), and rest.js passes each of those heartbeats here. A phone and a
+// computer used at once are one person's heartbeats, so they count once.
+//
+// Kept: one row per person per day in app_visits ({ id, user_id, day, count }),
+// days on the team's calendar (Central time), for 30 days. Nothing about which
+// pages, where or on what device. Counted only while our team's appVisits
+// switch is on (src/lib/features.js), and only for our own team's people, never
+// a shared team login.
+//
+// Who sees it: our Admins (the Co-Founder tag), through reportRefusal and
+// visitReport (functions.js app-visits). rest.js refuses app_visits to
+// everyone, and the rows are never published, so there is no other way in.
+
+import { pool, readTable, lockTable, putRow, transaction } from './db.js'
+import { callerScope, keyOf } from './teamScope.js'
+import { TEAM_ZONE } from '../src/lib/teamTime.js'
+
+export const VISITS_TABLE = 'app_visits'
+export const AWAY_MS = 30 * 60 * 1000
+export const KEEP_DAYS = 30
+const WEEK = 7
+const MONTH = 30
+const DAY = 24 * 60 * 60 * 1000
+// The day counting began, in server_meta: the rows only go back 30 days.
+const SINCE_KEY = 'app_visits_since'
+
+// ---- days --------------------------------------------------------------------
+
+const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: TEAM_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' })
+
+// YYYY-MM-DD in Central time.
+export const dayOf = (ms) => dayFormat.format(new Date(ms))
+// Calendar days, not 24-hour steps: a day is 23 or 25 hours when the clocks change.
+const dayMs = (day) => Date.parse(`${day}T00:00:00Z`)
+const shiftDay = (day, n) => new Date(dayMs(day) + n * DAY).toISOString().slice(0, 10)
+
+// ---- counting ----------------------------------------------------------------
+
+// Each person's latest heartbeat, by this server's clock (a device's may be wrong).
+const lastBeat = new Map()
+
+async function switchedOn() {
+  const rows = await readTable(pool, 'scouting_schedule', new URLSearchParams({ id: 'eq.feature_switches' }))
+  return rows.find((r) => r.id === 'feature_switches')?.data?.appVisits === true
+}
+
+// One heartbeat, saved. old: the person's profile as it was before it.
+// Returns whether it counted as a check. The database is only asked when
+// someone returns after AWAY_MS.
+export async function noteHeartbeat(old, claims, now = Date.now()) {
+  const id = String(claims.sub)
+  // After a restart nothing is remembered: the stored time says how long they
+  // were away. None stored: their first ever.
+  const before = lastBeat.get(id) ?? Date.parse(old?.last_seen_at ?? '')
+  // Remembered before anything is awaited, so two devices at once count once.
+  lastBeat.set(id, now)
+  if (!Number.isNaN(before) && now - before < AWAY_MS) return false
+
+  if (!(await switchedOn())) return false
+  const scope = await callerScope(claims)
+  if (!scope || scope.team !== null || scope.teamLogin) return false
+
+  const day = dayOf(now)
+  await transaction(async (db) => {
+    await lockTable(db, VISITS_TABLE)
+    // The first count, or the first since the old ones all expired: counting begins today.
+    const kept = await db.query(`select 1 from rows where tbl = $1 and data->>'day' >= $2 limit 1`, [VISITS_TABLE, shiftDay(day, -KEEP_DAYS)])
+    if (!kept.rowCount) {
+      await db.query('insert into server_meta (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value', [SINCE_KEY, day])
+    }
+    const rowId = `${id}:${day}`
+    const { rows } = await db.query('select data from rows where tbl = $1 and id = $2', [VISITS_TABLE, rowId])
+    await putRow(db, VISITS_TABLE, { id: rowId, user_id: id, day, count: (rows[0]?.data.count ?? 0) + 1 })
+  })
+  return true
+}
+
+// ---- the report --------------------------------------------------------------
+
+// Why this caller may not see the report, or null. Same rule as
+// canViewAppVisits in src/hooks/usePermissions.js, plus the switch.
+export async function reportRefusal(claims) {
+  const scope = await callerScope(claims)
+  if (!scope?.homeCoFounder || scope.guest) return 'Only an Admin can see the app checks'
+  return (await switchedOn()) ? null : 'App check counts are switched off'
+}
+
+// {
+//   since: the day counting began, or null when nothing is counted yet,
+//   days: the last 7 days, oldest first,
+//   weekDays, monthDays: how many days each average divides by,
+//   people: [{ id, name, counts (one per day above), week, month }], by name
+// }
+// Made from our team's profiles as they are now: someone with no checks is
+// there with zeros, and a new name keeps its counts.
+export async function visitReport(now = Date.now()) {
+  const today = dayOf(now)
+  const rows = await readTable(pool, VISITS_TABLE)
+  const meta = await pool.query('select value from server_meta where key = $1', [SINCE_KEY])
+  const since = rows.length ? [...rows.map((r) => r.day), ...meta.rows.map((r) => r.value)].sort()[0] : null
+  const age = since ? Math.round((dayMs(today) - dayMs(since)) / DAY) + 1 : 0
+  const weekDays = Math.min(WEEK, age)
+  const monthDays = Math.min(MONTH, age)
+
+  const lastDays = (n) => Array.from({ length: n }, (_, i) => shiftDay(today, i - n + 1))
+  const days = lastDays(WEEK)
+  const month = lastDays(MONTH)
+  const counts = new Map(rows.map((r) => [r.id, r.count]))
+  const average = (id, over, by) => (by ? over.reduce((sum, d) => sum + (counts.get(`${id}:${d}`) ?? 0), 0) / by : 0)
+
+  const isTeamLogin = (p) => (Array.isArray(p.function_tags) && p.function_tags.includes('Team')) || /^team\d+@teams\.radical$/i.test(p.email || '')
+  const people = (await readTable(pool, 'profiles'))
+    .filter((p) => keyOf(p.team_number) === null && !isTeamLogin(p))
+    .map((p) => ({
+      id: p.id,
+      name: String(p.display_name ?? '').trim() || 'No name yet',
+      counts: days.map((d) => counts.get(`${p.id}:${d}`) ?? 0),
+      week: average(p.id, days, weekDays),
+      month: average(p.id, month, monthDays),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+  return { since, days, weekDays, monthDays, people }
+}
+
+// ---- cleaning up -------------------------------------------------------------
+
+// A deleted account's counts go with it (functions.js).
+export async function forgetVisits(userId) {
+  lastBeat.delete(String(userId))
+  await transaction(async (db) => {
+    await lockTable(db, VISITS_TABLE)
+    await db.query(`delete from rows where tbl = $1 and data->>'user_id' = $2`, [VISITS_TABLE, String(userId)])
+  })
+}
+
+// Counts older than KEEP_DAYS go (index.js runs it daily). Returns how many.
+export async function purgeVisits(now = Date.now()) {
+  return transaction(async (db) => {
+    await lockTable(db, VISITS_TABLE)
+    const r = await db.query(`delete from rows where tbl = $1 and data->>'day' < $2`, [VISITS_TABLE, shiftDay(dayOf(now), -KEEP_DAYS)])
+    return r.rowCount
+  })
+}
