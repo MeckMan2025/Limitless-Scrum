@@ -273,6 +273,37 @@ test("invitations give what they say: the CLI's and User Management's Member are
   assert.deepEqual(guest.function_tags, ['Guest'])
 })
 
+// Positions the team's Admins protected (orgPositions.js protectedRefusal).
+test('protected positions: the same rule on invitations; deleting one and signing up from one still work', async () => {
+  const biz = await h.signup('cobiz@example.org', 'Co-Business Lead')
+  assert.equal((await h.rest(biz.token, 'POST', '/profiles', { body: { id: biz.id, display_name: 'Cobi Colead' } })).status, 201)
+  const protect = (change) => h.rest(lead.token, 'POST', '/scouting_schedule', {
+    body: { id: 'org_chart', data: { protected: change } }, headers: { Prefer: 'resolution=merge-duplicates, return=representation' },
+  })
+  const invite = (who, email, role) => invites(who, 'POST', '', { body: { email, role } })
+  const edit = async (who, email, body) => invites(who, 'PATCH', `?id=eq.${await inviteId(email)}`, { body })
+  assert.equal((await protect({ 'Safety Captain': true })).status, 201)
+
+  const no = await invite(biz, 'sc0@example.org', 'CAD,Safety Captain')
+  assert.equal(no.status, 403)
+  assert.match(no.body.message, /Safety Captain is a protected position/)
+  assert.equal((await invite(pm, 'sc1@example.org', 'CAD,Safety Captain')).status, 201, 'a Project Manager is above it')
+  assert.equal((await invite(lead, 'sc2@example.org', 'Safety Captain')).status, 201, 'an Admin always')
+  assert.equal((await invite(biz, 'sc3@example.org', 'CAD')).status, 201)
+
+  assert.equal((await edit(biz, 'sc3@example.org', { role: 'CAD,Safety Captain' })).status, 403, 'giving')
+  assert.equal((await edit(biz, 'sc1@example.org', { role: 'CAD' })).status, 403, 'removing')
+  assert.equal((await edit(biz, 'sc1@example.org', { email: 'friend@example.org' })).status, 403, 'handing it to someone else')
+  assert.equal((await edit(biz, 'sc1@example.org', { role: 'CAD,Safety Captain,Finance' })).status, 200, 'the others, leaving it there')
+  assert.equal((await edit(pm, 'sc3@example.org', { role: 'CAD,Safety Captain' })).status, 200)
+
+  assert.equal((await invites(biz, 'DELETE', `?id=eq.${await inviteId('sc2@example.org')}`)).status, 200, 'deleting is as before')
+  const j = await joins('sc1@example.org', 'Sam Captain')
+  assert.deepEqual(j.profile.function_tags, ['CAD', 'Safety Captain', 'Finance'], 'sign-up gets what the invitation holds')
+  assert.equal((await protect({ 'Safety Captain': null })).status, 201)
+  assert.equal((await edit(biz, 'sc3@example.org', { role: 'CAD' })).status, 200, 'no longer protected')
+})
+
 test('the first account, invited from the CLI as Co-Founder, is a full account admin', async () => {
   const first = await profileOf(lead)
   assert.deepEqual(first.function_tags, ['Co-Founder'])

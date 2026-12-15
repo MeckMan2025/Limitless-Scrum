@@ -10,7 +10,7 @@ import { mergePatch, diffPatch } from '../src/lib/mergePatch.js'
 import { buildGroups, nameTaken, savePatch, removePatch, resetPatch } from '../src/lib/messageGroupRules.js'
 import { peopleNeedReload } from '../src/lib/messagePeople.js'
 import { PICKER_ROLES } from '../src/data/orgRoles.js'
-import { addPositionPatch, groupPatch, removeGroupPatch, orderPatch } from '../src/lib/orgChartRules.js'
+import { addPositionPatch, groupPatch, removeGroupPatch, orderPatch, protectPatch } from '../src/lib/orgChartRules.js'
 
 let captain, h, lead, pm, member, visitor, finance, cad, mfg, guest, cf2
 const ON = ['home', 'calendar', 'attendance', 'onlineNow']
@@ -605,6 +605,36 @@ test('the Org Chart: edits merge; null takes one thing away, or the order', asyn
   assert.equal(now.order, undefined)
   assert.deepEqual(now.placed, { 'Travel Lead': gid(1) })
   assert.ok(now.positions['Travel Lead'], 'the rest stays')
+})
+
+test('protected positions: only an Admin of that team sets them; each team has its own list', async () => {
+  const marks = async (who, id) => (await h.rest(who.token, 'GET', `/scouting_schedule?id=eq.${encodeURIComponent(id)}&select=data`)).body[0]?.data.protected
+  const before = await read(ORG)
+  assert.equal((await save(lead, protectPatch('Safety Captain', true), ORG)).status, 201)
+  assert.equal((await save(cf2, protectPatch('Travel Lead', true), ORG)).status, 201)
+  assert.deepEqual(await read(ORG), { ...before, protected: { 'Safety Captain': true, 'Travel Lead': true } })
+  for (const [who, name] of [[pm, 'a Project Manager'], [captain, 'a Team Lead'], [member, 'a member'], [guest, 'a guest'], [visitor, "another team's lead"]]) {
+    assert.equal((await save(who, protectPatch('Safety Captain', false), ORG)).status, 403, name)
+    assert.equal((await h.rest(who.token, 'PATCH', `/scouting_schedule?id=eq.${ORG}`, { body: { data: protectPatch('CAD', true) } })).status, 403, `${name}: PATCH`)
+  }
+  // The visiting team's Admin, made in the test above.
+  const r = await h.api('POST', '/auth/v1/token?grant_type=password', { body: { email: 'vadmin@example.org', password: 'test-password-1' } })
+  assert.equal(r.status, 200)
+  const theirs = { token: r.body.access_token }
+  assert.equal((await save(theirs, protectPatch('CAD', true), `${ORG}@1234`)).status, 201)
+  assert.equal((await save(theirs, protectPatch('CAD', true), ORG)).status, 403, 'not ours')
+  assert.equal((await save(lead, protectPatch('CAD', false), `${ORG}@1234`)).status, 403, 'nor we theirs')
+  assert.deepEqual(await marks(theirs, `${ORG}@1234`), { CAD: true })
+  assert.deepEqual(await marks(member, ORG), { 'Safety Captain': true, 'Travel Lead': true })
+
+  for (const bad of [
+    { protected: null }, { protected: ['CAD'] }, { protected: true }, { protected: { CAD: false } }, { protected: { CAD: 'yes' } }, { protected: { CAD: { by: 'me' } } },
+    { protected: { Guest: true } }, { protected: { Team: true } }, { protected: { FullAccess: true } }, { protected: { Admin: true } }, { protected: { cook: true } }, { protected: { 'Food, Drinks': true } },
+  ]) assert.equal((await save(lead, bad, ORG)).status, 400, JSON.stringify(bad))
+  assert.deepEqual(await marks(member, ORG), { 'Safety Captain': true, 'Travel Lead': true }, 'nothing bad stored')
+
+  assert.equal((await save(lead, { protected: { 'Safety Captain': null, 'Travel Lead': null } }, ORG)).status, 201)
+  assert.deepEqual(await marks(member, ORG), {})
 })
 
 test('the Org Chart: only sensible names, colors, places and sizes, one level deep', async () => {

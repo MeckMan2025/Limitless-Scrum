@@ -14,7 +14,8 @@ import { getSideStyle } from '../utils/sideColors'
 import { PICKER_ROLES, ROLE_PICKER_GROUPS, roleLabel } from '../data/orgRoles'
 import { roleDesc, roleGuide, useRoleDescriptions } from '../lib/roleDescriptions'
 import { useOrgChart } from '../lib/orgChart'
-import { ownPositions, ownPickerGroups } from '../lib/orgChartRules'
+import { ownPositions, ownPickerGroups, protectedTags } from '../lib/orgChartRules'
+import { mayChangeProtected, protectedMessage } from '../lib/protectedPositions'
 import { SENIOR_TAGS } from '../hooks/usePermissions'
 import { channelName } from '../lib/realtimeChannel'
 
@@ -80,8 +81,13 @@ function UserManagement({ onViewProfile }) {
   const { saved: orgChart } = useOrgChart()
   const allRoles = [...PICKER_ROLES, ...ownPositions(orgChart).map(p => p.tag)]
   const roleGroups = [...ROLE_PICKER_GROUPS, ...ownPickerGroups(orgChart)]
-  const { user, username } = useUser()
-  const { canManageUsers, canAdminAccounts, canChangeRoles, canRequestRoles, hasLeadTag, canManageOwnTeam, myTeamNumber, isSeniorLead } = usePermissions()
+  const { user, username, role: accountRole, functionTags } = useUser()
+  const { canManageUsers, canAdminAccounts, canChangeRoles, canRequestRoles, hasLeadTag, canManageOwnTeam, isSisterCoach, myTeamNumber, isSeniorLead } = usePermissions()
+  // Positions the team's Admins protected that this person may not give
+  // (server/orgPositions.js). A visiting team's main account runs its own
+  // roster without this limit.
+  const protectedList = protectedTags(orgChart)
+  const protectedFromMe = (r) => !isSisterCoach && protectedList.includes(r) && !mayChangeProtected({ tags: functionTags, fullLead: accountRole === 'lead' }, r)
   const SCOPE = teamScope(myTeamNumber)
   const [whitelistedEmails, setWhitelistedEmails] = useState([])
   const [registeredMembers, setRegisteredMembers] = useState([])
@@ -987,6 +993,14 @@ function UserManagement({ onViewProfile }) {
     }
   }
 
+  // Greyed out in Add Member, with the reason. A protected position that an
+  // invitation already filled in can still be taken off.
+  const addRoleLocked = (role) => {
+    if (protectedFromMe(role)) return addRoles.includes(role) ? '' : protectedMessage([role])
+    return SENIOR_TAGS.includes(role) && !isSeniorLead ? 'Only an Admin, Mentor, Coach or Team Lead can give this role' : ''
+  }
+  const addRolesRefused = addRoles.filter(protectedFromMe)
+
   const toggleAddRole = (role) => {
     setAddRoles(prev => prev.includes(role) ? prev.filter(r => r !== role) : [...prev, role])
   }
@@ -997,6 +1011,7 @@ function UserManagement({ onViewProfile }) {
     setAddError(''); setAddSuccess('')
     if (!addEmail.trim() || !addName.trim()) { setAddError('Email and name are required'); return }
     if (addPassword.length < 6) { setAddError('Password must be at least 6 characters'); return }
+    if (addRolesRefused.length) return // the form says why
     setAddSubmitting(true)
     try {
       const headers = await getAuthHeaders()
@@ -1039,22 +1054,35 @@ function UserManagement({ onViewProfile }) {
       if (addRoles.length > 0) { patch.function_tags = addRoles; patch.authority_tier = tier }
       if (canManageOwnTeam && myTeamNumber) patch.team_number = String(myTeamNumber)
       // Best effort: the account exists either way, and a missing address on
-      // the profile is cosmetic. It must not undo a successful creation.
-      await fetch(`${supabaseUrl}/rest/v1/profiles?id=eq.${data.userId}`, {
-        method: 'PATCH',
-        headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-        body: JSON.stringify(patch),
-      }).catch(err => console.error('Could not set profile email/team:', err))
+      // the profile is cosmetic. It must not undo a successful creation. Roles
+      // that didn't save are not cosmetic, so the form says so below.
+      let patchError = ''
+      try {
+        const patchRes = await fetch(`${supabaseUrl}/rest/v1/profiles?id=eq.${data.userId}`, {
+          method: 'PATCH',
+          headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+          body: JSON.stringify(patch),
+        })
+        if (!patchRes.ok) {
+          const why = await patchRes.json().then(b => b?.message, () => '')
+          patchError = why || `the server said ${patchRes.status}`
+        }
+      } catch (err) { patchError = err.message || 'could not reach the server' }
+      if (patchError) console.error('Could not set profile email/team/roles:', patchError)
+      const rolesFailed = !!patchError && addRoles.length > 0
+      // Without them, they have what the new account started with.
+      const savedRoles = rolesFailed ? accountRoles(tier === 'guest' ? 'guest' : 'member').tags : addRoles
       setRegisteredMembers(prev => [{
         id: data.userId,
         display_name: addName.trim(),
         team_number: canManageOwnTeam && myTeamNumber ? String(myTeamNumber) : null,
-        function_tags: addRoles,
+        function_tags: savedRoles,
         authority_tier: tier,
         avatar_url: '',
         created_at: new Date().toISOString(),
       }, ...prev])
       setAddSuccess(`Added ${addName.trim()}. Tell them their temporary password to log in.`)
+      if (rolesFailed) setAddError(`${addName.trim()}'s account was made, but their roles weren't saved: ${patchError}. Open their profile to give them roles.`)
       setAddEmail(''); setAddName(''); setAddPassword(''); setAddRoles([]); setAddTier('teammate')
     } catch (err) {
       setAddError(err.message)
@@ -1467,8 +1495,8 @@ function UserManagement({ onViewProfile }) {
                                     key={role}
                                     type="button"
                                     onClick={() => toggleAddRole(role)}
-                                    disabled={SENIOR_TAGS.includes(role) && !isSeniorLead}
-                                    title={SENIOR_TAGS.includes(role) && !isSeniorLead ? 'Only an Admin, Mentor, Coach or Team Lead can give this role' : undefined}
+                                    disabled={!!addRoleLocked(role)}
+                                    title={addRoleLocked(role) || undefined}
                                     className={`text-xs px-2.5 py-1 rounded-full font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${addRoles.includes(role) ? getTagColor(role) : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}
                                   >
                                     {roleLabel(role)}
@@ -1478,11 +1506,20 @@ function UserManagement({ onViewProfile }) {
                             </div>
                           ))}
                         </div>
+                        {/* In words too: a phone never shows a title. */}
+                        {allRoles.some(protectedFromMe) && (
+                          <p className="text-xs text-gray-600 mt-2">Protected positions are greyed out: only Admins, people who hold the position and people above it can give it.</p>
+                        )}
                       </div>
-                      {addError && <p className="text-sm text-red-500">{addError}</p>}
+                      {addRolesRefused.length > 0 && (
+                        <p className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-800" role="alert">
+                          {protectedMessage(addRolesRefused)}. Tap {addRolesRefused.map(roleLabel).join(', ')} above to take {addRolesRefused.length === 1 ? 'it' : 'them'} off and make the account without {addRolesRefused.length === 1 ? 'it' : 'them'}, or ask someone who can give {addRolesRefused.length === 1 ? 'it' : 'them'} to make the account.
+                        </p>
+                      )}
+                      {addError &&<p className="text-sm text-red-500">{addError}</p>}
                       <div className="flex gap-2">
                         <button type="button" onClick={() => { setShowAddMember(false); setAddError(''); setAddEmail(''); setAddName(''); setAddPassword(''); setAddRoles([]) }} className="flex-1 px-3 py-2 text-sm border rounded-lg hover:bg-gray-50">Cancel</button>
-                        <button type="submit" disabled={addSubmitting} className="flex-1 px-3 py-2 text-sm bg-brand-yellow hover:bg-brand-yellow-dark disabled:opacity-50 rounded-lg font-medium text-gray-700">{addSubmitting ? 'Adding...' : 'Add Member'}</button>
+                        <button type="submit" disabled={addSubmitting || addRolesRefused.length > 0} className="flex-1 px-3 py-2 text-sm bg-brand-yellow hover:bg-brand-yellow-dark disabled:opacity-50 rounded-lg font-medium text-gray-700">{addSubmitting ? 'Adding...' : 'Add Member'}</button>
                       </div>
                     </form>
                   )}

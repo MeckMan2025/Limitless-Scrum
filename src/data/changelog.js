@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.20',
+    date: '2026-12-15',
+    items: [
+      "🔒 Admins can now mark a position as protected in Settings › Role descriptions, or in Settings › Org chart for positions your team added. Only Admins, people who hold that position and people above it can then give it or take it away.",
+    ],
+  },
+  {
     version: '1.8.19',
     date: '2026-12-15',
     items: [

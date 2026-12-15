@@ -12,7 +12,7 @@ import { publish } from './realtime.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 import { accountRoles } from '../src/lib/inviteRoles.js'
 import { newUnknownRoles, unknownMessage } from '../src/lib/roleCatalog.js'
-import { teamPositions } from './orgPositions.js'
+import { teamPositions, protectedRefusal } from './orgPositions.js'
 import { handlePlanAction, isApproverAccountOrEmail } from './planRules.js'
 import { handleNotify } from './notify.js'
 import { fireDue } from './scheduled.js'
@@ -43,7 +43,9 @@ async function profileOf(id) {
   return rows.find((r) => String(r.id) === String(id)) || null
 }
 
-// null: not allowed to use the account tools at all.
+// null: not allowed to use the account tools at all. tags and fullLead are the
+// caller's positions and old full-lead flag as stored, which decide the
+// protected positions they may give (orgPositions.js protectedRefusal).
 export async function authorizeAdmin(caller) {
   const profile = await profileOf(caller.sub)
   const tags = profile?.function_tags || []
@@ -51,11 +53,11 @@ export async function authorizeAdmin(caller) {
   const legacyLead = profile?.role === 'lead'
   const isLead = onHome && (legacyLead || tags.some((t) => ADMIN_TAGS.includes(t)))
   const isSenior = onHome && (legacyLead || tags.some((t) => SENIOR_TAGS.includes(t)))
-  if (isLead) return { id: caller.sub, isLead, isSenior, team: null }
+  if (isLead) return { id: caller.sub, isLead, isSenior, team: null, tags, fullLead: legacyLead }
 
   const controlled = (await readTable(pool, 'team_accounts')).filter((r) => String(r.user_id) === String(caller.sub))
   const team = controlled[0]?.full_access ? teamKey(controlled[0].team_number) : null
-  if (team) return { id: caller.sub, isLead: false, isSenior: false, team }
+  if (team) return { id: caller.sub, isLead: false, isSenior: false, team, tags, fullLead: legacyLead }
   return null
 }
 
@@ -99,13 +101,15 @@ async function adminCreateUser(who, body) {
   const senior = String(role ?? '').split(',').map((r) => r.trim())
     .filter((r) => r === 'lead' || SENIOR_TAGS.includes(r))
   if (senior.length && !who.isSenior) return fail(403, `Only a mentor, coach or co-founder can give ${senior.join(', ')}`)
+  // The roles and access a sign-up from that invitation would get
+  // (inviteRoles.js accountRoles): "Programming" gives the Programming role.
+  const given = accountRoles(role)
+  const refused = await protectedRefusal(who, { team: who.team, tags: [] }, { team: who.team, tags: given.tags })
+  if (refused) return fail(403, refused)
   const addr = String(email).toLowerCase().trim()
   if (await findUserByEmail(addr)) return fail(400, 'A user with this email address has already been registered')
   // A plan approver's address is theirs to sign up with (planRules.js), never an account made for it.
   if (await isApproverAccountOrEmail({ email: addr })) return fail(403, "That address belongs to a plan approver; it can't be given to an account here")
-  // The roles and access a sign-up from that invitation would get
-  // (inviteRoles.js accountRoles): "Programming" gives the Programming role.
-  const given = accountRoles(role)
   const user = await createUser(addr, password)
   await saveProfile({
     id: user.id,

@@ -3,6 +3,10 @@ import { BookOpen } from 'lucide-react'
 import { ROLE_DESC, roleLabel } from '../data/orgRoles'
 import { ROLE_GUIDE } from '../data/roleGuide'
 import { useRoleDescriptions } from '../lib/roleDescriptions'
+import { useOrgChart } from '../lib/orgChart'
+import { isBuiltInPosition, protectedTags, protectPatch } from '../lib/orgChartRules'
+import { PROTECT_HELP, protectedMessage } from '../lib/protectedPositions'
+import { usePermissions } from '../hooks/usePermissions'
 import { useToast } from './ToastProvider'
 
 // Settings › Role descriptions: a team's own wording for its roles, shown on
@@ -12,6 +16,10 @@ import { useToast } from './ToastProvider'
 // default, uses the default. Reset puts a role back entirely.
 // Each team has its own copy (src/lib/roleDescriptions.js), changed by its
 // leads and admins (server/teamDocs.js).
+//
+// Admins also protect a position here (src/lib/protectedPositions.js). That is
+// saved on its own, as soon as it is ticked, with the Org Chart, which only
+// Admins write; Save and Reset don't touch it.
 
 const MAX = 600
 const guideOf = Object.fromEntries(ROLE_GUIDE.flatMap(g => g.roles.map(r => [r.name, r])))
@@ -29,6 +37,43 @@ const defaultsOf = (role) => ({
 const tidy = (f) => ({
   desc: f.desc.trim(), summary: f.summary.trim(), objectives: toList(f.objectives), sources: toList(f.sources),
 })
+
+// The checkbox for Admins; for other leads, a line if the position is
+// protected.
+function Protection({ role }) {
+  const { saved, loaded, error, retry, save } = useOrgChart()
+  const { canEditOrgChart } = usePermissions()
+  const { addToast } = useToast()
+  const [busy, setBusy] = useState(false)
+  const on = protectedTags(saved).includes(role)
+
+  if (!canEditOrgChart) return on ? <p className="text-xs text-gray-600 mb-3">{protectedMessage([role])}.</p> : null
+
+  const onChange = async (e) => {
+    const protect = e.target.checked
+    setBusy(true)
+    try {
+      await save(protectPatch(role, protect))
+      addToast(`${roleLabel(role)} is ${protect ? 'now' : 'no longer'} protected`, 'success')
+    } catch (err) { addToast(err?.message || "Couldn't save that. Try again.", 'error') }
+    setBusy(false)
+  }
+  return (
+    <div className="mb-3">
+      <label className="inline-flex items-center gap-2 text-sm font-semibold text-gray-700">
+        <input type="checkbox" checked={on} onChange={onChange} disabled={!loaded || busy} aria-describedby="role-protect-help" className="h-4 w-4 accent-brand-blue-dark" />
+        Protected position
+      </label>
+      <p id="role-protect-help" className="text-xs text-gray-600 mt-1">{PROTECT_HELP}</p>
+      {error && (
+        <p className="text-xs text-red-700 mt-1" role="alert">
+          Couldn't load which positions are protected: {error}{' '}
+          <button type="button" onClick={() => retry()} className="font-semibold underline">Retry</button>
+        </p>
+      )}
+    </div>
+  )
+}
 
 export default function RoleDescriptionsEditor() {
   const { overrides, save, reset } = useRoleDescriptions()
@@ -90,6 +135,8 @@ export default function RoleDescriptionsEditor() {
       <select id="role-desc-role" value={role} onChange={pickRole} disabled={busy} className={`${field} mb-3`}>
         {ROLES.map(r => <option key={r} value={r}>{roleLabel(r)}{overrides[r] ? ' (edited)' : ''}</option>)}
       </select>
+      {/* Not for the guide's entries that aren't positions (Financial, Scrummers). */}
+      {isBuiltInPosition(role) && <Protection role={role} />}
 
       <div className="space-y-3">
         <div>

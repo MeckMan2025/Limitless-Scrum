@@ -20,7 +20,8 @@
 // 4. Some documents' contents are checked before they are merged (CHECKS):
 //    the role descriptions (Settings › Role descriptions) are text only, the
 //    message groups (Settings › Message groups) names, positions and people,
-//    and the Org Chart (Settings › Org chart) positions, groups and places.
+//    and the Org Chart (Settings › Org chart) positions, groups, places and
+//    which positions are protected.
 
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { publish } from './realtime.js'
@@ -30,7 +31,7 @@ import { mergePatch } from '../src/lib/mergePatch.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 // The lead roles, the same list the app uses (usePermissions), Team Lead included.
 import { LEAD_TAGS } from '../src/lib/leadTags.js'
-import { positionNameRefusal, isPositionKey, isGroupId, isOwnGroupId, BUILT_IN_PARENTS, GROUP_COLORS } from '../src/lib/orgChartRules.js'
+import { positionNameRefusal, isPositionKey, canProtect, isGroupId, isOwnGroupId, BUILT_IN_PARENTS, GROUP_COLORS } from '../src/lib/orgChartRules.js'
 import { callerScope, docTeam } from './teamScope.js'
 
 const TABLE = 'scouting_schedule'
@@ -126,8 +127,8 @@ function checkMessageGroups(data) {
 }
 
 // The Org Chart (src/lib/orgChartRules.js, which says what each part holds):
-// { positions, groups, placed, order }. null takes one entry away, or all of
-// order (back to the usual order). A position's name is checked here and again
+// { positions, groups, placed, order, protected }. null takes one entry away,
+// or all of order (back to the usual order). A position's name is checked here and again
 // whenever it is given to someone (orgPositions.js).
 const MAX_OWN_POSITIONS = 60, MAX_OWN_GROUPS = 30, MAX_ORG_GROUP_NAME = 40, MAX_ORDER = 999
 const ORG_CHART = {
@@ -151,6 +152,8 @@ const ORG_CHART = {
   placed: (tag, id) => (isPositionKey(tag) && isGroupId(id) ? null : 'Only a position that is not a leadership role can be moved, and only to a group'),
   order: (key, n) => ((isGroupId(key) || isPositionKey(key)) && Number.isInteger(n) && n >= 0 && n <= MAX_ORDER
     ? null : 'A place in the order is a group or position and a whole number'),
+  // Here and not in role_descriptions, which every lead can write.
+  protected: (tag, on) => (canProtect(tag) && on === true ? null : 'Only a position can be protected, and it is protected or it is not'),
 }
 function checkOrgChart(data) {
   for (const [field, entries] of Object.entries(data)) {

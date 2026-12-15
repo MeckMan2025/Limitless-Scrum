@@ -8,7 +8,9 @@ import { newUnknownTags, newUnknownRoles } from '../lib/roleCatalog.js'
 import {
   buildChart, flatGroups, hasOrder, ownPositions, ownPickerGroups, positionNameRefusal, tidyName,
   addPositionPatch, describePatch, removePositionPatch, movePatch, groupPatch, removeGroupPatch, orderPatch, resetOrderPatch,
+  canProtect, isBuiltInPosition, protectedTags, protectPatch,
 } from '../lib/orgChartRules.js'
+import { positionsAbove, mayChangeProtected, protectedChanges, protectedMessage } from '../lib/protectedPositions.js'
 
 test('Manufacturing sits under Technical, and only there', () => {
   const homes = DEPARTMENTS.filter(d => d.roles.some(r => r.tag === 'Manufacturing')).map(d => d.label)
@@ -140,6 +142,77 @@ test("a position's name: what is allowed, and what is reserved", () => {
     for (const name of [tag, roleLabel(tag), tag.toUpperCase()]) assert.ok(positionNameRefusal(name), name)
   }
   assert.equal(tidyName('  Team   Cook '), 'Team Cook')
+})
+
+// ---- protected positions (src/lib/protectedPositions.js) ----------------------
+
+test('protected positions: who is above whom', () => {
+  const TEAM = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager', 'Co-Project Manager']
+  const BUSINESS = ['Business Lead', 'Co-Business Lead', 'Presentation Lead']
+  const TECHNICAL = ['Technical Lead', 'Co-Technical Lead']
+  const SOFTWARE = ['Programming Lead', 'Co-Programming Lead']
+  const order = {
+    'Co-Founder': [],
+    'Mentor': ['Co-Founder'],
+    'Coach': ['Co-Founder'],
+    'Team Lead': TEAM.slice(0, 3),
+    'Project Manager': TEAM.slice(0, 4),
+    'Co-Project Manager': TEAM.slice(0, 5),
+    'Business Lead': TEAM,
+    'Technical Lead': TEAM,
+    'Programming Lead': TEAM,
+    'Co-Business Lead': [...TEAM, 'Business Lead'],
+    'Co-Technical Lead': [...TEAM, 'Technical Lead'],
+    'Co-Programming Lead': [...TEAM, 'Programming Lead'],
+    'Presentation Lead': [...TEAM, 'Business Lead'],
+    'Co-Presentation Lead': [...TEAM, ...BUSINESS],
+    'Presentation Member': [...TEAM, ...BUSINESS],
+  }
+  for (const t of ['Communications', 'Finance', 'Outreach', 'Media']) order[t] = [...TEAM, ...BUSINESS]
+  for (const t of ['Assembly/Building', 'Wiring', 'CAD', 'Manufacturing', 'Pit Crew']) order[t] = [...TEAM, ...TECHNICAL]
+  for (const t of ['Programming', 'Scouting']) order[t] = [...TEAM, ...SOFTWARE]
+  for (const t of ['Driver', 'Operator', 'Drive Coach', 'Human Player', 'Technician', 'Safety Captain']) order[t] = TEAM
+  assert.deepEqual(Object.keys(order).sort(), PICKER_ROLES.filter(t => t !== 'Guest').sort(), 'every position is covered')
+  order['Travel Lead'] = TEAM // one a team added
+
+  for (const [tag, above] of Object.entries(order)) {
+    assert.deepEqual([...positionsAbove(tag)].sort(), [...above].sort(), tag)
+    // Admins always, holders, and those above; nobody else.
+    for (const holder of Object.keys(order)) {
+      assert.equal(mayChangeProtected({ tags: [holder], fullLead: false }, tag), holder === tag || above.includes(holder), `${holder} on ${tag}`)
+    }
+    assert.equal(mayChangeProtected({ tags: [], fullLead: false }, tag), false)
+    assert.equal(mayChangeProtected({ tags: [], fullLead: true }, tag), tag === 'Mentor' || above.includes('Mentor'), `the old full-lead flag on ${tag}`)
+  }
+})
+
+test('protected positions: which ones a change gives or takes away', () => {
+  const list = ['CAD', 'Safety Captain']
+  assert.deepEqual(protectedChanges(list, ['CAD'], ['CAD', 'Finance']), [])
+  assert.deepEqual(protectedChanges(list, ['CAD', 'Finance'], ['Guest']), ['CAD'])
+  assert.deepEqual(protectedChanges(list, ['CAD'], ['Safety Captain']), ['CAD', 'Safety Captain'])
+  assert.match(protectedMessage(['Wiring']), /^Electrical is a protected position/)
+  assert.match(protectedMessage(list), /^CAD, Safety Captain are protected positions/)
+})
+
+test('protected positions: what can be protected, and reading and saving the marks', () => {
+  for (const ok of ['CAD', 'Co-Founder', 'Co-Presentation Lead', 'Safety Captain', 'Travel Lead']) assert.equal(canProtect(ok), true, ok)
+  for (const bad of ['Guest', 'Team', 'FullAccess', 'Admin', 'travel', 'Food, Drinks', '', null]) assert.equal(canProtect(bad), false, String(bad))
+  for (const guideOnly of ['Financial', 'Scrummers', 'Guest']) assert.equal(isBuiltInPosition(guideOnly), false, guideOnly)
+
+  for (const nothing of [{}, undefined, null, [], { protected: null }, { protected: ['CAD'] }]) assert.deepEqual(protectedTags(nothing), [])
+  assert.deepEqual(protectedTags({ protected: { CAD: true, Wiring: 'yes', Guest: true, FullAccess: true, 'Travel Lead': true } }), ['CAD'], 'a position that is gone counts for nothing')
+
+  let saved = apply(addPositionPatch('Travel Lead', { desc: '', group: 'software', protect: true }), protectPatch('CAD', true))
+  assert.deepEqual(protectedTags(saved).sort(), ['CAD', 'Travel Lead'])
+  saved = mergePatch(saved, describePatch('Travel Lead', 'Buses.'))
+  assert.ok(protectedTags(saved).includes('Travel Lead'), 'a new description leaves it protected')
+  assert.deepEqual(protectedTags(mergePatch(saved, describePatch('Travel Lead', 'Buses.', false))), ['CAD'])
+  // Deleting it clears the mark; so does adding one again under its name.
+  saved = mergePatch(saved, removePositionPatch('Travel Lead'))
+  assert.deepEqual(saved.protected, { CAD: true })
+  assert.deepEqual(mergePatch({ protected: { Cook: true } }, addPositionPatch('Cook', { desc: '', group: 'software', protect: false })).protected, {})
+  assert.deepEqual(mergePatch(saved, protectPatch('CAD', false)).protected, {})
 })
 
 test('unknown roles: extra positions count only when they are given', () => {

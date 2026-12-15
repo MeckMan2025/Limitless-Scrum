@@ -16,7 +16,8 @@ import { getSideStyle, getSideLabel, getSides, SIDE_HEX, SIDE_LABEL } from '../u
 import { presencePct } from '../lib/attendanceTiming'
 import { PICKER_ROLES, roleLabel } from '../data/orgRoles'
 import { useOrgChart } from '../lib/orgChart'
-import { ownPositions } from '../lib/orgChartRules'
+import { ownPositions, protectedTags } from '../lib/orgChartRules'
+import { mayChangeProtected, protectedMessage } from '../lib/protectedPositions'
 
 const STATUS_OPTIONS = [
   { value: 'available', label: 'Available', icon: CheckCircle, color: 'text-green-700', bg: 'bg-green-50' },
@@ -73,7 +74,7 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
   const { saved: orgChart } = useOrgChart()
   const roleOptions = [...PICKER_ROLES, ...ownPositions(orgChart).map(p => p.tag)]
   const effectiveIsTeam = isTeam || !!(user?.email && /^team\d+@teams\.radical$/.test(user.email.toLowerCase())) || (functionTags && functionTags.includes('Team'))
-  const { role, secondaryRoles, isElevated, tier, isAuthorityAdmin, canAdminAccounts, myTeamNumber, isSeniorLead: seniorFromPermissions } = usePermissions()
+  const { role, secondaryRoles, isElevated, tier, isAuthorityAdmin, canAdminAccounts, isSisterCoach, myTeamNumber, isSeniorLead: seniorFromPermissions } = usePermissions()
   // One rule for whose rows these are — see lib/teamScope.js.
   const SCOPE = teamScope(myTeamNumber)
   // An account admin who opens their own card (User Management, Org Chart)
@@ -86,6 +87,12 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
   const isSeniorLead = !effectiveIsTeam && seniorFromPermissions
   const seniorOnly = (r) => SENIOR_TAGS.includes(r) && !isSeniorLead
   const SENIOR_ONLY_TIP = 'Only an Admin, Mentor, Coach or Team Lead can give or remove this role'
+  // So are the positions the team's Admins protected, for anyone who may not
+  // give them (server/orgPositions.js). A visiting team's main account runs
+  // its own roster without this limit.
+  const protectedList = protectedTags(orgChart)
+  const protectedFromMe = (r) => !isSisterCoach && protectedList.includes(r) && !mayChangeProtected({ tags: functionTags, fullLead: role === 'lead' }, r)
+  const lockedTip = (r) => (seniorOnly(r) ? SENIOR_ONLY_TIP : protectedFromMe(r) ? protectedMessage([r]) : '')
   const [viewedProfile, setViewedProfile] = useState(null)
   const [viewedLoading, setViewedLoading] = useState(false)
   // Admin: renaming the member being viewed (a misspelled name, or one guessed
@@ -823,10 +830,10 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
                         {roleLabel(r)}
                         <button
                           type="button"
-                          disabled={roleSaving === r || seniorOnly(r)}
+                          disabled={roleSaving === r || !!lockedTip(r)}
                           onClick={() => toggleViewedRole(r)}
                           className="hover:opacity-70 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
-                          title={seniorOnly(r) ? SENIOR_ONLY_TIP : `Remove ${roleLabel(r)}`}
+                          title={lockedTip(r) || `Remove ${roleLabel(r)}`}
                         >
                           <XCircle size={12} />
                         </button>
@@ -843,11 +850,15 @@ function ProfileView({ viewingProfileId, onClearViewing }) {
                 >
                   <option value="">+ Add a role…</option>
                   {roleOptions.filter(r => !(vpTags || []).includes(r)).map(r => (
-                    <option key={r} value={r} disabled={seniorOnly(r)} title={seniorOnly(r) ? SENIOR_ONLY_TIP : undefined}>
-                      {roleLabel(r)}{seniorOnly(r) ? ' (senior leads only)' : ''}
+                    <option key={r} value={r} disabled={!!lockedTip(r)} title={lockedTip(r) || undefined}>
+                      {roleLabel(r)}{seniorOnly(r) ? ' (senior leads only)' : protectedFromMe(r) ? ' (protected)' : ''}
                     </option>
                   ))}
                 </select>
+                {/* In words too: a phone never shows a title. */}
+                {roleOptions.some(protectedFromMe) && (
+                  <p className="text-xs text-gray-600 mt-2">Protected positions are greyed out: only Admins, people who hold the position and people above it can give it or take it away.</p>
+                )}
               </section>
             )}
 

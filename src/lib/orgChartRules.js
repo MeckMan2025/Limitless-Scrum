@@ -7,12 +7,14 @@
 //   { positions: { <name>: { desc } },               positions an Admin added
 //     groups: { 'group:<uuid>': { name, color, parent } },    and groups
 //     placed: { <position>: <group id> },            positions not in their usual group
-//     order: { <group id or position>: <whole number> } }
+//     order: { <group id or position>: <whole number> },
+//     protected: { <position>: true } }              positions only some may give
 // Whatever was saved, a bad or missing reference falls back to the built-in
 // place: it can't lose anyone's position or break the screen.
 //
 // A position is only a title. Permissions, task sign-off and attendance read
-// the built-in departments, never this.
+// the built-in departments, never this. What `protected` limits is who may
+// give a position or take it away (protectedPositions.js).
 
 import { DEPARTMENTS, DRIVE_TEAM_ROLES, SAFETY_ROLES, CATALOG_ROLES, LEADERSHIP_TAGS, PICKER_ROLES, roleLabel } from '../data/orgRoles.js'
 import { arrange } from './navArrange.js'
@@ -92,6 +94,21 @@ export function ownPickerGroups(saved) {
   return roles.length ? [{ label: 'Added by your team', roles }] : []
 }
 
+// Can this be protected? Every built-in position, the leadership ones too, but
+// not Guest, which is an access level; or a name an Admin could have added.
+const BUILT_IN_POSITIONS = new Set(PICKER_ROLES.filter((t) => t !== 'Guest'))
+export const isBuiltInPosition = (tag) => BUILT_IN_POSITIONS.has(tag)
+export const canProtect = (tag) => isBuiltInPosition(tag) || positionNameRefusal(tag) === null
+
+// The positions this team's Admins protected. A mark left on a position that
+// is gone counts for nothing.
+export function protectedTags(saved) {
+  const own = new Set(ownPositions(saved).map((p) => p.tag))
+  return Object.entries(part(saved, 'protected'))
+    .filter(([tag, on]) => on === true && (isBuiltInPosition(tag) || own.has(tag)))
+    .map(([tag]) => tag)
+}
+
 // The groups Admins added. A parent that isn't there, or is itself inside
 // another group, counts as none.
 function ownGroups(saved) {
@@ -146,11 +163,15 @@ export const hasOrder = (saved) => Object.keys(part(saved, 'order')).length > 0
 // ---- what is sent to save each change ----------------------------------------
 // Only the change: mergePatch.js, where null removes.
 
-export const addPositionPatch = (name, { desc, group }) => ({
-  positions: { [name]: { desc: desc.trim() } }, placed: { [name]: group },
+export const protectPatch = (tag, on) => ({ protected: { [tag]: on ? true : null } })
+
+// protect: true or false to set it with the position, or left out to leave it.
+const withProtection = (name, protect) => (protect === undefined ? {} : protectPatch(name, protect))
+export const addPositionPatch = (name, { desc, group, protect }) => ({
+  positions: { [name]: { desc: desc.trim() } }, placed: { [name]: group }, ...withProtection(name, protect),
 })
-export const describePatch = (name, desc) => ({ positions: { [name]: { desc: desc.trim() } } })
-export const removePositionPatch = (name) => ({ positions: { [name]: null }, placed: { [name]: null }, order: { [name]: null } })
+export const describePatch = (name, desc, protect) => ({ positions: { [name]: { desc: desc.trim() } }, ...withProtection(name, protect) })
+export const removePositionPatch = (name) => ({ positions: { [name]: null }, placed: { [name]: null }, order: { [name]: null }, ...protectPatch(name, false) })
 
 // Its old place was among other positions, so it starts at the end of the new
 // group. Back in its usual group is the same as never moved.

@@ -8,7 +8,10 @@
 //     DELETE and upserts; everyone else gets 403. A visiting team's
 //     controller only for invitations to their own team.
 //   - Co-Founder, Mentor, Coach (and the old full-lead role 'lead') in .role
-//     are given or removed only by a senior lead, as on profiles.
+//     are given or removed only by a senior lead, as on profiles. So are the
+//     positions the team's Admins protected, by those who may give them
+//     (orgPositions.js protectedRefusal). Deleting an invitation isn't limited
+//     by that: it gives nobody anything.
 //   - Reading the list is for account admins too (a visiting team's
 //     controller sees their own team's); anyone else reads an empty list, the
 //     way row security answers. The sign-up screen's question (the
@@ -21,12 +24,13 @@ import { parsePrefer, conflictColumns, upsertTarget, insertClash } from './restW
 import { SENIOR_TAGS, teamKey, authorizeAdmin } from './functions.js'
 import { newUnknownRoles, unknownMessage } from '../src/lib/roleCatalog.js'
 import { isApproverAccountOrEmail } from './planRules.js'
-import { teamPositions } from './orgPositions.js'
+import { teamPositions, protectedRefusal } from './orgPositions.js'
 
 const SENIOR = [...SENIOR_TAGS, 'lead']
 const deny = (message) => ({ status: 403, body: { code: '42501', message, details: null, hint: null }, headers: {} })
 const rolesOf = (row) => String(row?.role ?? '').split(',').map((r) => r.trim()).filter(Boolean)
-const seniorMoved = (before, after) => {
+const addrOf = (row) => String(row?.email ?? '').trim().toLowerCase()
+const seniorMoved =(before, after) => {
   const a = rolesOf(before), b = rolesOf(after)
   return SENIOR.filter((t) => a.includes(t) !== b.includes(t))
 }
@@ -49,6 +53,15 @@ export async function guardInvites(method, query, body, req, claims) {
     if (!who.isSenior) {
       const moved = seniorMoved(row, next ?? {})
       if (moved.length) return deny(`Only a mentor, coach or admin can give or remove ${moved.join(', ')}`)
+    }
+    if (next) {
+      const after = { team: teamKey(next.team_number), tags: rolesOf(next) }
+      // An invitation pointed at another address is a new one for that person.
+      const samePerson = !!row && addrOf(row) === addrOf(next)
+      const why = samePerson
+        ? await protectedRefusal(who, { team: teamKey(row.team_number), tags: rolesOf(row) }, after)
+        : await protectedRefusal(who, { team: after.team, tags: [] }, after)
+      if (why) return deny(why)
     }
     // Only roles from the team's list (roleCatalog.js), or positions added by
     // the Admins of the team it invites to (orgPositions.js); ones the

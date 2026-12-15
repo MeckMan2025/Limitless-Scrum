@@ -222,6 +222,117 @@ test("a visiting team's controller manages only their own team's people", async 
   assert.equal((await patch(coach, lead.id, { function_tags: [] })).status, 403)
 })
 
+// ---- protected positions (orgPositions.js protectedRefusal) --------------------------------------
+
+test('protected positions: Admins, holders and those above give and remove them; nobody else', async () => {
+  const protect = (change) => h.rest(lead.token, 'POST', '/scouting_schedule', {
+    body: { id: 'org_chart', data: { protected: change } }, headers: { Prefer: 'resolution=merge-duplicates, return=representation' },
+  })
+  const made = async (email, name, roles) => {
+    const who = await h.signup(email, roles)
+    assert.equal((await selfInsert(who, name)).status, 201, name)
+    return who
+  }
+  // Their positions as given, whatever they were.
+  const set = async (who, tags) => assert.equal((await patch(lead, who.id, { function_tags: tags })).status, 200, `${tags}`)
+  const admin2 = await made('padmin@example.org', 'Ada Protector', 'Co-Founder')
+  const mentor = await made('pmentor@example.org', 'Max Protector', 'Mentor')
+  const biz = await made('pbiz@example.org', 'Cobi Protector', 'Co-Business Lead')
+  const tech = await made('ptech@example.org', 'Tess Protector', 'Technical Lead')
+  const holder = await made('pholder@example.org', 'Hal Protector', 'Co-Business Lead,Safety Captain')
+  const someone = await made('psomeone@example.org', 'Sol Someone', 'Programming')
+
+  // Nothing is protected until an Admin says so.
+  assert.equal((await patch(biz, someone.id, { function_tags: ['Programming', 'Safety Captain'] })).status, 200)
+  assert.equal((await protect({ 'Safety Captain': true, CAD: true, 'Project Manager': true, Coach: true })).status, 201)
+
+  const cases = [
+    // [position, who may, who may not]
+    ['Safety Captain', { admin2, mentor, pm, holder }, { biz, tech }],
+    ['CAD', { admin2, mentor, pm, tech }, { biz, holder }],
+    ['Project Manager', { admin2, mentor, pm }, { biz, tech, holder }], // pm holds it
+    // Today's senior rule still applies too, and Mentor isn't above Coach.
+    ['Coach', { admin2 }, { mentor, pm, tech }],
+  ]
+  for (const [tag, yes, no] of cases) {
+    for (const [name, who] of Object.entries(yes)) {
+      await set(someone, ['Programming'])
+      assert.equal((await patch(who, someone.id, { function_tags: ['Programming', tag] })).status, 200, `${name} gives ${tag}`)
+      assert.equal((await patch(who, someone.id, { function_tags: ['Programming'] })).status, 200, `${name} removes ${tag}`)
+    }
+    for (const [name, who] of Object.entries(no)) {
+      await set(someone, ['Programming'])
+      assert.equal((await patch(who, someone.id, { function_tags: ['Programming', tag] })).status, 403, `${name} gives ${tag}`)
+      assert.equal((await upsert(who, { id: someone.id, function_tags: ['Programming', tag] })).status, 403, `${name} gives ${tag} by upsert`)
+      await set(someone, ['Programming', tag])
+      assert.equal((await patch(who, someone.id, { function_tags: ['Programming'] })).status, 403, `${name} removes ${tag}`)
+      assert.deepEqual((await get(lead, someone.id)).function_tags, ['Programming', tag])
+    }
+  }
+
+  await set(someone, ['Programming', 'Safety Captain'])
+  const why = await patch(biz, someone.id, { function_tags: ['Guest'], authority_tier: 'guest' })
+  assert.equal(why.status, 403, 'Guest replaces every role')
+  assert.match(why.body.message, /Safety Captain is a protected position/)
+  assert.equal((await patch(biz, someone.id, { function_tags: ['Programming', 'Safety Captain', 'Finance'], short_bio: 'x' })).status, 200, 'the others, leaving it there')
+  assert.equal((await patch(biz, someone.id, { function_tags: ['Safety Captain', 'Finance', 'CAD'] })).status, 403, 'mixed in with one they may give')
+
+  // Their own profile, and not by a title given in the same save.
+  assert.equal((await patch(biz, biz.id, { function_tags: ['Co-Business Lead', 'Safety Captain'] })).status, 403, 'to themselves')
+  assert.equal((await patch(biz, biz.id, { function_tags: ['Co-Business Lead', 'Co-Project Manager', 'Safety Captain'] })).status, 403, 'with a title above it')
+  assert.equal((await upsert(biz, [
+    { id: biz.id, function_tags: ['Co-Business Lead', 'Co-Project Manager'] },
+    { id: someone.id, function_tags: ['Finance'] },
+  ])).status, 403, 'several people in one save')
+  assert.deepEqual((await get(lead, biz.id)).function_tags, ['Co-Business Lead'], 'nothing of it saved')
+  assert.equal((await patch(holder, holder.id, { function_tags: ['Co-Business Lead'] })).status, 200, 'a holder gives theirs up')
+  assert.equal((await patch(holder, holder.id, { function_tags: ['Co-Business Lead', 'Safety Captain'] })).status, 403, 'and no longer holds it')
+
+  // The old full-lead flag counts as a Mentor.
+  assert.equal((await patch(lead, biz.id, { role: 'lead' })).status, 200)
+  assert.equal((await patch(biz, someone.id, { function_tags: ['Finance'] })).status, 200)
+  assert.equal((await patch(lead, biz.id, { role: 'member' })).status, 200)
+})
+
+test("protected positions: a change of team can't dodge the rule", async () => {
+  const signIn = async (email) => {
+    const r = await h.api('POST', '/auth/v1/token?grant_type=password', { body: { email, password: 'test-password-1' } })
+    return { token: r.body.access_token, id: r.body.user.id, email }
+  }
+  const biz = await signIn('pbiz@example.org')
+  const someone = await signIn('psomeone@example.org')
+  const doc = (who, id, change) => h.rest(who.token, 'POST', '/scouting_schedule', {
+    body: { id, data: { protected: change } }, headers: { Prefer: 'resolution=merge-duplicates, return=representation' },
+  })
+  // The visiting team protects Media; we protect Safety Captain, CAD, Project Manager and Coach.
+  const theirs = await h.signup('pvadmin@example.org', 'Co-Founder')
+  assert.equal((await selfInsert(theirs, 'Vic Protector')).status, 201)
+  assert.equal((await patch(lead, theirs.id, { team_number: '1234' })).status, 200)
+  assert.equal((await doc(theirs, 'org_chart@1234', { Media: true })).status, 201)
+  const set = async (fields) => assert.equal((await patch(lead, someone.id, fields)).status, 200, JSON.stringify(fields))
+
+  await set({ function_tags: ['Safety Captain'], team_number: null })
+  assert.equal((await patch(biz, someone.id, { team_number: '1234' })).status, 403, 'leaving takes ours away')
+  assert.equal((await patch(biz, someone.id, { team_number: '1234', function_tags: [] })).status, 403, 'also with the positions cleared')
+  await set({ function_tags: ['Safety Captain'], team_number: '1234' })
+  assert.equal((await patch(biz, someone.id, { function_tags: [] })).status, 200, "theirs don't protect it")
+  await set({ function_tags: ['Safety Captain'], team_number: '1234' })
+  assert.equal((await patch(biz, someone.id, { team_number: null })).status, 403, 'coming here gives it')
+  assert.equal((await upsert(biz, [{ id: someone.id, team_number: null, function_tags: [] }, { id: someone.id, function_tags: ['Safety Captain'] }])).status, 403, 'in two steps of one save')
+  assert.equal((await patch(biz, someone.id, { team_number: null, function_tags: ['Finance'] })).status, 200, 'without it')
+  assert.equal((await patch(biz, someone.id, { team_number: '1234' })).status, 200, 'nothing protected moves')
+
+  // Their main account runs its own roster without this limit.
+  assert.equal((await patch(coach, someone.id, { function_tags: ['Media'] })).status, 200)
+  assert.equal((await patch(coach, someone.id, { function_tags: [] })).status, 200)
+  // Their list, judged on the positions our lead holds.
+  const tech = await signIn('ptech@example.org')
+  assert.equal((await patch(tech, someone.id, { function_tags: ['Media'] })).status, 403)
+  assert.equal((await patch(biz, someone.id, { function_tags: ['Media'] })).status, 200, 'a Co-Business Lead is above Media')
+
+  assert.equal((await doc(lead, 'org_chart', { 'Safety Captain': null, CAD: null, 'Project Manager': null, Coach: null })).status, 201)
+})
+
 // ---- app checks (appVisits.js) -----------------------------------------------------------------
 // Over HTTP where the clock doesn't matter; where it does, appVisits.js in this
 // process on the same database, told what time it is. Its memory of heartbeats
