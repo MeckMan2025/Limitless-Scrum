@@ -495,3 +495,125 @@ test('app checks: a counting failure still lets the heartbeat save; a deleted ac
   assert.equal((await h.api('POST', '/functions/v1/admin-delete-user', { auth: lead.token, body: { userId: leaving.id } })).status, 200)
   assert.deepEqual(await countsOf(leaving), {})
 })
+
+// ---- app checks, during and outside robotics (roboticsTime.js) ----
+
+test('robotics time: which events count, and when', async () => {
+  // Not imported at the top: it opens db.js, which needs the test database's address.
+  const { duringRobotics } = await import('./roboticsTime.js')
+  const meeting = { id: 'm', category: 'meeting', date_key: '2026-01-15', start_time: '18:00', end_time: '20:00' }
+  // Central time is 6 hours behind UTC in winter, 5 in summer.
+  const at = (time, change = {}, day = '2026-01-15', offset = '-06:00') => duringRobotics([{ ...meeting, ...change }], Date.parse(`${day}T${time}:00${offset}`))
+
+  assert.deepEqual(['17:59', '18:00', '19:59', '20:00'].map((t) => at(t)), [false, true, true, false], 'before, during, after')
+  assert.equal(at('19:00', {}, '2026-01-16'), false, 'another day')
+  assert.equal(duringRobotics([], Date.parse('2026-01-15T19:00:00-06:00')), false, 'an empty calendar')
+
+  const summer = { date_key: '2026-07-15' }
+  assert.deepEqual(['17:59', '18:00', '19:59', '20:00'].map((t) => at(t, summer, '2026-07-15', '-05:00')), [false, true, true, false], 'summer time')
+
+  // Types.
+  assert.equal(at('19:00', { category: 'competition' }), true)
+  for (const category of ['workshop', 'outreach', 'due', 'finance', 'other']) assert.equal(at('19:00', { category }), false, category)
+  assert.equal(at('19:00', { category: undefined }), true, 'no type is a Meeting')
+  assert.equal(at('19:00', { category: undefined, event_type: 'workshop' }), false, "an older event's type")
+
+  // Teams.
+  assert.equal(at('19:00', { team_number: '1234' }), false, "another team's")
+  assert.equal(at('19:00', { team_number: null }), true)
+
+  // Missing and odd times.
+  const allDay = { start_time: '', end_time: '' }
+  assert.deepEqual(['00:00', '12:00', '23:59'].map((t) => at(t, allDay)), [true, true, true])
+  assert.equal(at('00:00', allDay, '2026-01-16'), false)
+  assert.deepEqual(['21:59', '22:00'].map((t) => at(t, { end_time: '' })), [true, false], 'no end: 4 hours')
+  assert.equal(at('23:59', { start_time: '22:00', end_time: '' }), true)
+  assert.equal(at('00:30', { start_time: '22:00', end_time: '' }, '2026-01-16'), false, 'stopping at midnight')
+  for (const end_time of ['18:00', '01:00']) {
+    assert.deepEqual(['17:59', '23:59'].map((t) => at(t, { end_time })), [false, true], `an end at ${end_time}: until midnight`)
+    assert.equal(at('00:30', { end_time }, '2026-01-16'), false)
+  }
+
+  // Repeating, across the change to summer time on 2026-03-08.
+  const weekly = { recurrence: 'weekly', recurrence_until: '2026-03-19', exception_dates: ['2026-01-29'] }
+  assert.equal(at('19:00', weekly, '2026-01-22'), true)
+  assert.equal(at('19:00', weekly, '2026-01-23'), false, 'not its weekday')
+  assert.equal(at('19:00', weekly, '2026-01-08'), false, 'before it starts')
+  assert.equal(at('19:00', weekly, '2026-01-29'), false, 'a removed date')
+  assert.equal(at('18:00', weekly, '2026-03-12', '-05:00'), true)
+  assert.equal(at('20:00', weekly, '2026-03-12', '-05:00'), false)
+  assert.equal(at('19:00', weekly, '2026-03-19', '-05:00'), true, 'its last date')
+  assert.equal(at('19:00', weekly, '2026-03-26', '-05:00'), false, 'after it ended')
+})
+
+test('app checks: split into during and outside robotics, from the day after the last unsplit one', async () => {
+  await clearCounts()
+  await db.pool.query(`delete from server_meta where key = 'app_visits_since'`)
+  // Later than every check above, so this process remembers nobody as just seen.
+  const at = (day, time) => Date.parse(`${day}T${time}:00-05:00`)
+  const check = async (who, day, time) => assert.equal(await visits.noteHeartbeat({}, claimsOf(who), at(day, time)), true, `${day} ${time}`)
+  const rowOf = async (who, day) => (await db.pool.query(`select data from rows where tbl = 'app_visits' and id = $1`, [`${who.id}:${day}`])).rows[0]?.data
+  const on = async (day) => {
+    const r = await visits.visitReport(at(day, '23:00'))
+    const person = (who) => r.people.find((p) => p.id === who.id)
+    return { ...r, me: person(member), pm: person(pm) }
+  }
+  const split = (r) => [r.splitSince, r.splitWeekDays, r.splitMonthDays]
+  const parts = (p) => [p.weekDuring, p.weekOutside, p.monthDuring, p.monthOutside]
+
+  assert.deepEqual(split(await on('2026-05-04')), [null, 0, 0], 'nothing counted yet')
+
+  for (const day of ['2026-05-04', '2026-05-05', '2026-05-06']) {
+    await db.putRow(db.pool, 'calendar_events', { id: `split-${day}`, name: 'Build night', category: 'meeting', date_key: day, start_time: '18:00', end_time: '20:00' })
+  }
+
+  // The day of the update: a row from before it, which a new check leaves unsplit.
+  await db.putRow(db.pool, 'app_visits', { id: `${member.id}:2026-05-04`, user_id: member.id, day: '2026-05-04', count: 2 })
+  await check(member, '2026-05-04', '19:00')
+  assert.deepEqual(await rowOf(member, '2026-05-04'), { id: `${member.id}:2026-05-04`, user_id: member.id, day: '2026-05-04', count: 3 })
+  await check(pm, '2026-05-04', '19:00')
+  assert.equal((await rowOf(pm, '2026-05-04')).robotics, 1)
+  const first = await on('2026-05-04')
+  assert.deepEqual(split(first), ['2026-05-05', 0, 0], 'it starts tomorrow')
+  assert.deepEqual(parts(first.me), [0, 0, 0, 0])
+  assert.deepEqual(parts(first.pm), [0, 0, 0, 0], "one person's unsplit row is enough")
+
+  for (const time of ['12:00', '18:30', '22:00']) await check(member, '2026-05-05', time)
+  await check(member, '2026-05-06', '19:00')
+  assert.deepEqual(await rowOf(member, '2026-05-05'), { id: `${member.id}:2026-05-05`, user_id: member.id, day: '2026-05-05', count: 3, robotics: 1 }, 'no clock times')
+
+  const partial = await on('2026-05-06')
+  assert.deepEqual(split(partial), ['2026-05-05', 2, 2])
+  assert.deepEqual(parts(partial.me), [1, 1, 1, 1])
+  assert.deepEqual([partial.weekDays, partial.monthDays, partial.me.week], [3, 3, 7 / 3], 'the totals still have the first day')
+  assert.deepEqual(parts(partial.pm), [0, 0, 0, 0], 'a check before the split is in neither part')
+
+  // Once the week is past the unsplit day, its parts add up; the month's later.
+  const week = await on('2026-05-11')
+  assert.deepEqual(split(week), ['2026-05-05', 7, 7])
+  assert.deepEqual([week.me.weekDuring, week.me.weekOutside, week.me.week], [2 / 7, 2 / 7, 4 / 7])
+  const month = await on('2026-06-03')
+  assert.deepEqual(split(month), ['2026-05-05', 7, 30])
+  assert.deepEqual([month.me.monthDuring, month.me.monthOutside, month.me.month], [2 / 30, 2 / 30, 4 / 30])
+
+  // No unsplit rows: from when counting began.
+  await clearCounts()
+  await check(member, '2026-06-10', '12:00')
+  const fresh = await on('2026-06-11')
+  assert.deepEqual([fresh.since, ...split(fresh)], ['2026-06-10', '2026-06-10', 2, 2])
+  assert.deepEqual([...parts(fresh.me), fresh.me.week], [0, 0.5, 0, 0.5, 0.5])
+})
+
+test('app checks: when the calendar cannot be read, that check is not counted and the heartbeat still saves', async () => {
+  const late = await h.signup('nocalendar@example.org')
+  assert.equal((await selfInsert(late, 'Nia Nocalendar')).status, 201)
+  // A date the calendar's rules can't take makes reading it fail.
+  await db.putRow(db.pool, 'calendar_events', { id: 'split-broken', name: 'Broken', category: 'meeting', date_key: 20260504 })
+  try {
+    assert.equal((await beat(late)).status, 200)
+  } finally {
+    await db.deleteRow(db.pool, 'calendar_events', 'split-broken')
+  }
+  assert.ok((await get(late, late.id)).last_seen_at, 'saved')
+  assert.deepEqual(await countsOf(late), {})
+})

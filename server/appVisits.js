@@ -6,11 +6,15 @@
 // (App.jsx), and rest.js passes each of those heartbeats here. A phone and a
 // computer used at once are one person's heartbeats, so they count once.
 //
-// Kept: one row per person per day in app_visits ({ id, user_id, day, count }),
-// days on the team's calendar (Central time), for 30 days. Nothing about which
-// pages, where or on what device. Counted only while our team's appVisits
-// switch is on (src/lib/features.js), and only for our own team's people, never
-// a shared team login.
+// Kept: one row per person per day in app_visits ({ id, user_id, day, count,
+// robotics }), days on the team's calendar (Central time), for 30 days. Nothing
+// about which pages, where or on what device. Counted only while our team's
+// appVisits switch is on (src/lib/features.js), and only for our own team's
+// people, never a shared team login.
+//
+// robotics: how many of count were during a meeting or competition
+// (roboticsTime.js), decided as each check is counted; no clock times are kept.
+// Rows from before 1.8.28 lack it and can't be split afterwards.
 //
 // Who sees it: our Admins (the Co-Founder tag), through reportRefusal and
 // visitReport (functions.js app-visits). rest.js refuses app_visits to
@@ -18,6 +22,7 @@
 
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { callerScope, keyOf } from './teamScope.js'
+import { duringRobotics } from './roboticsTime.js'
 import { TEAM_ZONE } from '../src/lib/teamTime.js'
 
 export const VISITS_TABLE = 'app_visits'
@@ -44,6 +49,8 @@ const shiftDay = (day, n) => new Date(dayMs(day) + n * DAY).toISOString().slice(
 // Each person's latest heartbeat, by this server's clock (a device's may be wrong).
 const lastBeat = new Map()
 
+const isSplit = (row) => typeof row.robotics === 'number'
+
 async function switchedOn() {
   const rows = await readTable(pool, 'scouting_schedule', new URLSearchParams({ id: 'eq.feature_switches' }))
   return rows.find((r) => r.id === 'feature_switches')?.data?.appVisits === true
@@ -66,6 +73,7 @@ export async function noteHeartbeat(old, claims, now = Date.now()) {
   if (!scope || scope.team !== null || scope.teamLogin) return false
 
   const day = dayOf(now)
+  const during = duringRobotics(await readTable(pool, 'calendar_events'), now)
   await transaction(async (db) => {
     await lockTable(db, VISITS_TABLE)
     // The first count, or the first since the old ones all expired: counting begins today.
@@ -75,7 +83,12 @@ export async function noteHeartbeat(old, claims, now = Date.now()) {
     }
     const rowId = `${id}:${day}`
     const { rows } = await db.query('select data from rows where tbl = $1 and id = $2', [VISITS_TABLE, rowId])
-    await putRow(db, VISITS_TABLE, { id: rowId, user_id: id, day, count: (rows[0]?.data.count ?? 0) + 1 })
+    const old = rows[0]?.data
+    const row = { id: rowId, user_id: id, day, count: (old?.count ?? 0) + 1 }
+    // A row already holding unsplit checks stays unsplit: starting at 0 here
+    // would call those outside robotics.
+    if (!old || isSplit(old)) row.robotics = (old?.robotics ?? 0) + (during ? 1 : 0)
+    await putRow(db, VISITS_TABLE, row)
   })
   return true
 }
@@ -94,7 +107,12 @@ export async function reportRefusal(claims) {
 //   since: the day counting began, or null when nothing is counted yet,
 //   days: the last 7 days, oldest first,
 //   weekDays, monthDays: how many days each average divides by,
-//   people: [{ id, name, counts (one per day above), week, month }], by name
+//   splitSince: the first day of the split into during and outside robotics
+//     (tomorrow while today has unsplit counts), or null when nothing is counted yet,
+//   splitWeekDays, splitMonthDays: how many days each split average divides by,
+//     0 before the split begins,
+//   people: [{ id, name, counts (one per day above), week, month,
+//     weekDuring, weekOutside, monthDuring, monthOutside }], by name
 // }
 // Made from our team's profiles as they are now: someone with no checks is
 // there with zeros, and a new name keeps its counts.
@@ -103,15 +121,25 @@ export async function visitReport(now = Date.now()) {
   const rows = await readTable(pool, VISITS_TABLE)
   const meta = await pool.query('select value from server_meta where key = $1', [SINCE_KEY])
   const since = rows.length ? [...rows.map((r) => r.day), ...meta.rows.map((r) => r.value)].sort()[0] : null
-  const age = since ? Math.round((dayMs(today) - dayMs(since)) / DAY) + 1 : 0
+  const daysFrom = (day) => (day ? Math.max(0, Math.round((dayMs(today) - dayMs(day)) / DAY) + 1) : 0)
+  const age = daysFrom(since)
   const weekDays = Math.min(WEEK, age)
   const monthDays = Math.min(MONTH, age)
+  // One person's unsplit row makes the whole day unsplit, so everyone's split
+  // averages are over the same days.
+  const lastUnsplit = rows.filter((r) => !isSplit(r)).map((r) => r.day).sort().at(-1)
+  const splitSince = lastUnsplit ? shiftDay(lastUnsplit, 1) : since
+  const splitWeekDays = Math.min(WEEK, daysFrom(splitSince))
+  const splitMonthDays = Math.min(MONTH, daysFrom(splitSince))
 
   const lastDays = (n) => Array.from({ length: n }, (_, i) => shiftDay(today, i - n + 1))
   const days = lastDays(WEEK)
   const month = lastDays(MONTH)
   const counts = new Map(rows.map((r) => [r.id, r.count]))
-  const average = (id, over, by) => (by ? over.reduce((sum, d) => sum + (counts.get(`${id}:${d}`) ?? 0), 0) / by : 0)
+  const average = (id, over, by, from = counts) => (by ? over.reduce((sum, d) => sum + (from.get(`${id}:${d}`) ?? 0), 0) / by : 0)
+  const splitRows = rows.filter((r) => r.day >= splitSince)
+  const during = new Map(splitRows.map((r) => [r.id, r.robotics]))
+  const outside = new Map(splitRows.map((r) => [r.id, r.count - r.robotics]))
 
   const isTeamLogin = (p) => (Array.isArray(p.function_tags) && p.function_tags.includes('Team')) || /^team\d+@teams\.radical$/i.test(p.email || '')
   const people = (await readTable(pool, 'profiles'))
@@ -122,9 +150,13 @@ export async function visitReport(now = Date.now()) {
       counts: days.map((d) => counts.get(`${p.id}:${d}`) ?? 0),
       week: average(p.id, days, weekDays),
       month: average(p.id, month, monthDays),
+      weekDuring: average(p.id, days, splitWeekDays, during),
+      weekOutside: average(p.id, days, splitWeekDays, outside),
+      monthDuring: average(p.id, month, splitMonthDays, during),
+      monthOutside: average(p.id, month, splitMonthDays, outside),
     }))
     .sort((a, b) => a.name.localeCompare(b.name))
-  return { since, days, weekDays, monthDays, people }
+  return { since, days, weekDays, monthDays, splitSince, splitWeekDays, splitMonthDays, people }
 }
 
 // ---- cleaning up -------------------------------------------------------------

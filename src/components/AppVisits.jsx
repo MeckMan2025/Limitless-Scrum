@@ -6,7 +6,7 @@ import SettingsSection from './SettingsSection'
 
 // Settings › App checks: how much of the team opens the app, and how many times
 // each person opened it on each of the last 7 days, with weekly and monthly
-// averages. For Admins, while the App check counts switch is on. The server
+// averages, also split into during and outside robotics. For Admins, while the App check counts switch is on. The server
 // counts and decides who may see it (server/appVisits.js); the team figures are
 // worked out here (appCheckStats.js).
 
@@ -36,7 +36,34 @@ function NotCounted() {
   return <><span aria-hidden="true">–</span><span className="sr-only">Not counted</span></>
 }
 
-function TeamBlock({ stats, days }) {
+// What counts as robotics (server/roboticsTime.js), and since when checks are
+// split by it. Once the split covers all 30 days its start no longer matters,
+// and the server has by then deleted the older counts that showed it.
+function SplitNote({ report }) {
+  const { splitSince, splitWeekDays, splitMonthDays, weekDays, monthDays } = report
+  return (
+    <p className="text-xs text-gray-600 mb-3">
+      During robotics means while a meeting or competition on the team calendar is happening. Every other check is outside robotics.
+      {splitMonthDays === 0 && " The split starts tomorrow, because earlier checks can't be split."}
+      {splitMonthDays > 0 && splitMonthDays < 30 && ` The split began on ${fullDate(splitSince)}.`}
+      {splitMonthDays > 0 && splitMonthDays < monthDays &&
+        ` It covers only ${dayCount(splitMonthDays)} so far, so the two parts may not add up to the ${splitWeekDays < weekDays ? '7-day and 30-day averages' : '30-day average'} yet.`}
+    </p>
+  )
+}
+
+// The split averages of the team or of one person, one line each.
+function SplitLines({ of }) {
+  return [['During robotics', of.weekDuring, of.monthDuring], ['Outside robotics', of.weekOutside, of.monthOutside]].map(([label, week, month]) => (
+    <p key={label} className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-gray-600">
+      <span className="w-28">{label}:</span>
+      <span>7-day <span className="font-semibold text-gray-700 tabular-nums">{average(week)}</span></span>
+      <span>30-day <span className="font-semibold text-gray-700 tabular-nums">{average(month)}</span></span>
+    </p>
+  ))
+}
+
+function TeamBlock({ stats, days, split }) {
   const figures = [
     ['Opened the app today', ofTeam(stats.today, stats.size)],
     ['Opened it in the last 7 days', ofTeam(stats.week, stats.size)],
@@ -58,6 +85,12 @@ function TeamBlock({ stats, days }) {
           </div>
         ))}
       </dl>
+      {split && (
+        <div className="px-3 py-2 mb-3 rounded-lg bg-gray-50">
+          <p className="text-xs text-gray-600">Team averages, checks per person per day</p>
+          <SplitLines of={stats} />
+        </div>
+      )}
       <h5 className="text-xs font-semibold text-gray-700 mb-1.5">Share of the team that opened the app each day</h5>
       <dl className="grid grid-cols-7 text-center">
         {days.map((day, i) => (
@@ -96,6 +129,7 @@ export default function AppVisits() {
   const people = report?.people || []
   const empty = report && (!report.since || people.length === 0)
   const stats = report && !empty ? appCheckStats(report) : null
+  const split = report?.splitMonthDays > 0 // false until the split begins
 
   return (
     <SettingsSection icon={Activity} title="App checks">
@@ -120,7 +154,8 @@ export default function AppVisits() {
               ? ` There ${report.weekDays === 1 ? 'is' : 'are'} only ${dayCount(report.weekDays)} of counts so far, so for now both averages are over ${dayCount(report.weekDays)}.`
               : report.monthDays < 30 && ` There are only ${dayCount(report.monthDays)} of counts so far, so for now the 30-day average is over ${dayCount(report.monthDays)}.`}
           </p>
-          <TeamBlock stats={stats} days={report.days} />
+          <SplitNote report={report} />
+          <TeamBlock stats={stats} days={report.days} split={split} />
           <ul className="space-y-2" aria-label="App checks by person">
             {people.map((p, n) => (
               <li key={p.id} className="px-3 py-2 rounded-lg bg-gray-50">
@@ -141,6 +176,7 @@ export default function AppVisits() {
                   <span>7-day average: <span className="font-semibold text-gray-700 tabular-nums">{average(p.week)}</span></span>
                   <span>30-day average: <span className="font-semibold text-gray-700 tabular-nums">{average(p.month)}</span></span>
                 </p>
+                {split && <SplitLines of={p} />}
                 {stats.percentiles[n] !== null && (
                   <p className="mt-0.5 text-xs text-gray-600">7-day average is higher than {stats.percentiles[n]}% of teammates</p>
                 )}

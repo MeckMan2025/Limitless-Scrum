@@ -20,6 +20,7 @@ import { taskLabel } from '../lib/taskProject'
 import { shownOnCalendar } from '../lib/calendarShown'
 import { channelName } from '../lib/realtimeChannel'
 import { CATEGORIES, formatTime, reminderText } from '../lib/calendarReminder'
+import { addDays, expandRecurrence, fromKey, toKey } from '../lib/calendarRecurrence'
 
 // ---------------------------------------------------------------------------
 // Categories, departments, priorities
@@ -66,15 +67,10 @@ const VIEWS = [
 ]
 
 // ---------------------------------------------------------------------------
-// Date helpers (string-based, "YYYY-MM-DD" — avoids timezone surprises)
+// Date helpers
 // ---------------------------------------------------------------------------
-const pad2 = (n) => String(n).padStart(2, '0')
-const toKey = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
-const fromKey = (k) => {
-  const [y, m, d] = k.split('-').map(Number)
-  return new Date(y, m - 1, d)
-}
-const addDays = (d, n) => { const r = new Date(d); r.setDate(r.getDate() + n); return r }
+// toKey, fromKey, addDays and the repeat rules live in lib/calendarRecurrence.js:
+// the server uses them too.
 const startOfWeek = (d) => addDays(d, -d.getDay())
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
 const formatHuman = (d) => d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
@@ -97,32 +93,6 @@ function computeReminderSendAt(event) {
   if (Number.isNaN(sendAt.getTime())) return null
   if (sendAt.getTime() < Date.now()) return null
   return sendAt
-}
-
-// Expand a recurring event into concrete date_keys within [from, to] (inclusive).
-function expandRecurrence(event, from, to) {
-  if (!event.date_key) return []
-  const start = fromKey(event.date_key)
-  if (Number.isNaN(start.getTime())) return []
-  const exceptions = new Set(event.exception_dates || [])
-  if (!event.recurrence || event.recurrence === 'none') {
-    if (start < from || start > to) return []
-    return exceptions.has(toKey(start)) ? [] : [toKey(start)]
-  }
-  const until = event.recurrence_until ? fromKey(event.recurrence_until) : to
-  const stop = until < to ? until : to
-  const keys = []
-  let cursor = new Date(start)
-  for (let i = 0; i < 366 * 5 && cursor <= stop; i++) {
-    const k = toKey(cursor)
-    if (cursor >= from && !exceptions.has(k)) keys.push(k)
-    if (event.recurrence === 'daily')   cursor = addDays(cursor, 1)
-    else if (event.recurrence === 'weekly')  cursor = addDays(cursor, 7)
-    else if (event.recurrence === 'monthly') cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, cursor.getDate())
-    else if (event.recurrence === 'yearly')  cursor = new Date(cursor.getFullYear() + 1, cursor.getMonth(), cursor.getDate())
-    else break
-  }
-  return keys
 }
 
 // ---------------------------------------------------------------------------

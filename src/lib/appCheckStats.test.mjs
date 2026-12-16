@@ -38,6 +38,27 @@ test('app check stats: the two averages are kept apart', () => {
   assert.deepEqual(s.percentiles, [0, 100], 'by the 7-day average')
 })
 
+test('app check stats: the team averages during and outside robotics', () => {
+  const s = stats([
+    { ...person('a', none), week: 2, month: 1, weekDuring: 0.5, weekOutside: 1.5, monthDuring: 0.25, monthOutside: 0.75 },
+    { ...person('b', none), week: 1, month: 2, weekDuring: 1, weekOutside: 0, monthDuring: 0.5, monthOutside: 1.5 },
+    { ...person('c', none), weekDuring: 0, weekOutside: 0, monthDuring: 0, monthOutside: 0 },
+  ])
+  assert.deepEqual([s.weekDuring, s.weekOutside, s.monthDuring, s.monthOutside], [0.5, 0.5, 0.25, 0.75], 'the person with no checks counts')
+  assert.equal(s.weekDuring + s.weekOutside, s.weekAverage)
+  assert.equal(s.monthDuring + s.monthOutside, s.monthAverage)
+})
+
+test('app check stats: before the split begins its averages are 0, and the others are as ever', () => {
+  // As the server sends it: checks counted, none of them split.
+  const unsplit = { weekDuring: 0, weekOutside: 0, monthDuring: 0, monthOutside: 0 }
+  const s = stats([{ ...person('a', [0, 0, 0, 0, 0, 0, 7]), ...unsplit }, { ...person('b', none), ...unsplit }])
+  assert.deepEqual([s.weekDuring, s.weekOutside, s.monthDuring, s.monthOutside], [0, 0, 0, 0])
+  assert.equal(s.weekAverage, 0.5)
+  const nobody = stats([])
+  assert.deepEqual([nobody.weekDuring, nobody.weekOutside, nobody.monthDuring, nobody.monthOutside], [0, 0, 0, 0])
+})
+
 test('app check stats: equal averages get the same percentile', () => {
   const s = stats([
     person('a', [3, 0, 0, 0, 0, 0, 0]),

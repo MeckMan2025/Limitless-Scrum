@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.28',
+    date: '2026-12-15',
+    items: [
+      "📊 App checks now splits its averages in two: during robotics (while a meeting or competition on the calendar is happening) and outside robotics. Admins can find it in Settings › App checks when App check counts is on. Earlier checks can't be split, so the new averages start the day after this update.",
+    ],
+  },
+  {
     version: '1.8.27',
     date: '2026-12-15',
     items: [
