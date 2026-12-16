@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.32',
+    date: '2026-12-15',
+    items: [
+      "➕ Admins can now add a new role right in Settings › Role descriptions, and edit the description of roles your team added there too. New roles also show up on the Org Chart and can be given to people right away.",
+    ],
+  },
+  {
     version: '1.8.31',
     date: '2026-12-15',
     items: [

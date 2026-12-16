@@ -6,29 +6,23 @@ import { storedTeamScope } from '../lib/teamScope'
 import { inviteRoles } from '../lib/inviteRoles'
 import { useOrgChart, newGroupId } from '../lib/orgChart'
 import {
-  buildChart, flatGroups, hasOrder, tidyName, positionNameRefusal, ownPositions, protectedTags,
-  MAX_POSITION_NAME, GROUP_COLORS, BUILT_IN_PARENTS,
+  buildChart, flatGroups, hasOrder, ownPositions, protectedTags, GROUP_COLORS, BUILT_IN_PARENTS,
   addPositionPatch, describePatch, removePositionPatch, movePatch, groupPatch, removeGroupPatch, orderPatch, resetOrderPatch,
 } from '../lib/orgChartRules'
-import { PROTECT_HELP } from '../lib/protectedPositions'
 import { resetPermissionsPatch } from '../lib/permissionRules'
 import { usePositionPermissions } from '../lib/positionPermissions'
 import { usePermissions } from '../hooks/usePermissions'
 import { useToast } from './ToastProvider'
 import SettingsSection from './SettingsSection'
+import PositionForm, { useSubmit, FormEnd, groupOptions, field, label, mainButton } from './PositionForm'
 
 // Settings › Org chart: the team's own positions and groups, and the order of
 // the Org Chart, for Admins only (server/teamDocs.js org_chart). The built-in
 // positions can be moved and ordered too, and the built-in groups ordered;
 // neither can be renamed or deleted (src/lib/orgChartRules.js).
 
-const MAX_DESC = 600
 const MAX_GROUP_NAME = 40
-const field = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-brand-blue-dark disabled:opacity-60'
-const label = 'block text-xs font-semibold text-gray-600 mb-1'
 const plainButton = 'px-2.5 py-1 rounded-lg text-xs font-semibold text-gray-700 border border-gray-300 hover:bg-gray-100 disabled:opacity-50'
-const mainButton = 'px-4 py-2 rounded-lg text-sm font-semibold bg-brand-blue-dark text-white disabled:opacity-50'
-const cancelButton = 'px-4 py-2 rounded-lg text-sm font-semibold text-gray-700 border border-gray-300 hover:bg-gray-100 disabled:opacity-50'
 const DOT = { orange: 'bg-orange-500', blue: 'bg-blue-500', green: 'bg-green-500', teal: 'bg-teal-500', purple: 'bg-purple-500', red: 'bg-red-500' }
 const COLOR_NAME = { orange: 'Orange', blue: 'Blue', green: 'Green', teal: 'Teal', purple: 'Purple', red: 'Red' }
 
@@ -69,101 +63,7 @@ const usedText = (usage, tag) => {
   ].filter(Boolean).join(' · ')
 }
 
-// ---- the two forms -----------------------------------------------------------
-
-// Saving for a form: a save that fails shows why and keeps what was typed.
-function useSubmit(ready, save) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const submit = async (e) => {
-    e.preventDefault()
-    if (!ready || busy) return
-    setBusy(true)
-    setError('')
-    try {
-      await save()
-    } catch (err) {
-      setError(err?.message || "Couldn't save that. Try again.")
-      setBusy(false)
-    }
-  }
-  return { busy, error, submit }
-}
-
-function FormEnd({ error, ready, busy, onClose }) {
-  return (
-    <>
-      {error && <p className="text-xs text-red-700" role="alert">{error}</p>}
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="submit" disabled={!ready || busy} className={mainButton}>{busy ? 'Saving...' : 'Save'}</button>
-        <button type="button" onClick={onClose} disabled={busy} className={cancelButton}>Cancel</button>
-      </div>
-    </>
-  )
-}
-
-const groupOptions = (groups) => groups.map(g => {
-  const parent = g.parent && groups.find(x => x.id === g.parent)
-  return <option key={g.id} value={g.id}>{parent ? `${parent.name} › ${g.name}` : g.name}</option>
-})
-
-// A new position, or (with `position`) the description of one, and whether it
-// is protected (src/lib/protectedPositions.js).
-function PositionForm({ position, isProtected, hasPermissions, groups, taken, canSave, onSave, onClose }) {
-  const [name, setName] = useState(position?.tag || '')
-  const [desc, setDesc] = useState(position?.desc || '')
-  const [group, setGroup] = useState(groups[0]?.id || '')
-  // As it was when the form opened, like the description.
-  const [wasProtected] = useState(isProtected)
-  const [protect, setProtect] = useState(isProtected)
-  const tidy = tidyName(name)
-  const wrong = position || !tidy ? null
-    : positionNameRefusal(tidy) || (taken.includes(tidy.toLowerCase()) ? 'There is already a position with that name.' : null)
-  const ready = canSave && !!tidy && !wrong && desc.trim().length <= MAX_DESC && (!position || desc.trim() !== position.desc || protect !== wasProtected)
-  // Editing sends the protection only if it was changed here; a new position
-  // always does, so it never picks up an old mark left under its name.
-  const { busy, error, submit } = useSubmit(ready, () => onSave({ name: tidy, desc, group, protect: position && protect === wasProtected ? undefined : protect }))
-
-  return (
-    <form onSubmit={submit} className="space-y-3">
-      <h4 className="text-sm font-semibold text-gray-700">{position ? `Edit ${position.tag}` : 'New position'}</h4>
-      {!position && (
-        <div>
-          <label className={label} htmlFor="org-position-name">Name</label>
-          <input id="org-position-name" value={name} onChange={e => setName(e.target.value)} maxLength={MAX_POSITION_NAME} placeholder="Travel Lead" className={field} />
-          {wrong
-            ? <p className="text-xs text-red-700 mt-1">{wrong}</p>
-            : <p className="text-xs text-gray-600 mt-1">The name can't be changed later. To rename a position, add a new one and move people over.</p>}
-        </div>
-      )}
-      <div>
-        <label className={label} htmlFor="org-position-desc">Description</label>
-        <textarea id="org-position-desc" rows={3} value={desc} onChange={e => setDesc(e.target.value)} placeholder="Plans buses, hotels and meals for competitions." className={field} />
-        {desc.trim().length > MAX_DESC && <p className="text-xs text-red-700 mt-1">At most {MAX_DESC} characters.</p>}
-      </div>
-      {!position && (
-        <div>
-          <label className={label} htmlFor="org-position-group">Group</label>
-          <select id="org-position-group" value={group} onChange={e => setGroup(e.target.value)} className={field}>{groupOptions(groups)}</select>
-        </div>
-      )}
-      <div>
-        <label className="inline-flex items-center gap-2 text-sm font-semibold text-gray-700">
-          <input type="checkbox" checked={protect} onChange={e => setProtect(e.target.checked)} aria-describedby="org-position-protect-help" className="h-4 w-4 accent-brand-blue-dark" />
-          Protected position
-        </label>
-        <p id="org-position-protect-help" className="text-xs text-gray-600 mt-1">{PROTECT_HELP}</p>
-      </div>
-      <p className="text-xs text-gray-600">
-        {hasPermissions
-          ? "A new position is a title with a description: holding it doesn't let anyone do more in the app until an Admin ticks something for it in Settings › Position permissions."
-          : "A position is a title with a description. It doesn't change what anyone can do in the app."}
-        {' '}Protecting it only limits who can give it or take it away.
-      </p>
-      <FormEnd error={error} ready={ready} busy={busy} onClose={onClose} />
-    </form>
-  )
-}
+// ---- the group form (the position form is PositionForm.jsx) ------------------
 
 // A new group, or (with `group`) editing one.
 function GroupForm({ group, groups, canSave, onSave, onClose }) {

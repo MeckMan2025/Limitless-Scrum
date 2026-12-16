@@ -1,14 +1,17 @@
 import { useMemo, useState } from 'react'
-import { BookOpen } from 'lucide-react'
+import { BookOpen, Plus } from 'lucide-react'
 import { ROLE_DESC, roleLabel } from '../data/orgRoles'
 import { ROLE_GUIDE } from '../data/roleGuide'
 import { useRoleDescriptions } from '../lib/roleDescriptions'
 import { useOrgChart } from '../lib/orgChart'
-import { isBuiltInPosition, protectedTags, protectPatch } from '../lib/orgChartRules'
+import {
+  buildChart, flatGroups, ownPositions, isBuiltInPosition, protectedTags, protectPatch, addPositionPatch, describePatch,
+} from '../lib/orgChartRules'
 import { PROTECT_HELP, protectedMessage } from '../lib/protectedPositions'
 import { usePermissions } from '../hooks/usePermissions'
 import { useToast } from './ToastProvider'
 import SettingsSection from './SettingsSection'
+import PositionForm, { mainButton } from './PositionForm'
 
 // Settings › Role descriptions: a team's own wording for its roles, shown on
 // the Org Chart, in User Management's role pickers and in the role guide.
@@ -21,8 +24,17 @@ import SettingsSection from './SettingsSection'
 // Admins also protect a position here (src/lib/protectedPositions.js). That is
 // saved on its own, as soon as it is ticked, with the Org Chart, which only
 // Admins write; Save and Reset don't touch it.
+//
+// Admins can add a role here too. It is the same thing as a position added in
+// Settings › Org chart, saved in the Org Chart and never with the wording above,
+// so there is only one list of them.
 
 const MAX = 600
+// An added role in the list. Marked, so it can't be mistaken for a role guide
+// entry of the same name that isn't a position (Financial, Scrummers).
+const OWN = 'own:'
+const ownValue = (tag) => OWN + tag
+const isOwnValue = (v) => v.startsWith(OWN)
 const guideOf = Object.fromEntries(ROLE_GUIDE.flatMap(g => g.roles.map(r => [r.name, r])))
 const ROLES = [...new Set([...Object.keys(ROLE_DESC), ...Object.keys(guideOf)])]
   .filter(r => r !== 'Guest')
@@ -40,9 +52,9 @@ const tidy = (f) => ({
 })
 
 // The checkbox for Admins; for other leads, a line if the position is
-// protected.
+// protected. If the Org Chart couldn't load, the editor below says so.
 function Protection({ role }) {
-  const { saved, loaded, error, retry, save } = useOrgChart()
+  const { saved, loaded, save } = useOrgChart()
   const { canEditOrgChart } = usePermissions()
   const { addToast } = useToast()
   const [busy, setBusy] = useState(false)
@@ -66,20 +78,21 @@ function Protection({ role }) {
         Protected position
       </label>
       <p id="role-protect-help" className="text-xs text-gray-600 mt-1">{PROTECT_HELP}</p>
-      {error && (
-        <p className="text-xs text-red-700 mt-1" role="alert">
-          Couldn't load which positions are protected: {error}{' '}
-          <button type="button" onClick={() => retry()} className="font-semibold underline">Retry</button>
-        </p>
-      )}
     </div>
   )
 }
 
 export default function RoleDescriptionsEditor() {
   const { overrides, save, reset } = useRoleDescriptions()
+  const { saved, loaded, error: chartError, retry, save: saveOrgChart } = useOrgChart()
+  const { canEditOrgChart, canEditPermissions } = usePermissions()
   const { addToast } = useToast()
-  const [role, setRole] = useState(ROLES[0])
+  const [role, setRole] = useState(ROLES[0]) // a built-in role, or ownValue() of an added one
+  const [adding, setAdding] = useState(false)
+  const [formNo, setFormNo] = useState(0) // a new number starts an added role's form fresh
+  const own = useMemo(() => (canEditOrgChart ? ownPositions(saved) : []), [saved, canEditOrgChart])
+  const groups = useMemo(() => flatGroups(buildChart(saved)), [saved])
+  const taken = useMemo(() => own.map(p => p.tag.toLowerCase()), [own])
   const mine = overrides[role] || {}
   const guide = guideOf[role]
   // The wording in use now: the team's, or the default where it has none.
@@ -122,57 +135,116 @@ export default function RoleDescriptionsEditor() {
 
   const field = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue-dark'
   const customized = Object.keys(overrides).filter(r => overrides[r])
+  const builtInOptions = ROLES.map(r => <option key={r} value={r}>{roleLabel(r)}{overrides[r] ? ' (edited)' : ''}</option>)
+
+  // ---- the roles Admins added ----
+  const showAdd = canEditOrgChart && adding
+  const ownRole = own.find(p => ownValue(p.tag) === role)
+  // The one picked was deleted, here in Org chart or on another computer.
+  if (isOwnValue(role) && !ownRole) setRole(ROLES[0])
+  const freshForm = () => setFormNo(n => n + 1)
+  // A save that fails rejects, and the form shows why (PositionForm.jsx). The
+  // list is off meanwhile, so the answer finds the same role still picked.
+  const saveChart = async (patch, ok) => {
+    setBusy(true)
+    try { await saveOrgChart(patch) } finally { setBusy(false) }
+    addToast(ok, 'success')
+  }
+  const addRole = async ({ name, desc, group, protect }) => {
+    await saveChart(addPositionPatch(name, { desc, group, protect }), `Added the role ${name}`)
+    setAdding(false)
+    setRole(ownValue(name))
+    setEdits({})
+  }
+  const saveOwnRole = async ({ name, desc, protect }) => {
+    await saveChart(describePatch(name, desc, protect), `Saved the role ${name}`)
+    freshForm()
+  }
 
   return (
     <SettingsSection icon={BookOpen} title="Role descriptions">
       <p className="text-xs text-gray-600 mb-3">
         Your team's own wording for each role, shown on the Org Chart, in the role pickers and in the role guide. Each box starts with the wording in use now. To go back to the default, clear a box and save.
       </p>
-      <label className="block text-xs font-semibold text-gray-600 mb-1" htmlFor="role-desc-role">Role</label>
-      <select id="role-desc-role" value={role} onChange={pickRole} disabled={busy} className={`${field} mb-3`}>
-        {ROLES.map(r => <option key={r} value={r}>{roleLabel(r)}{overrides[r] ? ' (edited)' : ''}</option>)}
-      </select>
-      {/* Not for the guide's entries that aren't positions (Financial, Scrummers). */}
-      {isBuiltInPosition(role) && <Protection role={role} />}
-
-      <div className="space-y-3">
-        <div>
-          <label className="block text-xs font-semibold text-gray-600 mb-1" htmlFor="role-desc-desc">Short description</label>
-          <textarea id="role-desc-desc" rows={2} value={form.desc} onChange={set('desc')} placeholder={ROLE_DESC[role] || 'No default'} className={field} />
-          {form.desc.length > MAX && <p className="text-xs text-red-700 mt-1">At most {MAX} characters.</p>}
-        </div>
-        {guide && (
-          <>
-            <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1" htmlFor="role-desc-summary">Role guide summary</label>
-              <textarea id="role-desc-summary" rows={2} value={form.summary} onChange={set('summary')} placeholder={guide.summary} className={field} />
-              {form.summary.length > MAX && <p className="text-xs text-red-700 mt-1">At most {MAX} characters.</p>}
+      {canEditOrgChart && (
+        <>
+          <p className="text-xs text-gray-600 mb-3">
+            Roles you add here also appear on the Org Chart. To move or delete one, go to Settings › Org chart.
+          </p>
+          {chartError && (
+            <div className="mb-3 flex items-center gap-3 p-2 rounded-lg bg-amber-50 border border-amber-200" role="alert">
+              <p className="text-xs text-amber-800 flex-1">Couldn't load the roles your team added, or which positions are protected: {chartError}</p>
+              <button type="button" onClick={() => retry()} className="text-xs px-2.5 py-1 rounded-md bg-white border border-amber-300 text-amber-900 hover:bg-amber-100">Retry</button>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1" htmlFor="role-desc-objectives">Common objectives, one per line</label>
-              <textarea id="role-desc-objectives" rows={4} value={form.objectives} onChange={set('objectives')} placeholder={lines(guide.objectives)} className={field} />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1" htmlFor="role-desc-sources">Where to look, one per line</label>
-              <textarea id="role-desc-sources" rows={3} value={form.sources} onChange={set('sources')} placeholder={lines(guide.sources)} className={field} />
-            </div>
-          </>
-        )}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 mt-3">
-        <button onClick={onSave} disabled={!changed || tooLong || busy}
-          className="px-4 py-2 rounded-lg text-sm font-semibold bg-brand-blue-dark text-white disabled:opacity-50">
-          Save
-        </button>
-        {overrides[role] && (
-          <button onClick={onReset} disabled={busy}
-            className="px-4 py-2 rounded-lg text-sm font-semibold text-gray-700 border border-gray-300 hover:bg-gray-100 disabled:opacity-50">
-            Reset to default
+          )}
+          <button type="button" onClick={() => setAdding(true)} disabled={!loaded || adding || busy} className={`${mainButton} flex items-center gap-2 mb-3`}>
+            <Plus size={14} /> Add a role
           </button>
-        )}
-        {customized.length > 0 && <span className="text-xs text-gray-600">{customized.length} role{customized.length === 1 ? '' : 's'} edited</span>}
-      </div>
+        </>
+      )}
+      <label className="block text-xs font-semibold text-gray-600 mb-1" htmlFor="role-desc-role">Role</label>
+      <select id="role-desc-role" value={role} onChange={pickRole} disabled={busy || showAdd} className={`${field} mb-3 disabled:opacity-60`}>
+        {canEditOrgChart ? (
+          <>
+            <optgroup label="Built-in">{builtInOptions}</optgroup>
+            {own.length > 0 && (
+              <optgroup label="Added by your team">
+                {own.map(p => <option key={p.tag} value={ownValue(p.tag)}>{p.tag}</option>)}
+              </optgroup>
+            )}
+          </>
+        ) : builtInOptions}
+      </select>
+
+      {showAdd ? (
+        <PositionForm key="new" newHeading="New role" position={null} isProtected={false} hasPermissions={canEditPermissions} groups={groups} taken={taken} canSave={loaded} onSave={addRole} onClose={() => setAdding(false)} />
+      ) : ownRole ? (
+        <PositionForm key={`${role} ${formNo}`} position={ownRole} isProtected={protectedTags(saved).includes(ownRole.tag)} hasPermissions={canEditPermissions} groups={groups} taken={taken} canSave={loaded} onSave={saveOwnRole} onClose={freshForm} />
+      ) : (
+        <>
+          {/* Not for the guide's entries that aren't positions (Financial, Scrummers). */}
+          {isBuiltInPosition(role) && <Protection role={role} />}
+
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1" htmlFor="role-desc-desc">Short description</label>
+              <textarea id="role-desc-desc" rows={2} value={form.desc} onChange={set('desc')} placeholder={ROLE_DESC[role] || 'No default'} className={field} />
+              {form.desc.length > MAX && <p className="text-xs text-red-700 mt-1">At most {MAX} characters.</p>}
+            </div>
+            {guide && (
+              <>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1" htmlFor="role-desc-summary">Role guide summary</label>
+                  <textarea id="role-desc-summary" rows={2} value={form.summary} onChange={set('summary')} placeholder={guide.summary} className={field} />
+                  {form.summary.length > MAX && <p className="text-xs text-red-700 mt-1">At most {MAX} characters.</p>}
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1" htmlFor="role-desc-objectives">Common objectives, one per line</label>
+                  <textarea id="role-desc-objectives" rows={4} value={form.objectives} onChange={set('objectives')} placeholder={lines(guide.objectives)} className={field} />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1" htmlFor="role-desc-sources">Where to look, one per line</label>
+                  <textarea id="role-desc-sources" rows={3} value={form.sources} onChange={set('sources')} placeholder={lines(guide.sources)} className={field} />
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 mt-3">
+            <button onClick={onSave} disabled={!changed || tooLong || busy}
+              className="px-4 py-2 rounded-lg text-sm font-semibold bg-brand-blue-dark text-white disabled:opacity-50">
+              Save
+            </button>
+            {overrides[role] && (
+              <button onClick={onReset} disabled={busy}
+                className="px-4 py-2 rounded-lg text-sm font-semibold text-gray-700 border border-gray-300 hover:bg-gray-100 disabled:opacity-50">
+                Reset to default
+              </button>
+            )}
+            {customized.length > 0 && <span className="text-xs text-gray-600">{customized.length} role{customized.length === 1 ? '' : 's'} edited</span>}
+          </div>
+        </>
+      )}
     </SettingsSection>
   )
 }
