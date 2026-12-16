@@ -44,7 +44,10 @@ export const FEATURES = [
   { key: 'intro', label: 'Intro screen', desc: 'The "Tap to enter" screen when the app opens.' },
   // homeOnly: our own team's. Nobody is counted on a visiting team
   // (server/appVisits.js), so Settings doesn't offer them the switch.
-  { key: 'appVisits', label: 'App check counts', desc: 'Counts how many times a day each person opens the app. Only Admins see the numbers.', homeOnly: true },
+  { key: 'appVisits', label: 'App check counts', desc: 'Counts how many times a day each person opens the app. Only Admins see the numbers, unless the App check leaderboard is on.', homeOnly: true },
+  // Off from the start: it shows the team numbers only Admins saw before, so a
+  // lead chooses it.
+  { key: 'checkLeaderboard', label: 'App check leaderboard', desc: 'Shows the team who checked the app most in the last 7 days, with names and counts, on the home page. Needs Home dashboard and App check counts on.', homeOnly: true },
 ]
 
 // Pages every account keeps whatever is switched off: where the switches are,

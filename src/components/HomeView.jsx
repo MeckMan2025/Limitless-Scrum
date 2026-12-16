@@ -10,7 +10,7 @@ import { supabase } from '../supabase'
 import NotificationBell from './NotificationBell'
 import { uploadImageFile } from '../lib/photos'
 import { HOME_TEAM_NUMBER } from '../data/team'
-import { HOME_WIDGETS, BACKGROUND_PRESETS, useHomeScreen, setWidgetHidden, setBackground, backgroundStyle, homeEditRequested, clearHomeEditRequest } from '../lib/homeScreen'
+import { HOME_WIDGETS, BACKGROUND_PRESETS, useHomeScreen, setWidgetHidden, setBackground, backgroundStyle, homeEditRequested, clearHomeEditRequest, leaderboardSize } from '../lib/homeScreen'
 import { useTheme } from '../lib/theme'
 import { taskLabel } from '../lib/taskProject'
 import { useFeatures } from '../lib/features'
@@ -18,6 +18,7 @@ import { todayKey } from '../lib/teamTime'
 import PollsCard from './PollsCard'
 import AnnouncementsCard from './AnnouncementsCard'
 import HomeNotifications from './HomeNotifications'
+import CheckLeaderboard from './CheckLeaderboard'
 import { shownOnCalendar } from '../lib/calendarShown'
 import { channelName } from '../lib/realtimeChannel'
 
@@ -170,7 +171,7 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
 
   // What the team has hidden, and the background (lib/homeScreen.js). Leads
   // change both here, in edit mode.
-  const { hidden = {}, background } = useHomeScreen()
+  const { hidden = {}, background, checkLeaderboardSize } = useHomeScreen()
   // Edit mode is opened from Settings ("Edit home screen"), which leaves a
   // note for this page to pick up as it opens (lib/homeScreen.js).
   const [editing, setEditing] = useState(() => canEditTeamSettings && homeEditRequested())
@@ -445,6 +446,12 @@ function HomeView({ onTabChange, onOpenTask, onOpenSpecial }) {
           {/* Polls: a feature switch of their own (on unless a lead turns it off). */}
           {features.polls && !editing && <PollsCard />}
         </div>
+
+        {/* Who checked the app most this week: our own team's, and only while
+            the checks are being counted too. */}
+        {features.checkLeaderboard && features.appVisits && isHomeTeam && !isGuest && !editing && (
+          <CheckLeaderboard size={leaderboardSize(checkLeaderboardSize)} />
+        )}
 
         {/* Mini Week Calendar */}
 

@@ -17,7 +17,7 @@ import { teamPositions, protectedRefusal } from './orgPositions.js'
 import { handlePlanAction, isApproverAccountOrEmail } from './planRules.js'
 import { handleNotify } from './notify.js'
 import { fireDue } from './scheduled.js'
-import { reportRefusal, visitReport, forgetVisits } from './appVisits.js'
+import { reportRefusal, visitReport, leaderboardRefusal, leaderboard, forgetVisits } from './appVisits.js'
 import { pollVoters } from './pollRules.js'
 import { pushTest } from './push.js'
 
@@ -225,6 +225,11 @@ export async function handleFunction(method, name, body, claims) {
   if (name === 'app-visits') {
     const refusal = await reportRefusal(claims)
     return refusal ? fail(403, refusal) : { status: 200, body: await visitReport() }
+  }
+  // Who opened it most in the last 7 days, for our team's home page (appVisits.js).
+  if (name === 'app-check-leaderboard') {
+    const refusal = await leaderboardRefusal(claims)
+    return refusal ? fail(403, refusal) : { status: 200, body: await leaderboard() }
   }
   // Who voted for what on an anonymous poll, for Admins and Team Leads
   // (pollRules.js). Only ever answered to the caller: never publish any of it.

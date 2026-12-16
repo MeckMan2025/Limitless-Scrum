@@ -16,14 +16,18 @@
 // (roboticsTime.js), decided as each check is counted; no clock times are kept.
 // Rows from before 1.8.28 lack it and can't be split afterwards.
 //
-// Who sees it: our Admins (the Co-Founder tag), through reportRefusal and
-// visitReport (functions.js app-visits). rest.js refuses app_visits to
-// everyone, and the rows are never published, so there is no other way in.
+// Who sees it: all of it, our Admins (the Co-Founder tag), through
+// reportRefusal and visitReport (functions.js app-visits). While the
+// checkLeaderboard switch is on too, our own team's members see the names and
+// 7-day totals of the people at the top, through leaderboardRefusal and
+// leaderboard (functions.js app-check-leaderboard). rest.js refuses app_visits
+// to everyone, and the rows are never published, so there is no other way in.
 
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { callerScope, keyOf } from './teamScope.js'
 import { duringRobotics } from './roboticsTime.js'
 import { TEAM_ZONE } from '../src/lib/teamTime.js'
+import { leaderboardSize } from '../src/lib/checkLeaderboard.js'
 
 export const VISITS_TABLE = 'app_visits'
 export const AWAY_MS = 30 * 60 * 1000
@@ -51,10 +55,12 @@ const lastBeat = new Map()
 
 const isSplit = (row) => typeof row.robotics === 'number'
 
-async function switchedOn() {
-  const rows = await readTable(pool, 'scouting_schedule', new URLSearchParams({ id: 'eq.feature_switches' }))
-  return rows.find((r) => r.id === 'feature_switches')?.data?.appVisits === true
+// One of our team's shared documents (teamDocs.js), {} when nobody has saved it.
+async function teamDoc(id) {
+  const rows = await readTable(pool, 'scouting_schedule', new URLSearchParams({ id: `eq.${id}` }))
+  return rows.find((r) => r.id === id)?.data ?? {}
 }
+const switchedOn = async () => (await teamDoc('feature_switches')).appVisits === true
 
 // One heartbeat, saved. old: the person's profile as it was before it.
 // Returns whether it counted as a check. The database is only asked when
@@ -157,6 +163,32 @@ export async function visitReport(now = Date.now()) {
     }))
     .sort((a, b) => a.name.localeCompare(b.name))
   return { since, days, weekDays, monthDays, splitSince, splitWeekDays, splitMonthDays, people }
+}
+
+// ---- the leaderboard ---------------------------------------------------------
+
+// Why this caller may not see the leaderboard, or null. Any member of our own
+// team may, while both switches are on.
+export async function leaderboardRefusal(claims) {
+  const scope = await callerScope(claims)
+  if (!scope || scope.team !== null || scope.teamLogin || scope.guest) return "Only our own team's members can see the app check leaderboard"
+  const switches = await teamDoc('feature_switches')
+  if (switches.appVisits !== true) return 'App check counts are switched off'
+  return switches.checkLeaderboard === true ? null : 'The app check leaderboard is switched off'
+}
+
+// { size, people: [{ id, name, checks, place }] }: the most checks over the
+// report's 7 days first, then by name. Equal counts share a place (1, 2, 2, 4).
+// The whole team reads this, so nothing else of the report goes in it, and
+// nobody is shown to have no checks.
+export async function leaderboard(now = Date.now()) {
+  const size = leaderboardSize((await teamDoc('home_screen')).checkLeaderboardSize)
+  const ranked = (await visitReport(now)).people
+    .map(({ id, name, counts }) => ({ id, name, checks: counts.reduce((sum, n) => sum + n, 0) }))
+    .filter((p) => p.checks > 0)
+    .sort((a, b) => b.checks - a.checks || a.name.localeCompare(b.name))
+  const people = ranked.slice(0, size).map((p) => ({ ...p, place: ranked.findIndex((q) => q.checks === p.checks) + 1 }))
+  return { size, people }
 }
 
 // ---- cleaning up -------------------------------------------------------------

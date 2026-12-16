@@ -617,3 +617,100 @@ test('app checks: when the calendar cannot be read, that check is not counted an
   assert.ok((await get(late, late.id)).last_seen_at, 'saved')
   assert.deepEqual(await countsOf(late), {})
 })
+
+// ---- the app check leaderboard (appVisits.js leaderboard) ----
+
+const board = (who) => h.api('POST', '/functions/v1/app-check-leaderboard', { auth: who.token, body: {} })
+const saveDoc = async (id, data) => assert.equal((await h.rest(lead.token, 'POST', '/scouting_schedule', {
+  body: { id, data }, headers: { Prefer: 'resolution=merge-duplicates, return=representation' },
+})).status, 201, JSON.stringify(data))
+const putCount = (id, day, count) => db.putRow(db.pool, 'app_visits', { id: `${id}:${day}`, user_id: id, day, count })
+
+test('app check leaderboard: for our own members, while both switches are on', async () => {
+  await clearCounts()
+  await putCount(member.id, visits.dayOf(Date.now()), 2)
+
+  for (const [appVisits, checkLeaderboard] of [[true, null], [true, false], [false, true], [false, false]]) {
+    await saveDoc('feature_switches', { appVisits, checkLeaderboard })
+    for (const who of [member, lead]) {
+      const r = await board(who)
+      assert.equal(r.status, 403, `${appVisits} ${checkLeaderboard}`)
+      assert.match(r.body.error, /switched off/)
+      assert.equal(r.body.people, undefined)
+    }
+  }
+
+  await saveDoc('feature_switches', { appVisits: true, checkLeaderboard: true })
+  for (const who of [member, pm, other, lead]) {
+    const r = await board(who)
+    assert.equal(r.status, 200)
+    assert.deepEqual(r.body, { size: 10, people: [{ id: member.id, name: 'Mo Member', checks: 2, place: 1 }] }, 'and nothing else')
+  }
+  assert.equal((await report(member)).status, 403, 'the full report is still for Admins')
+
+  assert.equal((await h.api('POST', '/functions/v1/app-check-leaderboard', { body: {} })).status, 401, 'signed out')
+  const refused = async (why, who) => {
+    const r = await board(who)
+    assert.equal(r.status, 403, why)
+    assert.equal(r.body.people, undefined, why)
+  }
+  await refused('a visiting team', visitor)
+  await refused("a visiting team's login", coach)
+  await refused('no profile yet', await h.signup('noprofile@example.org'))
+  const { rows } = await db.pool.query(`select id, data from rows where tbl = 'profiles' and id = any($1)`, [[member.id, coach.id]])
+  await setProfile(member, { authority_tier: 'guest' })
+  await refused('a guest', member)
+  await setProfile(member, { authority_tier: 'teammate', function_tags: ['Guest'] })
+  await refused('a guest by tag', member)
+  await setProfile(coach, { function_tags: ['Team'], team_number: null })
+  await refused('a team login of ours', coach)
+  for (const r of rows) await db.pool.query(`update rows set data = $2 where tbl = 'profiles' and id = $1`, [r.id, r.data])
+})
+
+test('app check leaderboard: the last 7 days, most first, ties sharing a place, cut to the chosen size', async () => {
+  await clearCounts()
+  const now = Date.parse('2026-07-10T17:00:00Z')
+  assert.deepEqual(await visits.leaderboard(now), { size: 10, people: [] }, 'nobody yet')
+
+  await putCount(lead.id, '2026-07-08', 7)
+  await putCount(pm.id, '2026-07-09', 5)
+  await putCount(member.id, '2026-07-03', 50) // the day before the 7
+  await putCount(member.id, '2026-07-04', 3)
+  await putCount(member.id, '2026-07-10', 2)
+  await putCount(other.id, '2026-07-10', 1)
+  await putCount(visitor.id, '2026-07-10', 99)
+  await putCount(coach.id, '2026-07-10', 99)
+  const top = [
+    { id: lead.id, name: 'Pat Lead', checks: 7, place: 1 },
+    { id: member.id, name: 'Mo Member', checks: 5, place: 2 },
+    { id: pm.id, name: 'Paula PM', checks: 5, place: 2 },
+    { id: other.id, name: 'Olive Other', checks: 1, place: 4 },
+  ]
+  assert.deepEqual(await visits.leaderboard(now), { size: 10, people: top }, 'our people with checks only')
+
+  // More people than any size, all level with Olive.
+  const extras = Array.from({ length: 30 }, (_, i) => `board-${String(i).padStart(2, '0')}`)
+  try {
+    for (const id of extras) {
+      await db.putRow(db.pool, 'profiles', { id, display_name: `Zed ${id}`, function_tags: [], authority_tier: 'teammate' })
+      await putCount(id, '2026-07-10', 1)
+    }
+    const usual = await visits.leaderboard(now)
+    assert.deepEqual([usual.size, usual.people.length], [10, 10])
+    assert.deepEqual(usual.people.slice(0, 4), top)
+    assert.deepEqual(usual.people.slice(4).map((p) => [p.id, p.place]), extras.slice(0, 6).map((id) => [id, 4]), 'cut in the middle of a tie')
+
+    for (const size of [3, 5, 10, 15, 20, 25]) {
+      await saveDoc('home_screen', { checkLeaderboardSize: size })
+      const r = await visits.leaderboard(now)
+      assert.deepEqual([r.size, r.people.length], [size, size])
+    }
+    for (const bad of [4, 0, -3, 1000, '5', true, null]) {
+      await saveDoc('home_screen', { checkLeaderboardSize: bad })
+      const r = await visits.leaderboard(now)
+      assert.deepEqual([r.size, r.people.length], [10, 10], `saved as ${JSON.stringify(bad)}`)
+    }
+  } finally {
+    for (const id of extras) await db.deleteRow(db.pool, 'profiles', id)
+  }
+})

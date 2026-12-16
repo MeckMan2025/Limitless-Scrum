@@ -134,7 +134,7 @@ export default function AppVisits() {
   return (
     <SettingsSection icon={Activity} title="App checks">
       <p className="text-xs text-gray-600 mb-3">
-        How many times a day each person opens the app. A check is opening the app, or coming back to it, after at least 30 minutes away. Using a phone and a computer at the same time counts once. Only Admins see this.
+        How many times a day each person opens the app. A check is opening the app, or coming back to it, after at least 30 minutes away. Using a phone and a computer at the same time counts once. Only Admins see this full report. When the App check leaderboard is on, it shows the top people's 7-day totals to the team.
       </p>
       {!report && !error && <p className="text-xs text-gray-600 mb-2 animate-pulse" role="status">Loading app checks...</p>}
       {error && (

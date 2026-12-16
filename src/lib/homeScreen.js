@@ -1,5 +1,8 @@
 import { teamDoc } from './teamDoc'
 
+// The leaderboard's sizes, and the one to use for what is saved.
+export { LEADERBOARD_SIZES, leaderboardSize } from './checkLeaderboard'
+
 // How the home screen looks, for the whole team: which widgets are hidden and
 // what is behind them. Leads change it from the home screen itself ("Edit home
 // screen"); it is the team's (teamDoc.js), so it is the same for everyone on
@@ -39,8 +42,13 @@ export const BACKGROUND_PRESETS = [
 
 const doc = teamDoc('home_screen', 'scrum-home-screen')
 
-// { hidden: { week: true, ... }, background: { kind, ... } }
+// { hidden: { week: true, ... }, background: { kind, ... }, checkLeaderboardSize: 10 }
 export const useHomeScreen = () => doc.use()
+
+// How many people the app check leaderboard lists (Settings › Home screen).
+export function setLeaderboardSize(size) {
+  return doc.set({ checkLeaderboardSize: size })
+}
 
 // Only the change is written, onto the server's copy (teamDoc.js).
 export function setWidgetHidden(key, hidden) {

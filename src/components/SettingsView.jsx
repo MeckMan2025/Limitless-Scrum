@@ -9,7 +9,7 @@ import SettingsSection from './SettingsSection'
 import { FEATURES, useFeatures, setFeature, useFeaturesStatus } from '../lib/features'
 import { usePermissions } from '../hooks/usePermissions'
 import { THEME_CHOICES, useTheme, setThemeChoice } from '../lib/theme'
-import { requestHomeEdit } from '../lib/homeScreen'
+import { requestHomeEdit, useHomeScreen, LEADERBOARD_SIZES, leaderboardSize, setLeaderboardSize } from '../lib/homeScreen'
 import BoardsSettings from './BoardsSettings'
 import RoleDescriptionsEditor from './RoleDescriptionsEditor'
 import MessageGroupsEditor from './MessageGroupsEditor'
@@ -52,6 +52,13 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
   const resetNav = () => {
     setNavError('')
     resetNavOrder().catch((e) => setNavError(e?.message || 'Could not reset the menu order. Try again.'))
+  }
+  // How many people the home page's app check leaderboard lists.
+  const { checkLeaderboardSize } = useHomeScreen()
+  const [sizeError, setSizeError] = useState('')
+  const changeSize = (size) => {
+    setSizeError('')
+    setLeaderboardSize(size).catch((e) => setSizeError(e?.message || 'Could not save the leaderboard size. Try again.'))
   }
   // The switch being saved: it shows as flipped at once, but App checks must
   // wait for the server, which refuses the numbers while its copy is off.
@@ -167,6 +174,21 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
           >
             Edit home screen
           </button>
+          {features.checkLeaderboard && features.appVisits && !visiting && (
+            <div className="mt-4">
+              <label className="flex flex-wrap items-center gap-2 text-sm font-medium text-gray-700">
+                People on the leaderboard
+                <select
+                  value={leaderboardSize(checkLeaderboardSize)}
+                  onChange={(e) => changeSize(Number(e.target.value))}
+                  className="px-2 py-1 rounded-lg border border-gray-300 text-sm text-gray-800 bg-white"
+                >
+                  {LEADERBOARD_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </label>
+              {sizeError && <p className="text-xs text-red-600 mt-2" role="alert">{sizeError}</p>}
+            </div>
+          )}
         </SettingsSection>
       )}
 

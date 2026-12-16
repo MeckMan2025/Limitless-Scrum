@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.9.1',
+    date: '2026-12-15',
+    items: [
+      "🏆 The home page can now show a leaderboard of who checked Limitless Scrum most in the last 7 days. It starts off: a lead can turn on App check leaderboard in Settings › Features (App check counts must be on too) and choose how many people it lists in Settings › Home screen. When it's on, teammates can see the names and check counts of the people listed.",
+    ],
+  },
+  {
     version: '1.9.0',
     date: '2026-12-15',
     items: [
