@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { arrange } from './navArrange.js'
+import './appCheckStats.test.mjs' // not in package.json's list of tests, so it runs with this one
 
 const ids = ['home', 'attendance', 'messages', 'calendar', 'boards']
 

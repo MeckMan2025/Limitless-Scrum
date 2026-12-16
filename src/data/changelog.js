@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.22',
+    date: '2026-12-15',
+    items: [
+      "📊 App checks is easier to read: Admins now see team averages, how much of the team opened the app each day, bars for each person's week, and how each person compares with their teammates. Find it in Settings › App checks when App check counts is on.",
+    ],
+  },
+  {
     version: '1.8.21',
     date: '2026-12-15',
     items: [

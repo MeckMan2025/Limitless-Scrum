@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Activity } from 'lucide-react'
 import { jsonHeaders } from '../lib/restHeaders'
+import { appCheckStats } from '../lib/appCheckStats'
 
-// Settings › App checks: how many times each person opened the app on each of
-// the last 7 days, with weekly and monthly averages. For Admins, while the App
-// check counts switch is on. The server counts and decides who may see it
-// (server/appVisits.js).
+// Settings › App checks: how much of the team opens the app, and how many times
+// each person opened it on each of the last 7 days, with weekly and monthly
+// averages. For Admins, while the App check counts switch is on. The server
+// counts and decides who may see it (server/appVisits.js); the team figures are
+// worked out here (appCheckStats.js).
 
 // A day from the server (YYYY-MM-DD) is a calendar date, so it is read and
 // printed in one zone, whatever the device is set to.
@@ -15,6 +17,62 @@ const fullDate = (day) => dateText(day, { weekday: 'long', month: 'long', day: '
 const dayCount = (n) => `${n} ${n === 1 ? 'day' : 'days'}`
 // Once in a month is not never.
 const average = (n) => (n > 0 && n < 0.05 ? 'under 0.1' : n.toFixed(1))
+const ofTeam = ({ count, percent }, size) => `${count} of ${size} (${percent}%)`
+
+// One upright bar; the track behind it is the full scale. The value is always
+// beside it as text, so screen readers skip the bar. A day before counting
+// began keeps the space and draws nothing.
+function Bar({ value, max, counted, size, track }) {
+  return (
+    <span className={`flex items-end mx-auto rounded-sm overflow-hidden ${size} ${counted ? track : ''}`} aria-hidden="true">
+      {counted && value > 0 && <span className="block w-full min-h-[2px] bg-brand-blue-dark" style={{ height: `${(value / max) * 100}%` }} />}
+    </span>
+  )
+}
+
+// A day before counting began: not a 0, which would look like nobody came.
+function NotCounted() {
+  return <><span aria-hidden="true">–</span><span className="sr-only">Not counted</span></>
+}
+
+function TeamBlock({ stats, days }) {
+  const figures = [
+    ['Opened the app today', ofTeam(stats.today, stats.size)],
+    ['Opened it in the last 7 days', ofTeam(stats.week, stats.size)],
+    ['Team 7-day average', average(stats.weekAverage), 'checks per person per day'],
+    ['Team 30-day average', average(stats.monthAverage), 'checks per person per day'],
+  ]
+  return (
+    <div className="mb-4">
+      <h4 className="text-sm font-semibold text-gray-700 mb-1">Team</h4>
+      <p className="text-xs text-gray-600 mb-2">Team figures include people with no checks, and today is still counting.</p>
+      <dl className="grid grid-cols-2 lg:grid-cols-4 gap-2 mb-3">
+        {figures.map(([label, value, unit]) => (
+          <div key={label} className="px-3 py-2 rounded-lg bg-gray-50">
+            <dt className="text-xs text-gray-600">{label}</dt>
+            <dd className="text-sm font-semibold text-gray-700 tabular-nums">
+              {value}
+              {unit && <span className="block text-xs font-normal text-gray-600">{unit}</span>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <h5 className="text-xs font-semibold text-gray-700 mb-1.5">Share of the team that opened the app each day</h5>
+      <dl className="grid grid-cols-7 text-center">
+        {days.map((day, i) => (
+          // Reversed: the day is read first, and shown under its bar.
+          <div key={day} title={fullDate(day)} className="flex flex-col-reverse">
+            <dt className="text-xs text-gray-600 mt-1">{i === days.length - 1 ? 'Today' : weekday(day)}</dt>
+            <dd className="text-xs font-semibold text-gray-700 tabular-nums">
+              {stats.counted[i] ? `${stats.shares[i]}%` : <NotCounted />}
+              <Bar value={stats.shares[i]} max={100} counted={stats.counted[i]} size="mt-1 h-24 w-6 sm:w-8" track="bg-gray-100" />
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  )
+}
 
 export default function AppVisits() {
   const [report, setReport] = useState(null)
@@ -36,6 +94,7 @@ export default function AppVisits() {
 
   const people = report?.people || []
   const empty = report && (!report.since || people.length === 0)
+  const stats = report && !empty ? appCheckStats(report) : null
 
   return (
     <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
@@ -56,7 +115,7 @@ export default function AppVisits() {
       {empty && (
         <p className="text-sm text-gray-600">No checks counted yet. The first one is counted when someone opens the app after at least 30 minutes away.</p>
       )}
-      {report && !empty && (
+      {stats && (
         <>
           <p className="text-xs text-gray-600 mb-3">
             Counting began on {fullDate(report.since)}. The averages are checks per day over the last 7 and the last 30 days, today included.
@@ -64,15 +123,20 @@ export default function AppVisits() {
               ? ` There ${report.weekDays === 1 ? 'is' : 'are'} only ${dayCount(report.weekDays)} of counts so far, so for now both averages are over ${dayCount(report.weekDays)}.`
               : report.monthDays < 30 && ` There are only ${dayCount(report.monthDays)} of counts so far, so for now the 30-day average is over ${dayCount(report.monthDays)}.`}
           </p>
+          <TeamBlock stats={stats} days={report.days} />
           <ul className="space-y-2" aria-label="App checks by person">
-            {people.map(p => (
+            {people.map((p, n) => (
               <li key={p.id} className="px-3 py-2 rounded-lg bg-gray-50">
                 <p className="text-sm font-medium text-gray-700 break-words">{p.name}</p>
                 <dl className="grid grid-cols-7 my-1.5 text-center">
                   {report.days.map((day, i) => (
                     <div key={day} title={fullDate(day)}>
                       <dt className="text-xs text-gray-600">{weekday(day)}</dt>
-                      <dd className="text-sm font-semibold text-gray-700 tabular-nums">{p.counts[i]}</dd>
+                      <dd className="text-sm font-semibold text-gray-700 tabular-nums">
+                        {/* One scale for everyone, so cards can be compared. */}
+                        <Bar value={p.counts[i]} max={stats.highest} counted={stats.counted[i]} size="my-1 h-8 w-4" track="bg-gray-200" />
+                        {stats.counted[i] ? p.counts[i] : <NotCounted />}
+                      </dd>
                     </div>
                   ))}
                 </dl>
@@ -80,6 +144,9 @@ export default function AppVisits() {
                   <span>7-day average: <span className="font-semibold text-gray-700 tabular-nums">{average(p.week)}</span></span>
                   <span>30-day average: <span className="font-semibold text-gray-700 tabular-nums">{average(p.month)}</span></span>
                 </p>
+                {stats.percentiles[n] !== null && (
+                  <p className="mt-0.5 text-xs text-gray-600">7-day average is higher than {stats.percentiles[n]}% of teammates</p>
+                )}
               </li>
             ))}
           </ul>
