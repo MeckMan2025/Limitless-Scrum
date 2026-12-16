@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.23',
+    date: '2026-12-15',
+    items: [
+      "🔎 You can now filter any Scrum board by project with the Project menu above the columns. It goes back to All projects when you leave the board, so you never have to remember to turn it off.",
+    ],
+  },
+  {
     version: '1.8.22',
     date: '2026-12-15',
     items: [

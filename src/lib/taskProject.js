@@ -30,9 +30,25 @@ export function taskLabel(task) {
 // Projects with at least one unfinished task, A–Z, for the picker. Spelled
 // the way it was first seen, so "drivetrain" and "Drivetrain" are one entry.
 export function activeProjects(tasks) {
+  return projectNames((tasks || []).filter(t => !isDone(t?.status)))
+}
+
+// Projects on a board's columns, A–Z, for the board's Project menu. Unlike
+// activeProjects this counts the Done column: those tasks are waiting for
+// sign-off and still on the board. Only "completed" ones have left it.
+export function boardProjects(tasks) {
+  return projectNames((tasks || []).filter(t => t?.status !== 'completed'))
+}
+
+// Whether a task belongs to the chosen project. No project chosen: they all do.
+export function inProject(task, project) {
+  const wanted = cleanProject(project).toLowerCase()
+  return !wanted || cleanProject(task?.project).toLowerCase() === wanted
+}
+
+function projectNames(tasks) {
   const seen = new Map()
-  for (const t of tasks || []) {
-    if (isDone(t?.status)) continue
+  for (const t of tasks) {
     const name = cleanProject(t?.project)
     if (name && !seen.has(name.toLowerCase())) seen.set(name.toLowerCase(), name)
   }

@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { taskLabel, activeProjects } from './lib/taskProject'
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react'
+import { taskLabel, activeProjects, boardProjects, inProject } from './lib/taskProject'
 import { completionFields, daysLate, latenessLabel, prettyDone } from './lib/taskDone'
 import { signoffSummary } from './lib/taskSignoff'
 import { onlyMyTeam, scopeQuery, stampStored, storedTeamScope, teamScope } from './lib/teamScope'
@@ -495,6 +495,9 @@ function App() {
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [trashOpen, setTrashOpen] = useState(false)
   const [showCompleted, setShowCompleted] = useState(false)
+  // The project a board is filtered to; '' is all of them. Never saved, so
+  // nobody comes back later and thinks tasks are missing.
+  const [projectFilter, setProjectFilter] = useState('')
   const [isRequestModalOpen, setIsRequestModalOpen] = useState(false)
   const [editingTask, setEditingTask] = useState(null)
 
@@ -869,6 +872,11 @@ function App() {
     if (activeTab !== 'special-controls') { setSpecialView(null); setSpecialFrom(null) }
   }, [activeTab])
 
+  // Leaving the board (another screen, another board, a person's task page)
+  // clears its project filter. A layout effect, so the next board is never
+  // seen filtered for a moment first.
+  useLayoutEffect(() => { setProjectFilter('') }, [activeTab, viewPersonTasks])
+
   const isMain = activeTab === MAIN_BOARD.id
   // Main gathers every board. A task on two sides is one row, not two, so it
   // is keyed by id — the multi-side tasks genuinely live on several boards.
@@ -884,6 +892,10 @@ function App() {
   // Projects with unfinished tasks on any board this account can see, for the
   // task form's Project picker.
   const projectList = useMemo(() => activeProjects(Object.values(tasksByTab).flat()), [tasksByTab])
+
+  // The board's Project menu. The chosen project goes in first, so it stays in
+  // the menu, spelled as it was picked, even once its last task has left.
+  const projectMenu = boardProjects([{ project: projectFilter }, ...tasks])
 
   // Home opens the read-only task details (everyone can read; editing stays
   // with leads inside that popup) rather than jumping to the board editor.
@@ -1059,12 +1071,12 @@ function App() {
   const PRIORITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3 }
   const getTasksByStatus = (status) => {
     return tasks
-      .filter(task => task.status === status)
+      .filter(task => task.status === status && inProject(task, projectFilter))
       .sort((a, b) => (PRIORITY_ORDER[a.priority] ?? 2) - (PRIORITY_ORDER[b.priority] ?? 2))
   }
 
   const completedTasks = tasks
-    .filter(task => task.status === 'completed')
+    .filter(task => task.status === 'completed' && inProject(task, projectFilter))
     .sort((a, b) => (PRIORITY_ORDER[a.priority] ?? 2) - (PRIORITY_ORDER[b.priority] ?? 2))
 
   const handleAddTask = async (newTask) => {
@@ -1116,6 +1128,8 @@ function App() {
       syncCache(updated)
       return updated
     })
+    // A task someone just added is never hidden from them by the filter.
+    if (!inProject(localTask, projectFilter)) setProjectFilter('')
     setIsModalOpen(false)
     setPrefillAssignee('')
 
@@ -1898,6 +1912,31 @@ function App() {
         {/* Board */}
         <main className="flex-1 p-4 overflow-x-auto">
 
+          {/* Show one project's tasks. Hidden when no task here has a project. */}
+          {projectMenu.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-4 text-sm text-gray-200">
+              <label htmlFor="board-project" className="font-semibold">Project</label>
+              <select
+                id="board-project"
+                value={projectFilter}
+                onChange={e => setProjectFilter(e.target.value)}
+                className="max-w-full px-3 py-2 rounded-lg border border-brand-black-line bg-brand-black-soft text-gray-100 focus:ring-2 focus:ring-brand-blue focus:border-transparent"
+              >
+                <option value="">All projects</option>
+                {projectMenu.map(name => <option key={name} value={name}>{name}</option>)}
+              </select>
+              {projectFilter && (<>
+                <span role="status">Showing only this project</span>
+                <button
+                  onClick={() => setProjectFilter('')}
+                  className="px-3 py-2 rounded-lg border border-brand-black-line bg-brand-black-soft hover:bg-brand-black-line font-semibold text-gray-100 transition-colors"
+                >
+                  Clear
+                </button>
+              </>)}
+            </div>
+          )}
+
           <DragDropContext onDragEnd={handleDragEnd}>
             <div className="grid grid-cols-1 md:grid-cols-5 gap-4 min-w-[300px]">
               {COLUMNS.map(column => (
@@ -1976,7 +2015,7 @@ function App() {
 
             {showCompleted && (
               completedTasks.length === 0 ? (
-                <p className="text-sm text-gray-400 mt-3 ml-2">No completed tasks yet.</p>
+                <p className="text-sm text-gray-400 mt-3 ml-2">{projectFilter ? 'No completed tasks in this project.' : 'No completed tasks yet.'}</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 mt-3">
                   {completedTasks.map(task => (
