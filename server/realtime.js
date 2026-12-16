@@ -21,7 +21,7 @@ import { WebSocketServer } from 'ws'
 import { filterRows } from '../src/lib/restQuery.js'
 import { verifyJwt } from './auth.js'
 import { readAllowed, primeReadAccess, shapeFor } from './readRules.js'
-import { isPrivate, canSee } from './dm.js'
+import { DM_TABLE, isPrivate, canSee } from './dm.js'
 
 const sockets = new Set()
 const presence = new Map() // topic -> Map(socket -> { key, ref, meta })
@@ -213,6 +213,23 @@ export function publish(changes) {
           },
         })
       }
+    }
+  }
+}
+
+// ---- typing ----------------------------------------------------------------------
+
+// Tell these people someone is typing to them. Who they are is decided by
+// dm.js typingAudience, never by a browser. It goes over the channel their
+// Messages already has open, the one listening to direct_messages.
+export function sendTyping(userIds, payload) {
+  const to = new Set(userIds.map(String))
+  if (!to.size) return
+  for (const s of sockets) {
+    if (!s.claims || !to.has(String(s.claims.sub))) continue
+    for (const [topic, ch] of s.channels) {
+      if (!ch.bindings.some((b) => b.table === DM_TABLE)) continue
+      send(s, ch.joinRef, null, topic, 'broadcast', { type: 'broadcast', event: 'typing', payload })
     }
   }
 }

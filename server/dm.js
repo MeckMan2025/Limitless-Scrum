@@ -40,6 +40,10 @@
 //            messages are deleted.
 //   live     a group's changes go only to its members who haven't left.
 //
+// "Typing…" (functions.js 'typing'): only the people in an existing
+// conversation are told, and only by someone who is in it (typingAudience).
+// Nothing about it is stored.
+//
 // A refused write is answered the way PostgREST would: 400 23514 for input
 // that breaks a rule of the table, 403 42501 for a write you are not allowed.
 //
@@ -123,6 +127,33 @@ export async function visibleRows(db, claims) {
     [DM_TABLE, id],
   )
   return rows.map((r) => fromStore(r.data)).filter((r) => !hiddenFor(r).includes(id))
+}
+
+// Who to tell that the caller is typing to `to`: a person's id, or 'g:' plus
+// the conversation id for a group, as the app names conversations. Nobody
+// unless the caller is in that conversation now, so a signal can't reach (or
+// come from) anyone outside it.
+export async function typingAudience(db, claims, to) {
+  const id = me(claims)
+  if (!id || typeof to !== 'string' || !to || to === id) return []
+  if (to.startsWith('g:')) {
+    // Any one message will do: they all carry the members and who has left.
+    const { rows } = await db.query(
+      `select data from rows where tbl = $1 and data->>'conversation_id' = $2 limit 1`,
+      [DM_TABLE, to.slice(2)],
+    )
+    const row = rows.length ? fromStore(rows[0].data) : null
+    if (!isGroup(row) || !canSee(claims, row)) return []
+    return row.members.map(String).filter((m) => m !== id && !hiddenFor(row).includes(m))
+  }
+  // One-to-one: a message between the two that neither has hidden.
+  const { rowCount } = await db.query(
+    `select 1 from rows where tbl = $1
+       and ((data->>'sender_id' = $2 and data->>'recipient_id' = $3) or (data->>'sender_id' = $3 and data->>'recipient_id' = $2))
+       and not (coalesce(data->'hidden_for', '[]'::jsonb) ?| array[$2, $3]::text[]) limit 1`,
+    [DM_TABLE, id, to],
+  )
+  return rowCount ? [to] : []
 }
 
 // Refuse what a write can never do on this table, before any row is touched.

@@ -8,7 +8,8 @@
 
 import { pool, readTable, lockTable, putRow, deleteRow, transaction } from './db.js'
 import { createUser, findUserByEmail, findUserById, hashPassword, MIN_PASSWORD } from './auth.js'
-import { publish } from './realtime.js'
+import { publish, sendTyping } from './realtime.js'
+import { typingAudience } from './dm.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 import { accountRoles } from '../src/lib/inviteRoles.js'
 import { newUnknownRoles, unknownMessage } from '../src/lib/roleCatalog.js'
@@ -230,6 +231,20 @@ export async function handleFunction(method, name, body, claims) {
   if (name === 'poll-voters') return pollVoters(claims, body?.poll_id)
   // Notifications are made by the server from the event they are about (notify.js).
   if (name === 'notify') return handleNotify(body, claims)
+
+  // "John is typing…" in Messages: passed on to the others in the conversation
+  // (dm.js) and not stored. The answer is always the same, so it doesn't say
+  // whether a conversation exists.
+  if (name === 'typing') {
+    const to = body?.to
+    const audience = await typingAudience(pool, claims, to)
+    if (audience.length) {
+      const from = String(claims.sub)
+      // The conversation as the others know it: the group, or the person typing.
+      sendTyping(audience, { from, conversation: to.startsWith('g:') ? to : from })
+    }
+    return { status: 200, body: { ok: true } }
+  }
 
   // A test alert to the caller's own devices (push.js).
   if (name === 'push-test') return pushTest(claims)

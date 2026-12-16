@@ -285,8 +285,28 @@ function NewMessagePicker({ people, onSent, onOpen, onCancel }) {
   )
 }
 
+// "John Doe is typing…", just above the message box. Its space is always
+// there, so nothing jumps as it comes and goes. Long names are cut off, never
+// the "is typing…" after them.
+function TypingLine({ ids, personById }) {
+  const names = ids.map(id => personById(id)?.display_name || 'Someone')
+  const name = 'truncate min-w-0'
+  return (
+    <p className="flex min-w-0 h-4 mb-1 px-1 text-[11px] leading-4 text-gray-600 whitespace-pre" aria-live="polite">
+      {names.length === 1 && <><span className={name}>{names[0]}</span><span className="shrink-0">{' is typing…'}</span></>}
+      {names.length === 2 && (
+        <>
+          <span className={name}>{names[0]}</span><span className="shrink-0">{' and '}</span>
+          <span className={name}>{names[1]}</span><span className="shrink-0">{' are typing…'}</span>
+        </>
+      )}
+      {names.length > 2 && 'Several people are typing…'}
+    </p>
+  )
+}
+
 function Thread({ other, onBack, onDeleted }) {
-  const { messages, me, personById, send, retry, markRead, deleteConversation, setActiveThread } = useMessages()
+  const { messages, me, personById, send, retry, markRead, deleteConversation, setActiveThread, typing, noteTyping } = useMessages()
   const { addToast } = useToast()
   const [confirmDelete, setConfirmDelete] = useState(false)
   const remove = async () => {
@@ -399,11 +419,15 @@ function Thread({ other, onBack, onDeleted }) {
         <div ref={endRef} />
       </div>
 
-      <div className="border-t border-gray-100 p-2.5">
+      <div className="border-t border-gray-100 p-2.5 pt-1.5">
+        <TypingLine ids={typing[other] || []} personById={personById} />
         <div className="flex items-end gap-2">
           <textarea
             value={text}
-            onChange={e => setText(e.target.value)}
+            onChange={e => {
+              setText(e.target.value)
+              if (e.target.value.trim()) noteTyping(other)
+            }}
             onKeyDown={e => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() }
             }}

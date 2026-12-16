@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.30',
+    date: '2026-12-15',
+    items: [
+      "💬 Messages now shows when someone is typing. With a conversation open, look just above the message box for \"John Doe is typing…\". It works in groups too, and only people in the conversation can see it.",
+    ],
+  },
+  {
     version: '1.8.29',
     date: '2026-12-15',
     items: [
