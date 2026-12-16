@@ -143,7 +143,7 @@ async function serveApi(req, res, path, url) {
   if (sub.startsWith('/storage/v1/')) {
     const r = await audit('storage', `storage:${sub.slice(12).split('/')[1] || ''}`, null, () => handleStorage(method, sub.slice(11), req, readBody, claims))
     if (!r.file) return sendJson(res, r.status, r.body)
-    res.writeHead(200, { 'Content-Type': r.contentType, 'Content-Length': r.size, 'Cache-Control': 'public, max-age=3600' })
+    res.writeHead(200, { 'Content-Type': r.contentType, 'Content-Length': r.size, 'Cache-Control': r.private ? 'private, no-store' : 'public, max-age=3600' })
     if (method === 'HEAD') return res.end()
     return openFile(r.file).pipe(res)
   }

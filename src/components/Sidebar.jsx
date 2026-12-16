@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
-import { ScrollText,FolderKanban, ClipboardList, ChevronRight, ChevronsRight, ChevronsLeft, LineChart, CalendarCheck, Settings, User, LogOut, GitBranch, Calendar, Shield, Home, Gamepad2, MessageCircle, Lightbulb, UserCog, LayoutGrid, Construction, Sparkles } from 'lucide-react'
+import { ScrollText,FolderKanban, ClipboardList, ChevronRight, ChevronsRight, ChevronsLeft, LineChart, CalendarCheck, Settings, User, LogOut, GitBranch, Calendar, Shield, Home, Gamepad2, MessageCircle, Lightbulb, UserCog, LayoutGrid, Construction, Sparkles, Briefcase } from 'lucide-react'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { useFeatures } from '../lib/features'
@@ -26,9 +26,9 @@ import { useMessages } from '../contexts/MessagesContext'
 // What's New, Profile, Settings, the Org Chart, User Management, Suggestions and Log out
 // used to be behind a three-dot menu. They are icons at the foot of the rail.
 
-const SYSTEM_TYPES = ['home', 'boards', 'ai-manual', 'frc-scouting', 'messages', 'tasks', 'org-chart', 'suggestions', 'calendar', 'attendance', 'logs', 'user-management', 'special-controls']
+const SYSTEM_TYPES = ['home', 'boards', 'ai-manual', 'frc-scouting', 'messages', 'office', 'tasks', 'org-chart', 'suggestions', 'calendar', 'attendance', 'logs', 'user-management', 'special-controls']
 // Every page that is not a board, so the Boards icon lights up only on boards.
-const NOT_BOARDS = ['home', 'boards', 'ai-manual', 'frc-scouting', 'messages', 'tasks', 'org-chart', 'suggestions', 'calendar', 'timeline', 'attendance', 'user-management', 'profile', 'settings', 'requests', 'special-controls', 'chat-all', 'chat-alliances', 'chat-leagues', 'role-spec', 'unfinished-tabs', 'log-reach', 'portfolio', 'budget-tracker', 'fundraising', 'financial-history', 'expense-requests', 'comms-announcements', 'content-studio', 'website-manager', 'marketing', 'hw-design', 'hw-fabrication', 'hw-assembly', 'hw-electrical', 'testing', 'design-matrix', 'sw-design', 'sw-programming', 'sw-io', 'bug-tracker']
+const NOT_BOARDS = ['home', 'boards', 'ai-manual', 'frc-scouting', 'messages', 'office', 'tasks', 'org-chart', 'suggestions', 'calendar', 'timeline', 'attendance', 'user-management', 'profile', 'settings', 'requests', 'special-controls', 'chat-all', 'chat-alliances', 'chat-leagues', 'role-spec', 'unfinished-tabs', 'log-reach', 'portfolio', 'budget-tracker', 'fundraising', 'financial-history', 'expense-requests', 'comms-announcements', 'content-studio', 'website-manager', 'marketing', 'hw-design', 'hw-fabrication', 'hw-assembly', 'hw-electrical', 'testing', 'design-matrix', 'sw-design', 'sw-programming', 'sw-io', 'bug-tracker']
 
 // One row of the rail: the icon is always in the same place, in the 56px
 // that shows when narrow; the name and anything after it show when wide.
@@ -298,6 +298,11 @@ function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
               // guests or team logins: they can't send or receive (server/dm.js).
               messages: !inRole && feat.messages && !isGuest && !isTeamAccount && (
                 <Item wide={wide} icon={MessageCircle} label="Messages" active={activeTab === 'messages'} onClick={() => go('messages')} badge={unreadTotal} />
+              ),
+              // Office: shared photos and documents (server/officeRules.js).
+              // Not for guests or team logins, as Messages.
+              office: !inRole && feat.office && !isGuest && !isTeamAccount && (
+                <Item wide={wide} icon={Briefcase} label="Office" active={activeTab === 'office'} onClick={() => go('office')} />
               ),
               // Scouting: the FRC Scouting app. Ours only: a visiting team's
               // scouts have their own, and the access rule refuses it anyway.

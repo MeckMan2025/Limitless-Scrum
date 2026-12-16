@@ -11,6 +11,15 @@
 
 export const CHANGELOG = [
   {
+    version: '1.9.0',
+    date: '2026-12-15',
+    items: [
+      "💼 There's a new Office tab in the menu, for the team's photos and documents. Upload photos with a title and caption, flip through them full size, and download them.",
+      "📝 Office documents work like Google Docs: headings, bold, lists, quotes, links and alignment, saved as you type. When someone else saves, you see their changes straight away. If you were both typing at once, you choose whose version to keep.",
+      "🔒 You choose who sees each photo or document: only you, everyone on the team, certain people, or a group (the same groups as Messages). Documents can also let those people edit. Only the people you choose can open it, the photo files included.",
+    ],
+  },
+  {
     version: '1.8.32',
     date: '2026-12-15',
     items: [

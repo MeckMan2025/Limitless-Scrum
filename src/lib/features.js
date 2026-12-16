@@ -32,6 +32,8 @@ export const FEATURES = [
   { key: 'aiManual', label: 'AI manual', desc: 'Ask questions about the game manual.', tabs: ['ai-manual'] },
   // On from the start, unlike most: messages are no use if nobody has them.
   { key: 'messages', label: 'Messages', desc: 'Direct messages between teammates, live, with an unread count in the sidebar.', tabs: ['messages'], on: true },
+  // On from the start, like Messages: the team's shared photos and documents.
+  { key: 'office', label: 'Office', desc: 'Shared photos and documents. Share each with everyone, certain people or a message group.', tabs: ['office'], on: true },
   { key: 'chat', label: 'Chat', desc: 'Team and alliance chat.', tabs: ['chat-all', 'chat-alliances'] },
   { key: 'orgChart', label: 'Org chart', desc: 'Who does what on the team.', tabs: ['org-chart'] },
   { key: 'suggestions', label: 'Suggestions', desc: 'Ideas for the app.', tabs: ['suggestions'] },
@@ -49,7 +51,7 @@ export const FEATURES = [
 // and the account itself.
 const ALWAYS_TABS = ['settings', 'profile', 'user-management']
 
-// Off unless a feature says otherwise: the boards, What's New, Announcements, Polls and Messages start on.
+// Off unless a feature says otherwise: the boards, What's New, Announcements, Polls, Messages and Office start on.
 const DEFAULTS = Object.fromEntries(FEATURES.map(f => [f.key, !!(f.locked || f.on)]))
 const TAB_TO_FEATURE = Object.fromEntries(FEATURES.flatMap(f => (f.tabs || []).map(t => [t, f.key])))
 

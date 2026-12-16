@@ -18,6 +18,7 @@ export const NAV_ITEMS = [
   { id: 'attendance', label: 'Attendance' },
   { id: 'role-spec', label: 'RoleSpec' },
   { id: 'messages', label: 'Messages' },
+  { id: 'office', label: 'Office' },
   { id: 'scouting', label: 'Scouting' },
   { id: 'calendar', label: 'Calendar' },
   { id: 'logs', label: 'Logs' },

@@ -11,7 +11,9 @@
 // Every table is open to everyone signed in, except direct_messages: who may
 // read and write those is decided in dm.js, and nowhere else. And
 // suggestion_plans, which is read-only here (planRules.js). And app_visits,
-// which nobody reads or writes here (appVisits.js).
+// which nobody reads or writes here (appVisits.js). And office_items, the
+// Office tab's photos and documents, each only for those it is shared with
+// (officeRules.js).
 
 import { notifyStoredChanges } from './notify.js'
 import { randomUUID } from 'node:crypto'
@@ -30,6 +32,7 @@ import * as dm from './dm.js'
 import { guardTeamDocs } from './teamDocs.js'
 import { POLL_TABLES, handlePolls } from './pollRules.js'
 import { ANNOUNCEMENT_TABLE, handleAnnouncements } from './announcementRules.js'
+import { OFFICE_TABLE, handleOffice } from './officeRules.js'
 import { guardTasks } from './taskTrash.js'
 import { signoffCaller, stampTask, notifySignoff } from './taskSignoff.js'
 import { NOTIFICATIONS, guardNotifications } from './notificationsRule.js'
@@ -122,6 +125,8 @@ export async function handleRest(method, path, query, body, req, claims) {
   const teamDocAnswer = table === 'scouting_schedule' && await guardTeamDocs(method, query, body, req, claims); if (teamDocAnswer) return teamDocAnswer
   if (POLL_TABLES.includes(table)) return handlePolls(method, table, query, body, req, claims)
   if (table === ANNOUNCEMENT_TABLE) return handleAnnouncements(method, table, query, body, req, claims)
+  // The Office tab: each photo and document only for those it is shared with (officeRules.js).
+  if (table === OFFICE_TABLE) return handleOffice(method, table, query, body, req, claims)
   const trashAnswer = table === 'tasks' && await guardTasks(method, query, body, req, claims); if (trashAnswer) return trashAnswer
   const refusedSuggestion = table === 'suggestions' && await guardSuggestions(method, query, body, req, claims); if (refusedSuggestion) return refusedSuggestion
 
