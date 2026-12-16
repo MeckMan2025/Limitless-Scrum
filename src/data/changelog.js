@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.26',
+    date: '2026-12-15',
+    items: [
+      "🔎 You can now search for people when you add, edit or request a task. Type part of a name in Find a teammate, just above the names under Who's on it, and tick who you need. Anyone you already ticked stays ticked.",
+    ],
+  },
+  {
     version: '1.8.25',
     date: '2026-12-15',
     items: [

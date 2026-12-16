@@ -1,7 +1,7 @@
 import { useMemberNames, useMentorNames } from '../hooks/useMemberNames'
 import { SIDES, boardsForSides, boardSides, boardForSide, sideKeyForBoard, UP_FOR_GRABS, EVERYONE } from '../lib/taskTeams'
 import { useState, useRef } from 'react'
-import { X, ArrowLeft } from 'lucide-react'
+import { X, ArrowLeft, Search } from 'lucide-react'
 import ProjectPicker from './ProjectPicker'
 import { cleanProject, taskLabel } from '../lib/taskProject'
 
@@ -46,6 +46,9 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
     skills: task?.skills || [],
     priority: task?.priority || 'medium',
   })
+  // What's typed in "Find a teammate". Not in formData, so it is never saved
+  // with the task.
+  const [personSearch, setPersonSearch] = useState('')
   const [showErrors, setShowErrors] = useState(false)
   // Set once a valid form is handed to onSave, so a double click (or the top
   // and bottom buttons both) can't make the task twice.
@@ -109,6 +112,9 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
   // editing something else doesn't quietly drop them off it.
   const chosenPeople = formData.assignees.filter(a => !isSpecial(a))
   const people = [...memberNames, ...chosenPeople.filter(n => !memberNames.includes(n))]
+  // The search only hides names from the list; anyone ticked stays ticked.
+  const search = personSearch.trim().toLowerCase()
+  const shownPeople = people.filter(n => n.toLowerCase().includes(search))
 
   const togglePerson = (name) => {
     setFormData(prev => {
@@ -296,12 +302,27 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
                 ))}
               </div>
 
+              {/* Enter does nothing here: it would submit the task form. No
+                  autofocus, so a phone's keyboard doesn't open with the dialog. */}
+              <div className="flex items-center gap-2 px-3 py-2 mb-1 rounded-lg border border-gray-300">
+                <Search size={14} className="text-gray-500 shrink-0" />
+                <input
+                  type="text"
+                  value={personSearch}
+                  onChange={(e) => setPersonSearch(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }}
+                  placeholder="Find a teammate"
+                  aria-label="Find a teammate"
+                  className="flex-1 min-w-0 bg-transparent outline-none text-sm text-gray-700"
+                />
+              </div>
+
               {/* A fixed height, so the list scrolls inside itself instead of
                   growing the dialog as you go down it. */}
               <div className={`h-44 overflow-y-auto rounded-lg border divide-y ${
                 showErrors && assigneeMissing ? 'border-red-400' : 'border-gray-200'
               }`}>
-                {people.map(n => (
+                {shownPeople.map(n => (
                   <label
                     key={n}
                     className="flex items-center gap-2 px-3 py-2 text-sm cursor-pointer hover:bg-gray-50"
@@ -319,6 +340,9 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
                 ))}
                 {people.length === 0 && (
                   <p className="px-3 py-2 text-sm text-gray-600">No members on the roster yet.</p>
+                )}
+                {people.length > 0 && shownPeople.length === 0 && (
+                  <p className="px-3 py-2 text-sm text-gray-600">Nobody by that name.</p>
                 )}
               </div>
 
