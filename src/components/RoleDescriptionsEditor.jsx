@@ -8,6 +8,7 @@ import { isBuiltInPosition, protectedTags, protectPatch } from '../lib/orgChartR
 import { PROTECT_HELP, protectedMessage } from '../lib/protectedPositions'
 import { usePermissions } from '../hooks/usePermissions'
 import { useToast } from './ToastProvider'
+import SettingsSection from './SettingsSection'
 
 // Settings › Role descriptions: a team's own wording for its roles, shown on
 // the Org Chart, in User Management's role pickers and in the role guide.
@@ -123,11 +124,7 @@ export default function RoleDescriptionsEditor() {
   const customized = Object.keys(overrides).filter(r => overrides[r])
 
   return (
-    <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-      <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
-        <BookOpen size={16} className="text-brand-blue-ink" />
-        Role descriptions
-      </h3>
+    <SettingsSection icon={BookOpen} title="Role descriptions">
       <p className="text-xs text-gray-600 mb-3">
         Your team's own wording for each role, shown on the Org Chart, in the role pickers and in the role guide. Each box starts with the wording in use now. To go back to the default, clear a box and save.
       </p>
@@ -176,6 +173,6 @@ export default function RoleDescriptionsEditor() {
         )}
         {customized.length > 0 && <span className="text-xs text-gray-600">{customized.length} role{customized.length === 1 ? '' : 's'} edited</span>}
       </div>
-    </section>
+    </SettingsSection>
   )
 }

@@ -10,6 +10,7 @@ import {
 } from '../lib/permissionRules'
 import { usePositionPermissions } from '../lib/positionPermissions'
 import { useToast } from './ToastProvider'
+import SettingsSection from './SettingsSection'
 
 // Settings › Position permissions: what each position can do, as check-boxes,
 // for our own team's Admins only (server/teamDocs.js position_permissions). The
@@ -87,11 +88,7 @@ export default function PositionPermissionsEditor() {
   }
 
   return (
-    <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-      <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
-        <KeyRound size={16} className="text-brand-blue-ink" />
-        Position permissions
-      </h3>
+    <SettingsSection icon={KeyRound} title="Position permissions">
       <p className="text-xs text-gray-600 mb-2">
         What each position can do in the app. Pick a position to see its boxes. The grey ones are locked. Someone with several positions can do anything that any of them allows.
       </p>
@@ -154,6 +151,6 @@ export default function PositionPermissionsEditor() {
           )}
         </form>
       )}
-    </section>
+    </SettingsSection>
   )
 }

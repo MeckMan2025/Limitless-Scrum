@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.25',
+    date: '2026-12-15',
+    items: [
+      "🗂️ Settings is easier to get around: every section now starts closed, so you see a short list of names. Tap one to open it, and tap it again to close it.",
+    ],
+  },
+  {
     version: '1.8.24',
     date: '2026-12-15',
     items: [

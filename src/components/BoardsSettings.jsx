@@ -4,6 +4,7 @@ import { restHeaders } from '../lib/restHeaders'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { useToast } from './ToastProvider'
+import SettingsSection from './SettingsSection'
 import { notifyRequestReviewers } from '../utils/requestRouting'
 
 // Settings › Boards: add a board or, for members who are not leads, ask for
@@ -50,11 +51,7 @@ export default function BoardsSettings({ onAddBoard }) {
   }
 
   return (
-    <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-      <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
-        <FolderKanban size={16} className="text-brand-blue-ink" />
-        Boards
-      </h3>
+    <SettingsSection icon={FolderKanban} title="Boards">
       <p className="text-xs text-gray-600 mb-3">
         {canEditContent
           ? 'Add a board for your team. It appears under Boards in the left menu.'
@@ -77,6 +74,6 @@ export default function BoardsSettings({ onAddBoard }) {
           {canEditContent ? 'Add board' : 'Request board'}
         </button>
       </form>
-    </section>
+    </SettingsSection>
   )
 }

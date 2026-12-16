@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Activity } from 'lucide-react'
 import { jsonHeaders } from '../lib/restHeaders'
 import { appCheckStats } from '../lib/appCheckStats'
+import SettingsSection from './SettingsSection'
 
 // Settings › App checks: how much of the team opens the app, and how many times
 // each person opened it on each of the last 7 days, with weekly and monthly
@@ -97,11 +98,7 @@ export default function AppVisits() {
   const stats = report && !empty ? appCheckStats(report) : null
 
   return (
-    <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-      <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
-        <Activity size={16} className="text-brand-blue-ink" />
-        App checks
-      </h3>
+    <SettingsSection icon={Activity} title="App checks">
       <p className="text-xs text-gray-600 mb-3">
         How many times a day each person opens the app. A check is opening the app, or coming back to it, after at least 30 minutes away. Using a phone and a computer at the same time counts once. Only Admins see this.
       </p>
@@ -152,6 +149,6 @@ export default function AppVisits() {
           </ul>
         </>
       )}
-    </section>
+    </SettingsSection>
   )
 }

@@ -5,6 +5,7 @@ import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { usePushNotifications } from '../hooks/usePushNotifications'
 import PasswordInput from './PasswordInput'
+import SettingsSection from './SettingsSection'
 import { FEATURES, useFeatures, setFeature, useFeaturesStatus } from '../lib/features'
 import { usePermissions } from '../hooks/usePermissions'
 import { THEME_CHOICES, useTheme, setThemeChoice } from '../lib/theme'
@@ -117,11 +118,7 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
       </h2>
 
       {/* ─── Appearance ─── */}
-      <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-        <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
-          <SunMoon size={16} className="text-brand-blue-ink" />
-          Appearance
-        </h3>
+      <SettingsSection icon={SunMoon} title="Appearance">
         <p className="text-xs text-gray-600 mb-3">Dark or light, for the whole app on this device.</p>
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Theme">
           {THEME_CHOICES.map(({ key, label }) => {
@@ -143,15 +140,11 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
             )
           })}
         </div>
-      </section>
+      </SettingsSection>
 
       {/* ─── Home screen ─── The edit button used to sit on Home's own top bar. */}
       {canSwitch && features.home && (
-        <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-          <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
-            <Pencil size={16} className="text-brand-blue-ink" />
-            Home screen
-          </h3>
+        <SettingsSection icon={Pencil} title="Home screen">
           <p className="text-xs text-gray-600 mb-3">Choose the background and which parts of the home page show. This changes it for everyone on the team.</p>
           <button
             onClick={() => { requestHomeEdit(); onTabChange?.('home') }}
@@ -159,7 +152,7 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
           >
             Edit home screen
           </button>
-        </section>
+        </SettingsSection>
       )}
 
       {/* ─── Boards: add one, or ask for one; hidden for guests ─── */}
@@ -167,11 +160,7 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
 
       {/* ─── Menu order ─── The left menu, for everyone on the team (S5). */}
       {canSwitch && (
-        <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-          <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
-            <ListOrdered size={16} className="text-brand-blue-ink" />
-            Menu order
-          </h3>
+        <SettingsSection icon={ListOrdered} title="Menu order">
           <p className="text-xs text-gray-600 mb-3">The order of the menu down the left side, its upper and its lower part. This changes it for everyone on the team. Items someone can't use stay hidden for them, and Log out always stays at the bottom.</p>
           {[
             { ids: navIds, label: 'Menu order' },
@@ -203,16 +192,12 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
               Back to the usual order
             </button>
           )}
-        </section>
+        </SettingsSection>
       )}
 
       {/* ─── Features ─── */}
       {/* The Scrum boards are the app; everything else is switched on here. */}
-      <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-        <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
-          <LayoutGrid size={16} className="text-brand-blue-ink" />
-          Features
-        </h3>
+      <SettingsSection icon={LayoutGrid} title="Features">
         <p className="text-xs text-gray-600 mb-3">
           {canSwitch
             ? 'Switch on the parts of the app the team uses. This changes the app for everyone on every computer; anything off disappears from the menu.'
@@ -252,14 +237,10 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
             </div>
           ))}
         </div>
-      </section>
+      </SettingsSection>
 
       {/* ─── Push Notifications ─── */}
-      <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-        <h3 className="font-semibold text-gray-700 mb-3 flex items-center gap-2">
-          <Bell size={16} className="text-brand-blue-ink" />
-          Push Notifications
-        </h3>
+      <SettingsSection icon={Bell} title="Push Notifications">
         {!pushSupported ? (
           <p className="text-sm text-gray-600">Push notifications are not supported in this browser.</p>
         ) : (
@@ -337,18 +318,14 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
             )}
           </div>
         )}
-      </section>
+      </SettingsSection>
 
       {/* ─── Daily Pulse — local-only for now, so the switch is hidden on the
            deployed site rather than offering to toggle something that isn't
            there. The stored preference is left alone and works again if the
            feature comes back. ─── */}
       {import.meta.env.DEV && (
-      <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-        <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
-          <Bell size={16} className="text-brand-yellow-dark" />
-          Daily Team Pulse
-        </h3>
+      <SettingsSection icon={Bell} iconClass="text-brand-yellow-dark" title="Daily Team Pulse">
         <p className="text-xs text-gray-600 mb-3">A quick 15-second check-in once a day. Your responses are anonymous to leaders.</p>
         <div className="flex items-center justify-between">
           <p className="text-sm font-medium text-gray-700">Show daily pulse popup</p>
@@ -363,7 +340,7 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
             }`} />
           </button>
         </div>
-      </section>
+      </SettingsSection>
       )}
 
       {/* ─── Role descriptions: this team's leads, unless an Admin changed it (server/teamDocs.js) ─── */}
@@ -382,11 +359,7 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
       {features.appVisits && savingSwitch !== 'appVisits' && canViewAppVisits && <AppVisits />}
 
       {/* ─── Change Password ─── */}
-      <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 mb-6">
-        <h3 className="font-semibold text-gray-700 mb-3 flex items-center gap-2">
-          <Lock size={16} className="text-brand-blue-ink" />
-          Change Password
-        </h3>
+      <SettingsSection icon={Lock} title="Change Password">
         <form onSubmit={async (e) => {
           e.preventDefault()
           setPwError('')
@@ -431,7 +404,7 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
             {pwSubmitting ? 'Updating...' : 'Update Password'}
           </button>
         </form>
-      </section>
+      </SettingsSection>
     </div>
   )
 }

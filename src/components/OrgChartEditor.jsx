@@ -15,6 +15,7 @@ import { resetPermissionsPatch } from '../lib/permissionRules'
 import { usePositionPermissions } from '../lib/positionPermissions'
 import { usePermissions } from '../hooks/usePermissions'
 import { useToast } from './ToastProvider'
+import SettingsSection from './SettingsSection'
 
 // Settings › Org chart: the team's own positions and groups, and the order of
 // the Org Chart, for Admins only (server/teamDocs.js org_chart). The built-in
@@ -380,11 +381,7 @@ export default function OrgChartEditor() {
   const topIds = chart.map(g => g.id)
 
   return (
-    <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-      <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
-        <Network size={16} className="text-brand-blue-ink" />
-        Org chart
-      </h3>
+    <SettingsSection icon={Network} title="Org chart">
       <p className="text-xs text-gray-600 mb-3">
         Add positions and groups, move positions between groups and change the order. This changes the Org Chart for everyone on the team, but not what anyone can do in the app{canEditPermissions ? '; that is in Position permissions' : ''}. Protecting a position only limits who can give it or take it away; the built-in ones are protected in Role descriptions. Team Lead stays at the top, and Project Managers and Mentors & Coaches at the bottom. To delete a position you added, first take it off everyone who holds it; to delete a group, first move everything out of it.
       </p>
@@ -423,6 +420,6 @@ export default function OrgChartEditor() {
           )}
         </>
       )}
-    </section>
+    </SettingsSection>
   )
 }

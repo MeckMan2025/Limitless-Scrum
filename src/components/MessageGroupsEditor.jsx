@@ -5,6 +5,7 @@ import { useMessages, MAX_GROUP } from '../contexts/MessagesContext'
 import { buildGroups, groupMembers, allPositions, nameTaken } from '../lib/messageGroupRules'
 import { useMessageGroups, newGroupId } from '../lib/messageGroups'
 import { useToast } from './ToastProvider'
+import SettingsSection from './SettingsSection'
 
 // Settings › Message groups: the groups offered when someone starts a new
 // message, for Admins only (server/teamDocs.js message_groups). Every position
@@ -153,11 +154,7 @@ export default function MessageGroupsEditor() {
   const onDelete = (g) => { setConfirmId(null); run(() => remove(g.id), `Deleted the group ${g.name}`) }
 
   return (
-    <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-      <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
-        <Users size={16} className="text-brand-blue-ink" />
-        Message groups
-      </h3>
+    <SettingsSection icon={Users} title="Message groups">
       <p className="text-xs text-gray-600 mb-3">
         The groups anyone can pick when they start a new message. Each position has one already, even if nobody holds it yet. Everyone on the team can see the groups and who is in them. Conversations already started keep their people.
       </p>
@@ -214,6 +211,6 @@ export default function MessageGroupsEditor() {
           </button>
         </>
       )}
-    </section>
+    </SettingsSection>
   )
 }
