@@ -237,6 +237,8 @@ test('POST /notify notifies existing accounts only, matching emails case-insensi
 
   assert.equal((await agent('POST', '/notify', { body: { emails: [], title: 'x' } })).status, 400, 'no emails')
   assert.equal((await agent('POST', '/notify', { body: { emails: ['lead@example.org'] } })).status, 400, 'no title')
+  const many = Array.from({ length: 11 }, (_, i) => `p${i}@example.org`)
+  assert.equal((await agent('POST', '/notify', { body: { emails: many, title: 'x' } })).status, 400, 'at most 10 accounts')
 })
 
 // ---- d) reply stamping (rest.js) ------------------------------------------------------

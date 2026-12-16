@@ -39,6 +39,8 @@ export const TEAM_COLUMN = {
   // no team, so they read as home's, and only our team reads them, over REST
   // and realtime. Writes stay planRules.js's (guardPlans refuses REST writes).
   suggestion_plans: 'team_number',
+  // …and the releases they are grouped into (planRules.js), likewise.
+  suggestion_releases: 'team_number',
   // The team's shared documents: whose is in the id (docTeam); teamDocs.js
   // decides who writes the known ones.
   scouting_schedule: 'team_number',

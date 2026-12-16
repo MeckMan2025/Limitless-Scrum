@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useRef } from 'react'
 import { restHeaders, startSessionKeeper, AUTH_STORAGE_KEY } from '../lib/restHeaders'
+import { dropPushOnSignOut } from '../hooks/usePushNotifications'
 import { inviteRoles } from '../lib/inviteRoles'
 import { supabase, arrivedFromRecoveryLink } from '../supabase'
 import { HOME_TEAM_NUMBER } from '../data/team'
@@ -846,6 +847,9 @@ export function UserProvider({ children }) {
   }, [])
 
   const logout = async () => {
+    // This device stops getting their phone alerts (a shared computer: the
+    // next person to sign in must not get them). Bounded; never blocks sign-out.
+    await dropPushOnSignOut(user?.id)
     // signOut() can hang if the Supabase auth lock is stuck (e.g. after hard refresh).
     // Give it 3 seconds max, then proceed with local cleanup regardless.
     try {

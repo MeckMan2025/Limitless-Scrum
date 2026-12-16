@@ -155,7 +155,7 @@ function SuggestionsView() {
   const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
   const headers = restHeaders()
   // Claude's plans for approved ideas, and whether this person approves them.
-  const { plans, canApprove, act, dismissed, dismissedLoaded, dismissing, dismissLive } = usePlans(!!username, user?.id)
+  const { plans, releases, canApprove, act, dismissed, dismissedLoaded, dismissing, dismissLive } = usePlans(!!username, user?.id)
   const [planError, setPlanError] = useState('')
 
   // Load suggestions
@@ -421,7 +421,7 @@ function SuggestionsView() {
             {loadError && <p className="text-sm text-red-500 text-center">{loadError}</p>}
             <CopySuggestions list={suggestions} />
 
-            <PlansPanel plans={plans} suggestions={suggestions} canApprove={canApprove} act={act} formatDate={formatDate}
+            <PlansPanel plans={plans} releases={releases} suggestions={suggestions} canApprove={canApprove} act={act} formatDate={formatDate}
               dismissed={dismissed} dismissedLoaded={dismissedLoaded} dismissing={dismissing} dismissLive={dismissLive} />
 
             {[

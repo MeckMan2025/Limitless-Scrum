@@ -341,5 +341,40 @@ class Escaping(unittest.TestCase):
         self.assertNotIn('evil="1', p)
 
 
+class Releases(unittest.TestCase):
+    """Since 1.9.0: plans built on branches of their own, put together into one release."""
+
+    def test_branch_names_are_safe_refs(self):
+        self.assertEqual(agent.branch_of("abc-123"), "suggestion/abc-123")
+        self.assertEqual(agent.branch_of("../x y;rm -rf"), "suggestion/x-y-rm--rf")
+        self.assertEqual(agent.branch_of("a..b.lock"), "suggestion/a-b-lock")
+        self.assertEqual(agent.branch_of("..."), "suggestion/plan")
+
+    def test_release_entry_is_data_not_code(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "src", "data"))
+            path = os.path.join(d, "src", "data", "changelog.js")
+            with open(path, "w") as f:
+                f.write("// head\nexport const CHANGELOG = [\n  { version: '1.0.0', date: '2026-01-01', items: ['x'] },\n]\n"
+                        "export const compareVersions = () => 0\n")
+            with mock.patch.object(agent, "CLONE", d):
+                agent.add_release_entry("1.9.1", ["✨ One", "it's \"quoted\" `${process.exit(1)}`', }]; evil()//"])
+            out = subprocess.run(["node", "--input-type=module", "-e",
+                                  f"import({json.dumps(path)}).then(m => console.log(JSON.stringify(m.CHANGELOG)))"],
+                                 capture_output=True, text=True, check=True).stdout
+            entries = json.loads(out)
+            self.assertEqual(entries[0]["version"], "1.9.1")
+            self.assertEqual(entries[0]["items"][1], "it's \"quoted\" `${process.exit(1)}`', }]; evil()//")
+            self.assertEqual(entries[1]["version"], "1.0.0")
+
+    def test_release_entry_refuses_an_unusual_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "src", "data"))
+            with open(os.path.join(d, "src", "data", "changelog.js"), "w") as f:
+                f.write("export const CHANGELOG = [{ version: '1.0.0' }]\n")
+            with mock.patch.object(agent, "CLONE", d), self.assertRaises(RuntimeError):
+                agent.add_release_entry("1.9.1", ["x"])
+
+
 if __name__ == "__main__":
     unittest.main()

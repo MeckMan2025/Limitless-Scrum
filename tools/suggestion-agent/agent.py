@@ -2,8 +2,11 @@
 """Limitless Scrum suggestion agent.
 
 Approved suggestion -> Claude's plan, shown on the Suggestions page -> an approver approves it in
-the app -> build, push to main, tag, merge the team-website-9082 pull request (the preview) ->
-the approver presses Go live in the app -> website release tag (live) -> checked live.
+the app, into a release (a version they choose) -> built on its own branch -> the approver presses
+Send to preview on the release -> every built plan of it merged, What's New written, pushed to main,
+tagged, the team-website-9082 pull request merged (the preview) -> the approver presses Go live ->
+website release tag (live) -> checked live. (A plan approved with no release, as before 1.9.0, is
+built and released on its own.)
 
 Claude only edits files. Everything that runs code from the edited tree (npm ci, build, tests,
 checks) runs in a child with no credentials; only the final push, tag and GitHub release, done
@@ -152,6 +155,11 @@ def api(path, body=None):
 def move(sid, status, **fields):
     """Move a plan along. The server refuses any move that isn't the agent's to make."""
     return api("/plans/" + urllib.request.quote(str(sid), safe=""), {"status": status, **fields})
+
+
+def move_release(version, status, **fields):
+    """Move a release along (server/planRules.js agentReleases); its plans follow it there."""
+    return api("/releases/" + urllib.request.quote(str(version), safe=""), {"status": status, **fields})
 
 
 def suggestion(sid):
@@ -408,10 +416,10 @@ def changed_paths(base, cwd=None):
     return sorted({p for p in (diff + others).split("\0") if p})
 
 
-def refuse_protected(base, git_config):
+def refuse_protected(base, git_config, also=()):
     """Stop before anything runs from the edited tree if Claude touched what it may not."""
     paths = changed_paths(base)
-    bad = [p for p in paths if protected(p)]
+    bad = [p for p in paths if protected(p) or p in also]
     if read_bytes(os.path.join(CLONE, ".git", "config")) != git_config:
         bad.append(".git/config")
     if bad:
@@ -420,13 +428,14 @@ def refuse_protected(base, git_config):
     return paths
 
 
-def check(version):
-    """What CI checks (.github/workflows), always from a fresh npm ci, with no secrets in reach."""
+def check(version=None):
+    """What CI checks (.github/workflows), always from a fresh npm ci, with no secrets in reach.
+    With a version, What's New must have it on top (a release); without, only be well formed."""
     srv = os.path.join(CLONE, "server")
     server_js = [f for f in sorted(os.listdir(srv)) if f.endswith(".js")]
     sandboxed([(["npm", "ci", "--no-audit", "--no-fund"], ""),
                (["npm", "ci", "--no-audit", "--no-fund"], "server"),
-               (["node", "scripts/check-changelog.mjs", f"v{version}"], ""),
+               (["node", "scripts/check-changelog.mjs"] + ([f"v{version}"] if version else []), ""),
                (["npm", "run", "build"], ""),
                (["npm", "run", "test:server"], "")]
               + [(["node", "--check", f], "server") for f in server_js], CLONE, timeout=1200)
@@ -503,6 +512,139 @@ def implement(sid, ap, who):
         check(version)
     commit = release(version)
     return f"v{version}", commit, summary
+
+
+def branch_of(sid):
+    """The branch a plan in a release is built on: its id, made safe for a ref name."""
+    return "suggestion/" + (re.sub(r"[^A-Za-z0-9_-]+", "-", str(sid)).strip("-")[:80] or "plan")
+
+
+def implement_branch(sid, ap, who):
+    """For a plan in a release: Claude edits exactly the approved plan on a branch of its own off
+    main, the script checks it with no credentials in reach, then pushes only that branch. What's
+    New is written later, when the release is put together. Returns (branch, commit, summary)."""
+    sync_clone()
+    branch = branch_of(sid)
+    git(["checkout", "-q", "-B", branch, "origin/main"], cwd=CLONE)
+    base = git(["rev-parse", "HEAD"], cwd=CLONE).strip()
+    git_config = read_bytes(os.path.join(CLONE, ".git", "config"))
+    title = neutralise(ap.get("title"), 300).replace('"', "'")
+    entry = ("Do NOT edit it this time: this change goes out in a release with others, and the agent "
+             "writes that release's entry from the approved plan's What's New item.")
+    prompt = fill(open(os.path.join(PROMPTS, "implement.md")).read(),
+                  title=title, proposal=plan_text(ap), whats_new=entry)
+    cmd, env = claude(prompt, ["Read", "Grep", "Glob", "Edit", "Write"],
+                      ["Bash", "WebFetch", "WebSearch", "Agent", "NotebookEdit", "Read(**/.env)", "Read(**/.env.*)",
+                       "Edit(.git/**)", "Write(.git/**)"])
+    out = json.loads(run(cmd, cwd=CLONE, timeout=2700, env=env))
+    summary = str(out.get("result") or "")[:3000]
+    if out.get("is_error"):
+        raise RuntimeError(f"Claude stopped with an error: {summary[:800]}")
+    if not refuse_protected(base, git_config, also=("src/data/changelog.js",)):
+        raise RuntimeError(f"Claude made no changes. Its note:\n\n{summary}")
+    check()
+    git(["add", "-A"], cwd=CLONE)
+    msg = (f"{ap.get('title')}\n\nBuilt by the Limitless Scrum suggestion agent from a plan approved in "
+           f"the app by {who}, for a release with others.\n\nCo-Authored-By: Claude <noreply@anthropic.com>")
+    git(["commit", "-q", "--no-verify", "-F", "-"], cwd=CLONE, inp=msg)
+    commit = git(["rev-parse", "--short", "HEAD"], cwd=CLONE).strip()
+    git_remote(["push", "-q", "--force", "origin", f"HEAD:refs/heads/{branch}"], CLONE, CODE, timeout=300)
+    return branch, commit, summary
+
+
+def js_string(text):
+    """A JavaScript string literal for any text (JSON is valid JavaScript)."""
+    return json.dumps(str(text), ensure_ascii=False)
+
+
+def add_release_entry(version, items):
+    """Put the release's What's New entry on top of src/data/changelog.js. The script writes it,
+    from the approved plans' items, as JSON strings: nothing from a plan can become code."""
+    path = os.path.join(CLONE, "src", "data", "changelog.js")
+    text = open(path, encoding="utf-8").read()
+    marker = "export const CHANGELOG = [\n"
+    if text.count(marker) != 1:
+        raise RuntimeError("src/data/changelog.js doesn't start its list the usual way; put this release together by hand.")
+    lines = "".join(f"      {js_string(i)},\n" for i in items)
+    entry = (f"  {{\n    version: {js_string(version)},\n    date: '{datetime.date.today():%Y-%m-%d}',\n"
+             f"    items: [\n{lines}    ],\n  }},\n")
+    open(path, "w", encoding="utf-8").write(text.replace(marker, marker + entry, 1))
+
+
+def prepare_release(st, rel):
+    """Send to preview: merge every built plan of the release onto main, write its What's New, check,
+    tag the approver's version and put it on the preview. Its plans move with it (the server)."""
+    version = rel["id"]
+    ids = rel.get("plan_ids") or []
+    plans = sorted([p for p in rel.get("plans") or [] if p["id"] in ids and p.get("status") == "built"],
+                   key=lambda p: str(p.get("approved_at") or ""))
+    log(f"release {version}: preparing {len(plans)} change(s), asked by {rel.get('preview_by')}")
+    move_release(version, "preparing")
+    try:
+        if not plans:
+            raise RuntimeError("Nothing built is in this release now. Move built plans into it, then Try again.")
+        tag = f"v{version}"
+        done = st.setdefault("released", {}).get(version)
+        if done and done.get("plans") == sorted(ids):
+            commit = done["commit"]     # tagged on an earlier try: pick up at the website step
+        else:
+            sync_clone()
+            last = highest_tag(remote_tags())
+            if vtuple(version) <= last:
+                raise RuntimeError(f"{tag} is not newer than GitHub's highest tag v{'.'.join(map(str, last))}. "
+                                   "Move these plans to a newer release, then send that one to the preview.")
+            top = changelog_top()
+            if vtuple(top.get("version")) > last:
+                raise RuntimeError(f"main already has an unreleased What's New entry, {top.get('version')}. "
+                                   "Release that first (or ask a person), then Try again.")
+            git(["checkout", "-q", "-B", f"release/{version}", "origin/main"], cwd=CLONE)
+            for p in plans:
+                branch = p.get("branch") or branch_of(p["id"])
+                git_remote(["fetch", "-q", "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}"], CLONE, CODE, timeout=300)
+                r = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+                                    "merge", "-q", "--no-ff", "--no-edit", "-m",
+                                    f"Release {version}: {p.get('title') or p['id']}", f"origin/{branch}"],
+                                   cwd=CLONE, capture_output=True, text=True)
+                if r.returncode != 0:
+                    git(["merge", "--abort"], cwd=CLONE, check=False)
+                    raise RuntimeError(f"\"{p.get('title') or p['id']}\" doesn't merge cleanly with the rest of this "
+                                       "release or with main. Press Rebuild on it (it is built again on today's "
+                                       "main), or move it to another release, then Try again.")
+            items = [((p.get("approved_plan") or {}).get("whats_new") or p.get("whats_new") or f"✨ {p.get('title')}").strip()[:500]
+                     for p in plans]
+            add_release_entry(version, items)
+            check(version)
+            git(["add", "-A"], cwd=CLONE)
+            names = "\n".join(f"- {p.get('title') or p['id']}" for p in plans)
+            git(["commit", "-q", "--no-verify", "-F", "-"], cwd=CLONE,
+                inp=f"Limitless Scrum {version}\n\nA release of {len(plans)} change(s) a plan approver grouped in the "
+                    f"app:\n{names}\n\nCo-Authored-By: Claude <noreply@anthropic.com>")
+            git_remote(["fetch", "-q", "--tags", "--force", "origin"], CLONE, CODE)
+            if git(["rev-list", "--count", "HEAD..origin/main"], cwd=CLONE).strip() != "0":
+                raise RuntimeError("main changed while the release was being put together. Press Try again.")
+            commit = release(version)
+            st["released"][version] = {"commit": commit, "plans": sorted(ids)}
+            save_state(st)
+        url = bump_site(st, tag, f"{len(plans)} change(s)")
+        if url:
+            merge_when_green(url)
+            st.pop("bump", None)
+            save_state(st)
+        move_release(version, "on_preview", commit=commit, preview_url=PREVIEW_URL,
+                     pr_url=f"https://github.com/{CODE}/releases/tag/{tag}")
+        for p in plans:     # merged and released: their branches have done their job
+            git_remote(["push", "-q", "origin", "--delete", p.get("branch") or branch_of(p["id"])], CLONE, CODE, check=False)
+        log(f"release {version}: on the preview")
+        alert(f"\U0001F9EA On the preview: release {version}"[:120],
+              f"{len(plans)} change(s) in {tag} are on the preview. Press Go live on the release when it looks right.")
+    except Exception as e:
+        log(f"release {version}: failed: {e}")
+        move_release(version, "needs_attention", error=str(e)[-3000:])
+        alert(f"Release {version} needs attention"[:120], "Nothing went live. Details and Try again are on the Suggestions page.")
+        try:
+            sync_clone()
+        except Exception:
+            pass
 
 
 def changelog_top():
@@ -606,6 +748,22 @@ def build(st, plan):
     title, who = ap.get("title") or plan.get("title") or "A suggestion", plan.get("approved_by") or "an approver"
     log(f"build {sid}: approved by {who}: {title}")
     move(sid, "building")
+    if plan.get("release"):
+        try:
+            branch, commit, summary = implement_branch(sid, ap, who)
+            move(sid, "built", commit=commit, branch=branch)
+            log(f"build {sid}: built on {branch}, for release {plan['release']}")
+            alert(f"\U0001F9F1 Built: {title}"[:120],
+                  f"Built for release {plan['release']}. Send the release to the preview when it has what you want.")
+        except Exception as e:
+            log(f"build {sid}: failed: {e}")
+            move(sid, "needs_attention", failed_step="build", error=str(e)[-3000:])
+            alert(f"Build failed: {title}"[:120], "Nothing went live. Details and Try again are on the Suggestions page.")
+            try:
+                sync_clone()
+            except Exception:
+                pass
+        return
     ship = st.setdefault("shipped", {}).get(sid)
     try:
         # A retry after the release was already tagged picks up from the website step.
@@ -643,36 +801,65 @@ def next_site_tag():
     return f"v{last[0]}.{last[1]}.{last[2] + 1}"
 
 
+def put_live(version, by):
+    """Release team-website-9082 with Limitless Scrum `version` (already on its main, the preview)
+    and wait until the live site reports it. Returns the live version."""
+    if vtuple(live_version()) < vtuple(version):
+        sync(SITE, SITE_CLONE)
+        pinned = re.search(r"Limitless-Scrum\.git#(v\d+\.\d+\.\d+)", open(os.path.join(SITE_CLONE, "compose.yaml")).read())
+        if not pinned or vtuple(pinned.group(1)) < vtuple(version):
+            raise RuntimeError(f"team-website-9082's main doesn't have Limitless Scrum {version} yet, so there "
+                               "is nothing to put live. Try again from the preview.")
+        tag = next_site_tag()
+        notes = (f"Limitless Scrum {pinned.group(1)}, put live from the Suggestions page by "
+                 f"{by or 'a plan approver'}.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)")
+        gh(["release", "create", tag, "--repo", SITE, "--target", "main",
+            "--title", f"{tag}: Limitless Scrum {pinned.group(1)}", "--notes", notes], SITE)
+        log(f"go live {version}: released {tag}; waiting for the live site")
+        deadline = time.time() + LIVE_WAIT
+        while vtuple(live_version()) < vtuple(version):
+            if time.time() > deadline:
+                raise RuntimeError(f"Released {tag}, but the live site still reports {live_version()} after "
+                                   f"{LIVE_WAIT // 60} minutes. If its health check failed, the old version is "
+                                   "still running; `sudo robotics-deploy status 9082` on the server says more.")
+            time.sleep(30)
+    return live_version()
+
+
+def go_live_release(plans, rel):
+    version = rel["id"]
+    log(f"go live release {version} (asked by {rel.get('go_live_by')})")
+    move_release(version, "going_live")
+    try:
+        now_live = put_live(version, rel.get("go_live_by"))
+        move_release(version, "live")
+        # Anything from before releases that was waiting on the preview went live with it.
+        for p in plans.values():
+            if not p.get("release") and p.get("status") == "on_preview" and vtuple(p.get("version")) <= vtuple(now_live):
+                try:
+                    move(p["id"], "live")
+                except RuntimeError as e:
+                    log(f"go live release {version}: {p['id']} stays on the preview: {e}")
+        log(f"go live release {version}: live at {now_live}")
+        alert(f"\U0001F680 Live: release {version}"[:120], f"Limitless Scrum {now_live} is live.")
+    except Exception as e:
+        log(f"go live release {version}: failed: {e}")
+        move_release(version, "needs_attention", error=str(e)[-3000:])
+        alert(f"Go live failed: release {version}"[:120], "Details and Try again are on the Suggestions page.")
+
+
 def go_live(plans, plan):
     sid, version = plan["id"], plan.get("version")
     title = plan.get("title") or "A suggestion"
     log(f"go live {sid}: {version} (asked by {plan.get('go_live_by')})")
     move(sid, "going_live")
     try:
-        if vtuple(live_version()) < vtuple(version):
-            sync(SITE, SITE_CLONE)
-            pinned = re.search(r"Limitless-Scrum\.git#(v\d+\.\d+\.\d+)", open(os.path.join(SITE_CLONE, "compose.yaml")).read())
-            if not pinned or vtuple(pinned.group(1)) < vtuple(version):
-                raise RuntimeError(f"team-website-9082's main doesn't have Limitless Scrum {version} yet, so there "
-                                   "is nothing to put live. Try again from the build.")
-            tag = next_site_tag()
-            notes = (f"Limitless Scrum {pinned.group(1)}, put live from the Suggestions page by "
-                     f"{plan.get('go_live_by') or 'a plan approver'}.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)")
-            gh(["release", "create", tag, "--repo", SITE, "--target", "main",
-                "--title", f"{tag}: Limitless Scrum {pinned.group(1)}", "--notes", notes], SITE)
-            log(f"go live {sid}: released {tag}; waiting for the live site")
-            deadline = time.time() + LIVE_WAIT
-            while vtuple(live_version()) < vtuple(version):
-                if time.time() > deadline:
-                    raise RuntimeError(f"Released {tag}, but the live site still reports {live_version()} after "
-                                       f"{LIVE_WAIT // 60} minutes. If its health check failed, the old version is "
-                                       "still running; `sudo robotics-deploy status 9082` on the server says more.")
-                time.sleep(30)
+        put_live(version, plan.get('go_live_by'))
         now_live = live_version()
         move(sid, "live")
         # Anything else that was waiting on the preview went live with it.
         for p in plans.values():
-            if p["id"] != sid and p.get("status") == "on_preview" and vtuple(p.get("version")) <= vtuple(now_live):
+            if p["id"] != sid and not p.get("release") and p.get("status") == "on_preview" and vtuple(p.get("version")) <= vtuple(now_live):
                 move(p["id"], "live")
         log(f"go live {sid}: live at {now_live}")
         alert(f"\U0001F680 Live: {title}"[:120], f"Limitless Scrum {now_live} is live.")
@@ -712,10 +899,21 @@ def main():
         write_plan(st, only, plans.get(only))
         return
 
-    # Most urgent first: going live, then builds, then new plans.
+    releases = api("/releases")
+    for r in releases:
+        if r["status"] in ("preparing", "going_live"):
+            log(f"release {r['id']}: found {r['status']} with no run going; marking it for attention")
+            move_release(r["id"], "needs_attention", error=f"The agent stopped while {r['status'].replace('_', ' ')}. Press Try again.")
+
+    # Most urgent first: going live, then previews, then builds, then new plans.
+    for r in [r for r in releases if r["status"] == "go_live_requested"]:
+        go_live_release(plans, r)
+        plans = {p["id"]: p for p in api("/plans")}
     for p in [p for p in plans.values() if p["status"] == "go_live_requested"]:
         go_live(plans, p)
         plans = {p["id"]: p for p in api("/plans")}
+    for r in [r for r in releases if r["status"] == "preview_requested"]:
+        prepare_release(st, r)
     for p in [p for p in plans.values() if p["status"] == "approved"]:
         build(st, p)
 

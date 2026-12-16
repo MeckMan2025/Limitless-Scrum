@@ -43,6 +43,35 @@ async function fetchPushKey() {
   return key
 }
 
+// Whose this device's subscription is. A browser has one push subscription,
+// whoever is signed in: on a shared computer (the kiosk laptop) it must stay
+// the person's who turned alerts on, and never pass to the next person to sign
+// in, who never asked for them (1.9.0).
+const OWNER_KEY = 'scrum-push-owner'
+const ownerOf = () => { try { return localStorage.getItem(OWNER_KEY) } catch { return null } }
+const setOwner = (id) => { try { if (id) localStorage.setItem(OWNER_KEY, String(id)); else localStorage.removeItem(OWNER_KEY) } catch { /* private window */ } }
+
+// On signing out: this device stops getting that person's alerts. Never takes
+// more than a couple of seconds, and never fails the sign-out.
+export async function dropPushOnSignOut(userId) {
+  try {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return
+    await Promise.race([
+      (async () => {
+        const reg = await navigator.serviceWorker.getRegistration()
+        const sub = await reg?.pushManager?.getSubscription()
+        if (!sub) return
+        const endpoint = sub.endpoint
+        await sub.unsubscribe().catch(() => {})
+        if (userId) await restDeleteSubscription(userId, endpoint).catch(() => {})
+      })(),
+      new Promise((resolve) => setTimeout(resolve, 2000)),
+    ])
+  } catch { /* signing out goes ahead */ } finally {
+    setOwner(null)
+  }
+}
+
 function urlBase64ToUint8Array(base64String) {
   const cleaned = base64String.trim().replace(/\s/g, '')
   const padding = '='.repeat((4 - (cleaned.length % 4)) % 4)
@@ -88,6 +117,11 @@ export function usePushNotifications() {
 
     navigator.serviceWorker.ready.then(async (reg) => {
       let sub = await reg.pushManager.getSubscription()
+      // Someone else's (or nobody's on record, from before 1.9.0 or a sign-out
+      // that couldn't finish): not this person's alerts to adopt. They turn
+      // alerts on themselves in Settings if they want them here.
+      const mine = !!user && ownerOf() === String(user.id)
+      if (!mine) { setIsSubscribed(false); return }
 
       // Offline, or an older server: leave everything as it is.
       let publicKey
@@ -164,6 +198,7 @@ export function usePushNotifications() {
 
       const subJson = sub.toJSON()
       try {
+        setOwner(user.id)
         await restUpsertSubscription({
           user_id: user.id,
           endpoint: subJson.endpoint,
@@ -195,6 +230,7 @@ export function usePushNotifications() {
         await sub.unsubscribe()
         await restDeleteSubscription(user.id, endpoint).catch((err) => console.warn('DB delete failed:', err))
       }
+      setOwner(null)
       setIsSubscribed(false)
       return true
     } catch (err) {

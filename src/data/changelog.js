@@ -17,6 +17,8 @@ export const CHANGELOG = [
       "💼 There's a new Office tab in the menu, for the team's photos and documents. Upload photos with a title and caption, flip through them full size, and download them.",
       "📝 Office documents work like Google Docs: headings, bold, lists, quotes, links and alignment, saved as you type. When someone else saves, you see their changes straight away. If you were both typing at once, you choose whose version to keep.",
       "🔒 You choose who sees each photo or document: only you, everyone on the team, certain people, or a group (the same groups as Messages). Documents can also let those people edit. Only the people you choose can open it, the photo files included.",
+      "📦 Plan approvers now group built suggestions into releases. Approve a plan into a release (pick one, or type a new version like 1.9.1). Move a plan to another release until it goes out. Then press Send to preview, and later Go live, once for the whole release.",
+      "🔔 Phone alerts stay with the person who turned them on. Signing out turns them off on that device, and the next person to sign in doesn't get them. Plan approvers who had alerts on: turn them on again once in Settings › Push Notifications.",
     ],
   },
   {

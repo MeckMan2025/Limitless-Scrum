@@ -40,7 +40,7 @@ import { teamScoped, callerScope, mayReach, shapeRow, matchRows, teamWriteRefusa
 import { guardSuggestionReview } from './suggestionReview.js'
 import { guardSuggestions } from './suggestionRules.js'
 import { NOTICE_TABLES, guardNotices } from './noticeRules.js'
-import { PLAN_TABLE, guardPlans } from './planRules.js'
+import { PLAN_TABLE, RELEASE_TABLE, guardPlans } from './planRules.js'
 import { SCHEDULED, guardScheduled } from './scheduledRule.js'
 import { VISITS_TABLE, noteHeartbeat } from './appVisits.js'
 
@@ -120,7 +120,7 @@ export async function handleRest(method, path, query, body, req, claims) {
   const refusedReview = table === 'suggestions' && await guardSuggestionReview(method, query, body, req, claims); if (refusedReview) return refusedReview
   const refusedNotice = NOTICE_TABLES.includes(table) && await guardNotices(method, table, query, body, req, claims); if (refusedNotice) return refusedNotice
   // Plans: read here, written only through planRules.js (an approver's buttons, the agent's key).
-  const refusedPlan = table === PLAN_TABLE && guardPlans(method); if (refusedPlan) return refusedPlan
+  const refusedPlan = (table === PLAN_TABLE || table === RELEASE_TABLE) && guardPlans(method); if (refusedPlan) return refusedPlan
   const refusedScheduled = table === SCHEDULED && await guardScheduled(method, query, body, req, claims); if (refusedScheduled) return refusedScheduled
   const teamDocAnswer = table === 'scouting_schedule' && await guardTeamDocs(method, query, body, req, claims); if (teamDocAnswer) return teamDocAnswer
   if (POLL_TABLES.includes(table)) return handlePolls(method, table, query, body, req, claims)

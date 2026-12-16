@@ -13,7 +13,7 @@ const ACTIVITY = {
   changes_requested: `Waiting to revise the plan: ${WAIT}`,
   planning: "Claude is reading the app's code and writing the plan.",
   approved: `Waiting to start the build: ${WAIT}`,
-  building: 'In this step Claude makes the change, then the app is built, tested and put on the preview.',
+  building: 'In this step Claude makes the change, then the app is built and tested.',
   go_live_requested: `Waiting to go live: ${WAIT}`,
   going_live: 'The release is being put on the live site and checked.',
 }
@@ -21,7 +21,7 @@ const ACTIVITY = {
 // The working step each waiting status leads to.
 const NEXT_STEP = { requested: 'planning', changes_requested: 'planning', approved: 'building', go_live_requested: 'going_live' }
 // The status that means a working step finished.
-const DONE = { planning: 'plan_ready', building: 'on_preview', going_live: 'live' }
+const DONE = { planning: ['plan_ready'], building: ['on_preview', 'built'], going_live: ['live'] }
 
 const MIN_RUNS = 3
 const MAX_RUNS = 10
@@ -45,7 +45,7 @@ export function typicalMs(plans, step) {
       const at = timeOf(entry?.at)
       // Starting again restarts the clock.
       if (entry?.status === step) { start = at; continue }
-      if (entry?.status === DONE[step] && at > start) runs.push({ end: at, ms: at - start })
+      if (DONE[step]?.includes(entry?.status) && at > start) runs.push({ end: at, ms: at - start })
       // Anything else in between (needs_attention) means that run didn't finish.
       start = NaN
     }
