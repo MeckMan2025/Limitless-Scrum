@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.24',
+    date: '2026-12-15',
+    items: [
+      "⏳ Suggestions in progress now say what is happening and how long the current step has been going. Plan approvers also see an estimated percent and finish time for that step, based on how long past ones took.",
+    ],
+  },
+  {
     version: '1.8.23',
     date: '2026-12-15',
     items: [

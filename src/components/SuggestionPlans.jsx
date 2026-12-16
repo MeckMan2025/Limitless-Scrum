@@ -14,6 +14,7 @@ import { Check, X, MessageCircle, Rocket, RotateCcw, ExternalLink, Sparkles, Che
 import { supabase } from '../supabase'
 import { restHeaders, jsonHeaders } from '../lib/restHeaders'
 import { channelName } from '../lib/realtimeChannel'
+import { activityText, progress } from '../lib/planProgress'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 
@@ -21,11 +22,11 @@ export const PLAN_STATUS = {
   requested: { label: 'Waiting for a plan', style: 'bg-gray-100 text-gray-600' },
   planning: { label: 'Claude is writing a plan', style: 'bg-gray-100 text-gray-600' },
   plan_ready: { label: 'Plan ready for review', style: 'bg-amber-100 text-amber-700' },
-  changes_requested: { label: 'Claude is revising the plan', style: 'bg-gray-100 text-gray-600' },
-  approved: { label: 'Approved, build starting', style: 'bg-blue-100 text-blue-700' },
+  changes_requested: { label: 'Waiting to revise the plan', style: 'bg-gray-100 text-gray-600' },
+  approved: { label: 'Approved, waiting to build', style: 'bg-blue-100 text-blue-700' },
   building: { label: 'Being built', style: 'bg-blue-100 text-blue-700' },
   on_preview: { label: 'On the preview', style: 'bg-purple-100 text-purple-700' },
-  go_live_requested: { label: 'Going live', style: 'bg-purple-100 text-purple-700' },
+  go_live_requested: { label: 'Waiting to go live', style: 'bg-purple-100 text-purple-700' },
   going_live: { label: 'Going live', style: 'bg-purple-100 text-purple-700' },
   live: { label: 'Live', style: 'bg-green-100 text-green-700' },
   needs_attention: { label: 'Needs attention', style: 'bg-red-100 text-red-600' },
@@ -141,6 +142,80 @@ export function PlanBadge({ plan }) {
   return <span className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${s.style}`}>{label}</span>
 }
 
+// "12 min", "1 hr 5 min", "2 days": never less than a minute.
+function span(ms) {
+  const min = Math.max(1, Math.round(ms / 60000))
+  if (min < 60) return `${min} min`
+  const hours = Math.floor(min / 60)
+  if (hours < 24) return min % 60 ? `${hours} hr ${min % 60} min` : `${hours} hr`
+  const days = Math.floor(hours / 24)
+  return days === 1 ? '1 day' : `${days} days`
+}
+
+// The time of day, with the date when it isn't today.
+function clock(ms, now) {
+  const at = new Date(ms)
+  const time = { hour: 'numeric', minute: '2-digit' }
+  return at.toDateString() === new Date(now).toDateString()
+    ? at.toLocaleTimeString([], time)
+    : at.toLocaleString([], { month: 'short', day: 'numeric', ...time })
+}
+
+function Estimate({ p, now }) {
+  if (p.waiting) {
+    return (
+      <p>Not started, 0%. {p.typical === null ? 'Not enough past plans to estimate yet.' : `Usually takes about ${span(p.typical)} once it starts.`}</p>
+    )
+  }
+  if (p.typical === null) return <p>Not enough past plans to estimate yet.</p>
+  // No start time was saved, so there is nothing to measure from.
+  if (p.percent === null) return null
+  return (
+    <>
+      <div role="progressbar" aria-label="Estimated progress of this step" aria-valuemin={0} aria-valuemax={100} aria-valuenow={p.percent}
+        className="h-1.5 rounded-full bg-gray-100 overflow-hidden">
+        <div className="h-full rounded-full bg-brand-blue-dark" style={{ width: `${p.percent}%` }} />
+      </div>
+      <p>
+        About {p.percent}% of this step. {p.late
+          ? `Taking longer than usual (usually about ${span(p.typical)}).`
+          : `Estimated finish ${clock(p.finishAt, now)} (about ${span(p.finishAt - now)} left).`}
+      </p>
+    </>
+  )
+}
+
+// What a plan in progress is doing and for how long; nothing for any other
+// plan. The estimates are for approvers, who come back to act on the result;
+// they need every plan (a list) to measure past ones.
+export function PlanActivity({ plan, plans = [], canApprove = false }) {
+  const text = activityText(plan?.status)
+  const active = !!text
+  // Only redraws, so the minutes keep counting while the page is open.
+  const [, tick] = useState(0)
+  useEffect(() => {
+    if (!active) return
+    const timer = setInterval(() => tick((n) => n + 1), 30000)
+    return () => clearInterval(timer)
+  }, [active])
+  if (!active) return null
+
+  const now = Date.now()
+  const p = progress(plan, plans, now)
+  let since = ''
+  if (p.elapsed !== null) {
+    const short = p.elapsed < 60000
+    if (p.waiting) since = short ? 'Waiting for less than a minute.' : `Waiting for ${span(p.elapsed)}.`
+    else since = short ? 'Started just now.' : `Started ${span(p.elapsed)} ago.`
+  }
+  return (
+    <div className="mt-1 space-y-1.5 text-xs text-gray-500">
+      <p>{text} {since}</p>
+      {canApprove && <Estimate p={p} now={now} />}
+    </div>
+  )
+}
+
 function Section({ title, children }) {
   if (!children || (Array.isArray(children) && !children.length)) return null
   return (
@@ -154,7 +229,7 @@ function Section({ title, children }) {
 const btn = 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors text-xs font-medium disabled:opacity-40'
 
 // onDismiss is only passed once the person's dismissed list has loaded.
-export function PlanCard({ plan, suggestion, canApprove, act, formatDate, onDismiss, dismissing }) {
+export function PlanCard({ plan, plans, suggestion, canApprove, act, formatDate, onDismiss, dismissing }) {
   const [open, setOpen] = useState(WAITING.includes(plan.status))
   const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [feedback, setFeedback] = useState('')
@@ -183,6 +258,8 @@ export function PlanCard({ plan, suggestion, canApprove, act, formatDate, onDism
         <p className="mt-1 font-semibold text-gray-800">{plan.title || 'Plan on its way'}</p>
         {plan.summary && <p className="text-sm text-gray-500">{plan.summary}</p>}
       </button>
+      {/* Outside the button: screen readers skip a progress bar inside one. */}
+      <PlanActivity plan={plan} plans={plans} canApprove={canApprove} />
 
       {open && (
         <div className="space-y-3 border-t border-gray-100 pt-3">
@@ -289,7 +366,7 @@ export function PlansPanel({ plans, suggestions, canApprove, act, formatDate, di
     <div className="space-y-2">
       <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wide">{label} <span className="font-normal">({rows.length})</span></h3>
       {rows.map((p) => (
-        <PlanCard key={p.id} plan={p} suggestion={byId[p.id]} canApprove={canApprove} act={act} formatDate={formatDate}
+        <PlanCard key={p.id} plan={p} plans={all} suggestion={byId[p.id]} canApprove={canApprove} act={act} formatDate={formatDate}
           onDismiss={dismissedLoaded ? dismissLive : null} dismissing={dismissing} />
       ))}
     </div>

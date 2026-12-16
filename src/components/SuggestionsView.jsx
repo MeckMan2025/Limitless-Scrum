@@ -8,7 +8,7 @@ import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { notify } from '../lib/notify'
 import NotificationBell from './NotificationBell'
-import { usePlans, PlanBadge, PlansPanel } from './SuggestionPlans'
+import { usePlans, PlanBadge, PlanActivity, PlansPanel } from './SuggestionPlans'
 import { channelName } from '../lib/realtimeChannel'
 import { suggestionsText, byPriority } from '../lib/suggestionCopy'
 
@@ -605,6 +605,7 @@ function SuggestionsView() {
                       <span className="text-xs text-gray-400">{s.created_at ? formatDate(s.created_at) : 'Just now'}{s.edited_at ? ' · edited' : ''}</span>
                       <PriorityBadge p={s.priority} />
                     </div>
+                    {s.status === 'approved' && <PlanActivity plan={plans[s.id]} />}
                     <SuggestionText s={s} canEdit={s.status !== 'denied'} onSave={(text) => saveFields(s.id, { text })} />
                     <ReplyBubble s={s} formatDate={formatDate} />
                   </div>
