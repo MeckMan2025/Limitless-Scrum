@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.31',
+    date: '2026-12-15',
+    items: [
+      "📋 Scouting now fills in your name for you. Open the Scouting tab and your Limitless Scrum name is already in the Scouter box. You can still change it, and a name you've already entered stays as it is. Sharing a device? Check the name before you start.",
+    ],
+  },
+  {
     version: '1.8.30',
     date: '2026-12-15',
     items: [
