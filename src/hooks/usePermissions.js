@@ -1,8 +1,11 @@
 import { useUser } from '../contexts/UserContext'
 import { isHomeTeamNumber } from '../data/team'
-import { hasRecordingRole } from '../lib/attendanceRoles'
-
 import { LEAD_TAGS } from '../lib/leadTags'
+import { hasPermission } from '../lib/permissionRules'
+import { useSavedPermissions } from '../lib/positionPermissions'
+
+// A new "can..." flag below needs an entry in lib/permissionRules.js too, the
+// list Admins see in Settings › Position permissions (orgRoles.test.mjs checks).
 
 // Account administration: resetting a password, creating someone's login,
 // deleting a member. These go through the admin-* edge functions, which check
@@ -16,11 +19,10 @@ export const ACCOUNT_ADMIN_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead',
 
 // Same rule as canAddEvents below, but computed from a raw function_tags array
 // so callers can re-check against a freshly-fetched profile (not cached state).
-// Team accounts / permanent co-founders are handled by the caller.
-export function canAddEventsFromTags(functionTags = []) {
-  const tags = functionTags || []
-  const hasLeadTag = tags.includes('Co-Founder') || tags.some(t => LEAD_TAGS.includes(t))
-  return hasLeadTag || tags.includes('Outreach') || tags.includes('Finance')
+// Team accounts / permanent co-founders are handled by the caller. `saved` is
+// what the Admins changed (lib/positionPermissions.js).
+export function canAddEventsFromTags(functionTags, saved) {
+  return hasPermission(functionTags, 'calendarEvents', saved)
 }
 
 // Roles only a senior lead (one of these) may give or take away, from anyone
@@ -30,6 +32,7 @@ export const SENIOR_TAGS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead']
 
 export function usePermissions() {
   const { username, isLead, user, role, secondaryRoles, authorityTier, isAuthorityAdmin, functionTags, isTeam, isTeamController, teamFullAccess, teamNumber } = useUser()
+  const teamSaved = useSavedPermissions()
 
   // Tier is auto-derived from roles (set by UserManagement on role change).
   const tier = authorityTier || 'guest'
@@ -89,6 +92,12 @@ export function usePermissions() {
   const onVisitingTeam = !!(teamNumber && !isHomeTeamNumber(teamNumber))
   const canManageOwnTeam = !!isTeamController || (onVisitingTeam && isTeamLead && !isTeam)
 
+  // May one of their positions do this: the usual rule, with what our Admins
+  // changed over it (lib/permissionRules.js). Visiting teams, team logins and
+  // guests keep the usual rule, as on the server (server/teamScope.js).
+  const usualOnly = onVisitingTeam || isTeam || isGuest || !!(functionTags && functionTags.includes('Guest'))
+  const may = (key) => hasPermission(functionTags, key, usualOnly ? {} : teamSaved)
+
   const isFullLead = isCofounder || !!(functionTags && ['Team Lead', 'Project Manager', 'Mentor', 'Coach'].some(t => functionTags.includes(t)))
   // Timeline: leads, mentors and coaches pin the notes; anyone holding a
   // role can comment. Guest and Team aren't roles — they're account kinds.
@@ -111,14 +120,23 @@ export function usePermissions() {
     // The team's own settings (feature switches, the home screen, the menu
     // order): a lead of the team, ours or a visiting team's for its own copy
     // ('feature_switches@1234', teamDoc.js); never a team login or a guest.
-    // Same rule as server/teamDocs.js.
-    canEditTeamSettings: !isTeam && !isGuest && (role === 'lead' || !!(functionTags && functionTags.some(t => LEAD_TAGS.includes(t)))),
+    // Same rule as server/teamDocs.js. Our Admins can change which positions.
+    canEditTeamSettings: !isTeam && !isGuest && (role === 'lead' || may('teamSettings')),
     // The team's wording for its roles: each team keeps its own copy, so a
     // visiting team's leads edit theirs (server/teamDocs.js role_descriptions).
-    canEditRoleDescriptions: hasLeadTag && !isTeam,
-    // The groups a new message can go to: Admins (the Co-Founder tag) only,
-    // not every lead. Same rule as server/teamDocs.js message_groups.
-    canEditMessageGroups: isCofounder && !isGuest && !isTeam,
+    canEditRoleDescriptions: !isTeam && (isSisterCoach || may('roleDescriptions')),
+    // The groups a new message can go to: Admins (the Co-Founder tag), not
+    // every lead, unless an Admin ticked others. Same rule as
+    // server/teamDocs.js message_groups.
+    canEditMessageGroups: !isGuest && !isTeam && may('messageGroups'),
+    // What each position can do: Admins on our own team only, and never
+    // anything an Admin can untick. Same rule as server/teamDocs.js
+    // position_permissions.
+    canEditPermissions: isCofounder && !isGuest && !functionTags.includes('Guest') && !isTeam && !functionTags.includes('Team') && !onVisitingTeam,
+    // Announcements, and anyone's polls, on the home page. Same rule as
+    // server/announcementRules.js and server/pollRules.js.
+    canManageAnnouncements: !isTeam && (isSisterCoach || may('announcements')),
+    canManagePolls: !isTeam && (isSisterCoach || may('polls')),
     // The Org Chart's own positions, groups and order: Admins too. Same rule
     // as server/teamDocs.js org_chart.
     canEditOrgChart: isCofounder && !isGuest && !isTeam,
@@ -173,9 +191,10 @@ export function usePermissions() {
     canChangeRoles: hasLeadTag,
     canViewAllAttendance: hasLeadTag,
     // Taking and changing attendance is narrower than seeing it: the Project
-    // Manager and Business Lead and their co-leads (lib/attendanceRoles.js).
-    canRecordAttendance: hasRecordingRole(functionTags),
-    canOverrideAttendance: hasRecordingRole(functionTags),
+    // Manager and Business Lead and their co-leads (lib/attendanceRoles.js),
+    // unless an Admin changed it.
+    canRecordAttendance: may('attendance'),
+    canOverrideAttendance: may('attendance'),
 
     // The team's Co-Founders (see lib/cofounders.js). What they approve goes
     // to the suggestion agent.
@@ -187,8 +206,9 @@ export function usePermissions() {
 
     // Outreach can put events on the calendar directly instead of filing a
     // request. Adding events is the ONLY thing the role unlocks — editing and
-    // deleting events, and every other kind of content, stay with leads.
-    canAddEvents: hasLeadTag || isTeam || hasOutreachRole || hasFinanceRole,
+    // deleting events, and every other kind of content, stay with leads. The
+    // same goes for any position an Admin ticks for it.
+    canAddEvents: isSisterCoach || isTeam || may('calendarEvents'),
 
     // Finance-only tabs, and who reviews expense requests.
     canViewFinanceTabs: hasFinanceRole || businessAccess,

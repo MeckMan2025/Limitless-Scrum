@@ -11,6 +11,7 @@ import { useUser } from '../contexts/UserContext'
 import { ROLE_NAMES } from '../data/roleTrackers'
 import { notifyRequestReviewers } from '../utils/requestRouting'
 import { usePermissions, canAddEventsFromTags } from '../hooks/usePermissions'
+import { useSavedPermissions } from '../lib/positionPermissions'
 import { usePushNotifications } from '../hooks/usePushNotifications'
 import NotificationBell from './NotificationBell'
 import { useToast } from './ToastProvider'
@@ -130,6 +131,7 @@ function expandRecurrence(event, from, to) {
 function CalendarView({ tabs = [], tasksByTab = {}, onOpenTask } = {}) {
   const { username, user, functionTags, isTeam } = useUser()
   const { canEditContent, canReviewRequests, isGuest, canAddEvents, hasLeadTag, myTeamNumber} = usePermissions()
+  const savedPermissions = useSavedPermissions() // {} for a visiting team
   const SCOPE = teamScope(myTeamNumber)
   // A non-lead's events are tagged with the functional role that let them
   // create it — Outreach can only add Outreach events. Leads create team-wide
@@ -406,7 +408,7 @@ function CalendarView({ tabs = [], tasksByTab = {}, onOpenTask } = {}) {
           { headers: restHeaders() }
         ).then(r => (r.ok ? r.json() : null))
         const tags = rows?.[0]?.function_tags
-        if (Array.isArray(tags)) mayAddDirectly = canAddEventsFromTags(tags)
+        if (Array.isArray(tags)) mayAddDirectly = canAddEventsFromTags(tags, savedPermissions)
       } catch { /* if the live check can't run, keep the cached decision */ }
     }
 

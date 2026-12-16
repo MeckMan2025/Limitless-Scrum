@@ -5,7 +5,8 @@
 //
 // Only accounts whose profile carries Project Manager, Co-Project Manager,
 // Business Lead or Co-Business Lead may POST, PATCH or DELETE attendance
-// sessions and records. Everyone signed in may still read them, and members
+// sessions and records, unless an Admin changed which positions may (Settings ›
+// Position permissions). Everyone signed in may still read them, and members
 // still file their own absence notices. Removing a member through
 // admin-delete-user takes their attendance with them.
 //
@@ -132,7 +133,7 @@ function assertRefused(res, what) {
   assert.equal(res.status, 403, `${what}: expected 403, got ${res.status} ${res.text.slice(0, 200)}`)
   assert.equal(res.body?.code, '42501', `${what}: code`)
   assert.match(res.body?.message || '', /attendance/i, `${what}: says why`)
-  // Names everyone who can (RECORDERS_TEXT, from RECORDING_TAGS), the Team Lead included.
+  // Names everyone who can (recordersText, from RECORDING_TAGS), the Team Lead included.
   assert.match(res.body?.message || '', /Team Lead.*Project Manager.*Business Lead/, `${what}: says who can`)
 }
 
@@ -235,6 +236,25 @@ test("the rule reads the stored profile: losing the role loses the right", async
   assertRefused(await rest(who, 'POST', '/attendance_sessions', { body: newSession('2026-11-22') }), 'a former Business Lead')
   assert.equal((await rest(people.cofounder, 'PATCH', `/profiles?id=eq.${who.id}`, { body: { function_tags: ['Business Lead'] } })).status, 200)
   assert.equal((await rest(who, 'POST', '/attendance_sessions', { body: newSession('2026-11-22') })).status, 201, 'Business Lead again')
+})
+
+test('an Admin can change which positions take attendance, and the refusal names those', async () => {
+  const permit = async (data) => assert.equal((await rest(people.cofounder, 'POST', '/scouting_schedule', {
+    body: { id: 'position_permissions', data }, headers: { Prefer: 'resolution=merge-duplicates, return=representation' },
+  })).status, 201)
+  const start = (key, date) => rest(people[key], 'POST', '/attendance_sessions', { body: newSession(date) })
+  await permit({ 'Co-Founder': { attendance: true }, 'Project Manager': { attendance: false } })
+  const made = await start('cofounder', '2026-11-24')
+  assert.equal(made.status, 201, 'a ticked position')
+  const refused = await start('pm', '2026-11-24')
+  assert.equal(refused.status, 403, 'an unticked one')
+  assert.match(refused.body.message, /^Only the Admin, the Team Lead, /)
+  assert.ok(!refused.body.message.includes('the Project Manager'), refused.body.message)
+  assert.equal((await rest(people.pm, 'DELETE', `/attendance_sessions?id=eq.${made.body[0].id}`)).status, 403)
+  assert.equal((await rest(people.cofounder, 'DELETE', `/attendance_sessions?id=eq.${made.body[0].id}`)).status, 200)
+  await permit({ 'Co-Founder': null, 'Project Manager': null })
+  assertRefused(await start('cofounder', '2026-11-24'), 'an Admin, back to the usual')
+  assert.equal((await start('pm', '2026-11-24')).status, 201, 'the Project Manager again')
 })
 
 test('removing a member through admin-delete-user removes their attendance, and only theirs', async () => {

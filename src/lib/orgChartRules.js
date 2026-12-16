@@ -12,8 +12,9 @@
 // Whatever was saved, a bad or missing reference falls back to the built-in
 // place: it can't lose anyone's position or break the screen.
 //
-// A position is only a title. Permissions, task sign-off and attendance read
-// the built-in departments, never this. What `protected` limits is who may
+// A position here is only a title. Task sign-off and attendance groups read the
+// built-in departments, never this; what a position lets people do is in
+// permissionRules.js. What `protected` limits is who may
 // give a position or take it away (protectedPositions.js).
 
 import { DEPARTMENTS, DRIVE_TEAM_ROLES, SAFETY_ROLES, CATALOG_ROLES, LEADERSHIP_TAGS, PICKER_ROLES, roleLabel } from '../data/orgRoles.js'

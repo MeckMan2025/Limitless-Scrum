@@ -87,6 +87,22 @@ for (const [table, conflict, key] of TABLES) {
     assert.equal(await get(ben.id), undefined)
   })
 
+  test(`${table}: whoever the Admins let take attendance can change anyone's, and nobody else`, async () => {
+    const permit = async (data) => assert.equal((await h.rest(P.cof.token, 'POST', '/scouting_schedule', {
+      body: { id: 'position_permissions', data }, headers: { Prefer: 'resolution=merge-duplicates, return=representation' },
+    })).status, 201)
+    const ben = (await file('ben', 8)).body[0]
+    const edit = (who) => h.rest(P[who].token, 'PATCH', `${T}?id=eq.${ben.id}`, { body: { reason: 'excused' } })
+    assert.equal((await edit('cof')).status, 403, 'an Admin, as usual')
+    await permit({ 'Co-Founder': { attendance: true }, 'Project Manager': { attendance: false } })
+    assert.equal((await edit('cof')).status, 200, 'ticked')
+    assert.equal((await edit('pm')).status, 403, 'unticked')
+    assert.equal((await edit('ben')).status, 200, 'the owner, always')
+    await permit({ 'Co-Founder': null, 'Project Manager': null })
+    assert.equal((await edit('cof')).status, 403)
+    assert.equal((await edit('pm')).status, 200)
+  })
+
   test(`${table}: an older notice with no user_id is its named person's, else only the leads'`, async () => {
     const db = new pg.Client({ host: '127.0.0.1', port: Number(h.env.PGPORT), user: 'scrum', database: 'postgres' })
     await db.connect()

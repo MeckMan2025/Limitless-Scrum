@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.21',
+    date: '2026-12-15',
+    items: [
+      "🔑 Admins can now see what every position can do, as check-boxes in Settings › Position permissions, and change seven of them: announcements, polls, adding calendar events, attendance, team settings, role descriptions and message groups. The other boxes are locked for now. Nothing changes for anyone until an Admin changes a box.",
+    ],
+  },
+  {
     version: '1.8.20',
     date: '2026-12-15',
     items: [

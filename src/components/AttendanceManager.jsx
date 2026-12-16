@@ -5,7 +5,9 @@ import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { rowBelongs, stampTeam, teamScope } from '../lib/teamScope'
 import { ensureSessionForDate, genId, todayStr } from '../lib/attendanceSession'
-import { RECORDERS_TEXT } from '../lib/attendanceRoles'
+import { recordersText } from '../lib/attendanceRoles'
+import { positionsWith } from '../lib/permissionRules'
+import { useSavedPermissions } from '../lib/positionPermissions'
 import { ArrowLeft, ClipboardCheck, Trash2, Edit3, Plus, X, UserPlus, ChevronDown, ChevronUp, Clock, ScanLine, Contact } from 'lucide-react'
 import {
   presencePct, sessionDuration, recordTiming, timingTouched, filedTiming, timingColumns,
@@ -36,6 +38,7 @@ export default function AttendanceManager({ onBack }) {
   // co-leads (lib/attendanceRoles.js); everyone else sees it read-only. The
   // server refuses anyone else's writes too.
   const { canRecordAttendance: canRecord, myTeamNumber } = usePermissions()
+  const recorders = recordersText(positionsWith('attendance', useSavedPermissions()))
   // One rule for whose rows these are — see lib/teamScope.js.
   const SCOPE = teamScope(myTeamNumber)
 
@@ -926,7 +929,7 @@ export default function AttendanceManager({ onBack }) {
               ? `${online.length} online: ${online.map(p => p.display_name).join(', ')}`
               : 'No users detected online yet'
           })()}
-          {' — '}{RECORDERS_TEXT} can edit after.
+          {' — '}{recorders} can edit after.
         </p>
 
         {canRecord && (

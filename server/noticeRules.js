@@ -8,9 +8,9 @@
 // is; user_id, stamped here, does.
 //
 // - A new notice is the caller's: user_id is their id, and username must be
-//   their name. An attendance recorder (attendanceRoles.js) may file one for
-//   anyone on their team; it is stamped with that person's id when the name
-//   is theirs.
+//   their name. An attendance recorder (the 'attendance' permission, as in
+//   attendanceRules.js) may file one for anyone on their team; it is stamped
+//   with that person's id when the name is theirs.
 // - Only notices the caller reaches (teamScope.js mayReach) are judged: one
 //   of another team's is skipped, never refused, so the answer can't say it exists.
 // - Changing or deleting one, by PATCH, DELETE or an upsert that lands on it:
@@ -25,7 +25,7 @@ import { filterRows } from '../src/lib/restQuery.js'
 import { parsePrefer, conflictColumns, upsertTarget } from './restWrite.js'
 import { teamKey } from './functions.js'
 import { callerScope, mayReach } from './teamScope.js'
-import { hasRecordingRole } from '../src/lib/attendanceRoles.js'
+import { hasPermission } from '../src/lib/permissionRules.js'
 
 export const NOTICE_TABLES = ['absence_notices', 'standing_notices']
 
@@ -41,7 +41,7 @@ async function caller(claims) {
     id: String(claims.sub),
     name: p?.display_name || '',
     team: scope?.team ?? null,
-    recorder: hasRecordingRole(scope?.tags),
+    recorder: hasPermission(scope?.tags, 'attendance', scope?.permissions),
   }
 }
 

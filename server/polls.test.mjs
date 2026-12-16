@@ -438,6 +438,31 @@ test('the poster or an admin edits a poll; votes on a changed or removed option 
   await as('boss')('DELETE', `/polls?id=eq.${bossPoll.id}`)
 })
 
+test('an Admin can change which positions manage polls; a poster keeps their own; visiting teams are as before', async () => {
+  const permit = async (data) => assert.equal((await as('boss')('POST', '/scouting_schedule', { id: 'position_permissions', data },
+    { Prefer: 'resolution=merge-duplicates, return=representation' })).status, 201)
+  await setTags('ana', ['CAD'])
+  const leads = (await newPoll('lead', { question: "The lead's", options: ['a', 'b'] })).body[0]
+  const bosses = (await newPoll('boss', { question: "The boss's", options: ['a', 'b'] })).body[0]
+  await permit({ CAD: { polls: true }, 'Project Manager': { polls: false } })
+
+  const made = await newPoll('ana', { question: 'From a ticked position?', options: ['a', 'b'] })
+  assert.equal(made.status, 201, JSON.stringify(made.body))
+  assert.equal((await as('ana')('PATCH', `/polls?id=eq.${bosses.id}`, { closed: true })).status, 200, "anyone's")
+  assert.equal((await newPoll('lead', { question: 'From an unticked one?', options: ['a', 'b'] })).status, 403)
+  assert.equal((await as('lead')('DELETE', `/polls?id=eq.${bosses.id}`)).status, 403)
+  assert.equal((await as('lead')('PATCH', `/polls?id=eq.${leads.id}`, { question: 'Still mine?' })).status, 200, 'the poster')
+  for (const who of ['ben', 'gus', 'team', 'far']) assert.equal((await newPoll(who, { question: 'x', options: ['a', 'b'] })).status, 403, who)
+  const theirs = await newPoll('coach', { question: 'Far again?', options: ['y', 'n'] })
+  assert.equal(theirs.status, 201, "a visiting team's controller")
+  await as('coach')('DELETE', `/polls?id=eq.${theirs.body[0].id}`)
+
+  await permit({ CAD: null, 'Project Manager': null })
+  assert.equal((await newPoll('ana', { question: 'Not any more?', options: ['a', 'b'] })).status, 403)
+  assert.equal((await as('lead')('DELETE', `/polls?id=in.(${leads.id},${bosses.id},${made.body[0].id})`)).body.length, 3)
+  await setTags('ana', [])
+})
+
 test('the seed runs once ever: deleting the pizza poll and restarting does not bring it back', async () => {
   const pizza = (await as('lead')('GET', '/polls?select=*')).body.find((p) => p.question === 'Should Franz buy Caleb a Pizza?')
   assert.equal((await as('lead')('DELETE', `/polls?id=eq.${pizza.id}`)).body.length, 1)

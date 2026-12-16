@@ -2,6 +2,7 @@
 // (Task teams and attendance groups are built from DEPARTMENTS, so they follow.)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { DEPARTMENTS, DRIVE_TEAM_ROLES, SAFETY_ROLES, LEADERSHIP_TAGS, PICKER_ROLES, ROLE_DESC, CATALOG_ROLES, roleLabel } from './orgRoles.js'
 import { mergePatch } from '../lib/mergePatch.js'
 import { newUnknownTags, newUnknownRoles } from '../lib/roleCatalog.js'
@@ -11,6 +12,12 @@ import {
   canProtect, isBuiltInPosition, protectedTags, protectPatch,
 } from '../lib/orgChartRules.js'
 import { positionsAbove, mayChangeProtected, protectedChanges, protectedMessage } from '../lib/protectedPositions.js'
+import { LEAD_TAGS } from '../lib/leadTags.js'
+import { RECORDING_TAGS, recordersText } from '../lib/attendanceRoles.js'
+import {
+  PERMISSIONS, PERMISSION_GROUPS, EVERYONE, BUILT_IN_POSITIONS, isEditablePermission, isDefault, positionHas, hasPermission,
+  positionsWith, isCustomized, permissionsPatch, resetPermissionsPatch,
+} from '../lib/permissionRules.js'
 
 test('Manufacturing sits under Technical, and only there', () => {
   const homes = DEPARTMENTS.filter(d => d.roles.some(r => r.tag === 'Manufacturing')).map(d => d.label)
@@ -213,6 +220,121 @@ test('protected positions: what can be protected, and reading and saving the mar
   assert.deepEqual(saved.protected, { CAD: true })
   assert.deepEqual(mergePatch({ protected: { Cook: true } }, addPositionPatch('Cook', { desc: '', group: 'software', protect: false })).protected, {})
   assert.deepEqual(mergePatch(saved, protectPatch('CAD', false)).protected, {})
+})
+
+// ---- position permissions (src/lib/permissionRules.js) -------------------------
+
+// usePermissions.js itself, run outside the browser: its imports are given here.
+const HOOK = readFileSync(new URL('../hooks/usePermissions.js', import.meta.url), 'utf8')
+function permissionsOf(user, saved = {}) {
+  const source = HOOK.replace(/^import .*$/gm, '').replace(/^export /gm, '')
+  const load = new Function('useUser', 'isHomeTeamNumber', 'LEAD_TAGS', 'hasPermission', 'useSavedPermissions', `${source}\nreturn usePermissions`)
+  const person = { role: 'member', authorityTier: 'teammate', functionTags: [], isTeam: false, isTeamController: false, teamFullAccess: false, teamNumber: '9082', ...user }
+  return load(() => person, (n) => String(n) === '9082', LEAD_TAGS, hasPermission, () => saved)()
+}
+const cans = (flags) => Object.keys(flags).filter(k => /^can[A-Z]/.test(k)).sort()
+const EDITABLE = ['announcements', 'attendance', 'calendarEvents', 'messageGroups', 'polls', 'roleDescriptions', 'teamSettings']
+
+test('position permissions: every "can..." flag is in the list, and every entry is complete', () => {
+  const listed = PERMISSIONS.flatMap(p => p.flags || [])
+  assert.deepEqual([...listed].sort(), cans(permissionsOf({})), 'a flag in usePermissions.js that is not in permissionRules.js, or the other way round')
+  assert.equal(new Set(PERMISSIONS.map(p => p.key)).size, PERMISSIONS.length, 'no key repeats')
+  for (const p of PERMISSIONS) {
+    assert.match(p.key, /^[a-z][A-Za-z]*$/)
+    assert.ok(p.name?.trim() && p.desc?.trim(), `${p.key}: a name and a description`)
+    assert.ok(PERMISSION_GROUPS.includes(p.group), `${p.key}: a group`)
+    assert.ok(p.positions === EVERYONE || p.positions.every(t => BUILT_IN_POSITIONS.includes(t)), `${p.key}: real positions`)
+    assert.ok((p.except || []).every(t => BUILT_IN_POSITIONS.includes(t)), `${p.key}: real exceptions`)
+    assert.ok(!(p.editable && p.fixed), `${p.key}: changed or fixed, not both`)
+  }
+  for (const g of PERMISSION_GROUPS) assert.ok(PERMISSIONS.some(p => p.group === g), `${g} has something in it`)
+  assert.deepEqual(PERMISSIONS.filter(p => p.editable).map(p => p.key).sort(), EDITABLE)
+})
+
+test("position permissions: for every position, the defaults are today's rules", () => {
+  for (const tag of [...BUILT_IN_POSITIONS, 'Travel Lead']) {
+    const flags = permissionsOf({ functionTags: [tag] })
+    for (const p of PERMISSIONS) {
+      for (const flag of p.flags || []) assert.equal(!!flags[flag], isDefault(tag, p.key), `${tag}: ${flag}`)
+    }
+  }
+  // The seven, as they were before they could be changed.
+  const who = (key) => positionsWith(key, {}).sort()
+  for (const key of ['announcements', 'polls', 'teamSettings', 'roleDescriptions']) assert.deepEqual(who(key), [...LEAD_TAGS].sort(), key)
+  assert.deepEqual(who('calendarEvents'), [...LEAD_TAGS, 'Outreach', 'Finance'].sort())
+  assert.deepEqual(who('attendance'), [...RECORDING_TAGS].sort())
+  assert.ok(!who('attendance').includes('Co-Founder'))
+  assert.deepEqual(who('messageGroups'), ['Co-Founder'])
+})
+
+test('position permissions: ticking, unticking, several positions at once', () => {
+  const saved = { CAD: { polls: true }, 'Project Manager': { polls: false }, 'Travel Lead': { calendarEvents: true } }
+  assert.equal(hasPermission(['CAD'], 'polls', saved), true)
+  assert.equal(hasPermission(['Project Manager'], 'polls', saved), false)
+  assert.equal(hasPermission(['Project Manager'], 'announcements', saved), true, 'only what was changed')
+  assert.equal(hasPermission(['Project Manager', 'CAD'], 'polls', saved), true, 'any one of them')
+  assert.equal(hasPermission(['Project Manager', 'Mentor'], 'polls', saved), true, 'a default one too')
+  assert.equal(hasPermission(['Travel Lead'], 'calendarEvents', saved), true)
+  assert.equal(hasPermission([], 'polls', saved), false)
+  assert.equal(hasPermission(['CAD'], 'no such thing', { CAD: { 'no such thing': true } }), false)
+  assert.ok(positionsWith('calendarEvents', saved).includes('Travel Lead'))
+  assert.ok(!positionsWith('polls', saved).includes('Project Manager'))
+
+  // In the app: our own people only, and nothing an old full lead has is taken.
+  const all = (tags, on) => Object.fromEntries(tags.map(t => [t, Object.fromEntries(EDITABLE.map(k => [k, on]))]))
+  const seven = PERMISSIONS.filter(p => p.editable).flatMap(p => p.flags)
+  const given = permissionsOf({ functionTags: ['CAD'] }, all(['CAD'], true))
+  const taken = permissionsOf({ functionTags: ['Co-Founder'] }, all(['Co-Founder'], false))
+  for (const flag of seven) assert.deepEqual([given[flag], taken[flag]], [true, false], flag)
+  assert.equal(taken.canEditPermissions, true, "Admins can't lock themselves out")
+  assert.equal(given.canEditContent, false, 'and nothing else comes with them')
+  for (const other of [{ teamNumber: '1234' }, { authorityTier: 'guest' }, { isTeam: true }, { functionTags: ['CAD', 'Guest'] }]) {
+    const person = { functionTags: ['CAD'], ...other }
+    assert.deepEqual(permissionsOf(person, all(['CAD'], true)), permissionsOf(person), JSON.stringify(other))
+  }
+  assert.equal(permissionsOf({ role: 'lead', functionTags: ['Mentor'] }, all(['Mentor'], false)).canEditTeamSettings, true, 'an older full lead')
+})
+
+test('position permissions: invalid saved data counts for nothing', () => {
+  for (const bad of [undefined, null, 'x', 5, [], { CAD: null }, { CAD: 'x' }, { CAD: ['polls'] }, { CAD: { polls: 'yes' } }, { CAD: { polls: 1 } }, { CAD: { polls: null } }]) {
+    for (const p of PERMISSIONS) assert.equal(positionHas('CAD', p.key, bad), isDefault('CAD', p.key), `${p.key} with ${JSON.stringify(bad)}`)
+    assert.equal(isCustomized('CAD', bad), false)
+    assert.equal(hasPermission(['Mentor'], 'polls', bad), true)
+  }
+  // A locked one, whatever was saved.
+  const locked = PERMISSIONS.filter(p => !p.editable)
+  const forced = { CAD: Object.fromEntries(locked.map(p => [p.key, true])), 'Co-Founder': Object.fromEntries(locked.map(p => [p.key, false])) }
+  for (const p of locked) {
+    assert.equal(isEditablePermission(p.key), false)
+    for (const tag of ['CAD', 'Co-Founder']) assert.equal(positionHas(tag, p.key, forced), isDefault(tag, p.key), `${tag}: ${p.key}`)
+  }
+  // Names that aren't positions, and tags that aren't a list.
+  assert.deepEqual(positionsWith('polls', { Guest: { polls: true }, Team: { polls: true }, cook: { polls: true } }).sort(), [...LEAD_TAGS].sort())
+  for (const tags of [undefined, null, 'Mentor', { 0: 'Mentor' }]) assert.equal(hasPermission(tags, 'polls', {}), false)
+  for (const name of ['constructor', '__proto__', 'toString']) assert.equal(hasPermission([name], 'polls', {}), false)
+})
+
+test('position permissions: only differences are saved, and they can be cleared', () => {
+  let saved = mergePatch({}, permissionsPatch('CAD', { polls: true, announcements: true }))
+  assert.deepEqual(saved, { CAD: { polls: true, announcements: true } })
+  assert.equal(isCustomized('CAD', saved), true)
+  saved = mergePatch(saved, permissionsPatch('CAD', { polls: false }))
+  assert.deepEqual(saved, { CAD: { announcements: true } }, 'the same as the default: not kept')
+  saved = mergePatch(saved, permissionsPatch('Mentor', { polls: false }))
+  assert.deepEqual(saved.Mentor, { polls: false })
+  saved = mergePatch(saved, resetPermissionsPatch('CAD'))
+  assert.deepEqual(saved, { Mentor: { polls: false } })
+  assert.equal(isCustomized('CAD', saved), false)
+})
+
+test('who takes attendance, in words', () => {
+  const usual = 'the Team Lead, the Project Manager, the Business Lead and the Presentation Lead (and their co-leads)'
+  assert.equal(recordersText(positionsWith('attendance', {})), usual)
+  assert.equal(recordersText(RECORDING_TAGS), usual)
+  assert.equal(recordersText(positionsWith('attendance', { 'Co-Founder': { attendance: true } })),
+    'the Admin, the Team Lead, the Project Manager, the Business Lead, the Presentation Lead, the Co-Project Manager and the Co-Business Lead')
+  assert.equal(recordersText(['CAD']), 'the CAD')
+  assert.equal(recordersText([]), 'people in a position an Admin picks')
 })
 
 test('unknown roles: extra positions count only when they are given', () => {

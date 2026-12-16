@@ -20,8 +20,9 @@
 // 4. Some documents' contents are checked before they are merged (CHECKS):
 //    the role descriptions (Settings › Role descriptions) are text only, the
 //    message groups (Settings › Message groups) names, positions and people,
-//    and the Org Chart (Settings › Org chart) positions, groups, places and
-//    which positions are protected.
+//    the Org Chart (Settings › Org chart) positions, groups, places and which
+//    positions are protected, and the position permissions (Settings ›
+//    Position permissions) only what an Admin can change, on or off.
 
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { publish } from './realtime.js'
@@ -32,7 +33,8 @@ import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 // The lead roles, the same list the app uses (usePermissions), Team Lead included.
 import { LEAD_TAGS } from '../src/lib/leadTags.js'
 import { positionNameRefusal, isPositionKey, canProtect, isGroupId, isOwnGroupId, BUILT_IN_PARENTS, GROUP_COLORS } from '../src/lib/orgChartRules.js'
-import { callerScope, docTeam } from './teamScope.js'
+import { hasPermission, isEditablePermission } from '../src/lib/permissionRules.js'
+import { callerScope, docTeam, leadMay } from './teamScope.js'
 
 const TABLE = 'scouting_schedule'
 
@@ -43,13 +45,15 @@ const tagsOf = (p) => (Array.isArray(p?.function_tags) ? p.function_tags : [])
 const isLead = (p) => p.role === 'lead' || tagsOf(p).some((t) => LEAD_TAGS.includes(t))
 const holds = (...roles) => (p) => isLead(p) || tagsOf(p).some((t) => roles.includes(t))
 const leads = (p) => isLead(p)
+// Every lead, unless our Admins changed it (src/lib/permissionRules.js).
+const permitted = (key) => (p, scope) => leadMay(scope, key)
 
-// Who may change each document, given their stored profile (already known to
-// be on our team and not a guest). These follow the screens that edit them
-// (RoleSpec: a lead, or the dashboard's own role).
+// Who may change each document, given their stored profile and scope (already
+// known to be on the document's team and not a guest). These follow the
+// screens that edit them (RoleSpec: a lead, or the dashboard's own role).
 const WRITERS = {
-  feature_switches: leads,
-  home_screen: leads,
+  feature_switches: permitted('teamSettings'),
+  home_screen: permitted('teamSettings'),
   finance_ledger: holds('Finance'),
   comms_board: holds('Communications'),
   // TODO: add 'Pit Crew' and the drive roles once the FRC role catalog
@@ -64,18 +68,34 @@ const WRITERS = {
   season_goals: leads,
   // The order of the left menu (Settings, src/lib/navOrder.js): { positions:
   // { <item>: <place> } }, the team's, set by an admin (our leads).
-  nav_order: leads,
+  nav_order: permitted('teamSettings'),
   // The team's wording for its roles (Settings › Role descriptions).
-  role_descriptions: leads,
+  role_descriptions: permitted('roleDescriptions'),
   // The groups a new message can go to (Settings › Message groups): Admins,
-  // as the app shows the Co-Founder tag, not every lead.
-  message_groups: (p) => tagsOf(p).includes('Co-Founder'),
+  // as the app shows the Co-Founder tag, not every lead, unless an Admin
+  // ticked others. The old full-lead flag never counted here.
+  message_groups: (p, scope) => hasPermission(scope.tags, 'messageGroups', scope.permissions),
+  // What each position can do (Settings › Position permissions): our own
+  // Admins, always. No visiting team has one: its copy is refused.
+  position_permissions: (p, scope) => scope.team === null && tagsOf(p).includes('Co-Founder'),
   // The Org Chart's own positions, groups and order (Settings › Org chart):
   // Admins too.
   org_chart: (p) => tagsOf(p).includes('Co-Founder'),
   // Reviewing ideas is the co-founders' (the bell's Ideas panel). Each changes
   // only their own vote (votes).
   idea_votes: (p) => tagsOf(p).includes('Co-Founder'),
+}
+// What someone who may not is told; the rest get the line in refusal().
+const SETTINGS_REFUSAL = "Your positions don't let you change the team's settings"
+const REFUSALS = {
+  idea_votes: 'Only a co-founder votes on ideas',
+  org_chart: 'Only an Admin can change the Org Chart',
+  position_permissions: 'Only an Admin of our own team can change what positions can do',
+  message_groups: "Your positions don't let you change the message groups",
+  role_descriptions: "Your positions don't let you change the role descriptions",
+  feature_switches: SETTINGS_REFUSAL,
+  home_screen: SETTINGS_REFUSAL,
+  nav_order: SETTINGS_REFUSAL,
 }
 const CONTRACT = 'team_contract_v1::' // + the user's id: only that user
 
@@ -181,12 +201,32 @@ function checkWholeOrgChart(doc) {
   return null
 }
 
+// Position permissions (src/lib/permissionRules.js): { [position]: null (back
+// to the usual) or { [key]: true, false, or null (back to the usual) } }, only
+// for what an Admin can change.
+const MAX_PERMISSION_POSITIONS = 200
+function checkPositionPermissions(data) {
+  const positions = Object.entries(data)
+  if (positions.length > MAX_PERMISSION_POSITIONS) return 'Too many positions at once'
+  for (const [tag, changes] of positions) {
+    if (!canProtect(tag)) return "That isn't a position whose permissions can be changed"
+    if (changes === null) continue
+    if (!isPlain(changes)) return `${tag}: a position's permissions are an object`
+    for (const [key, on] of Object.entries(changes)) {
+      if (!isEditablePermission(key)) return `${tag}: that permission can't be changed`
+      if (on !== null && typeof on !== 'boolean') return `${tag}: a permission is on or off`
+    }
+  }
+  return null
+}
+
 // By base id, every team's copy alike: a change is checked before it is
 // merged; the merged document may be at most maxBytes, and passes checkWhole.
 const CHECKS = {
   role_descriptions: { check: checkRoleDescriptions, maxBytes: MAX_BYTES },
   message_groups: { check: checkMessageGroups, maxBytes: MAX_GROUP_BYTES },
   org_chart: { check: checkOrgChart, checkWhole: checkWholeOrgChart, maxBytes: MAX_BYTES },
+  position_permissions: { check: checkPositionPermissions, maxBytes: MAX_BYTES },
 }
 
 // Known by its base id: 'app_settings' and a visiting team's 'app_settings@1234' alike.
@@ -213,11 +253,7 @@ function refusal(p, claims, id, scope) {
   if (p.authority_tier === 'guest' || tagsOf(p).includes('Guest')) return "Guests can't change this"
   if (base.startsWith(CONTRACT)) return base === CONTRACT + claims.sub ? null : 'You can only answer for yourself'
   const may = WRITERS[base]
-  if (may && !may(p)) return base === 'idea_votes' ? 'Only a co-founder votes on ideas'
-    : base === 'message_groups' ? 'Only an Admin can change the message groups'
-    : base === 'org_chart' ? 'Only an Admin can change the Org Chart'
-    : (base === 'feature_switches' || base === 'home_screen') ? "Only a lead can change the team's settings"
-      : "Only a lead, or someone in this role, can change this"
+  if (may && !may(p, scope)) return REFUSALS[base] || 'Only a lead, or someone in this role, can change this'
   return null
 }
 

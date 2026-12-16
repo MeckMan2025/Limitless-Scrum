@@ -11,6 +11,9 @@ import {
   addPositionPatch, describePatch, removePositionPatch, movePatch, groupPatch, removeGroupPatch, orderPatch, resetOrderPatch,
 } from '../lib/orgChartRules'
 import { PROTECT_HELP } from '../lib/protectedPositions'
+import { resetPermissionsPatch } from '../lib/permissionRules'
+import { usePositionPermissions } from '../lib/positionPermissions'
+import { usePermissions } from '../hooks/usePermissions'
 import { useToast } from './ToastProvider'
 
 // Settings › Org chart: the team's own positions and groups, and the order of
@@ -105,7 +108,7 @@ const groupOptions = (groups) => groups.map(g => {
 
 // A new position, or (with `position`) the description of one, and whether it
 // is protected (src/lib/protectedPositions.js).
-function PositionForm({ position, isProtected, groups, taken, canSave, onSave, onClose }) {
+function PositionForm({ position, isProtected, hasPermissions, groups, taken, canSave, onSave, onClose }) {
   const [name, setName] = useState(position?.tag || '')
   const [desc, setDesc] = useState(position?.desc || '')
   const [group, setGroup] = useState(groups[0]?.id || '')
@@ -150,7 +153,12 @@ function PositionForm({ position, isProtected, groups, taken, canSave, onSave, o
         </label>
         <p id="org-position-protect-help" className="text-xs text-gray-600 mt-1">{PROTECT_HELP}</p>
       </div>
-      <p className="text-xs text-gray-600">A position is a title with a description. It doesn't change what anyone can do in the app. Protecting it only limits who can give it or take it away.</p>
+      <p className="text-xs text-gray-600">
+        {hasPermissions
+          ? "A new position is a title with a description: holding it doesn't let anyone do more in the app until an Admin ticks something for it in Settings › Position permissions."
+          : "A position is a title with a description. It doesn't change what anyone can do in the app."}
+        {' '}Protecting it only limits who can give it or take it away.
+      </p>
       <FormEnd error={error} ready={ready} busy={busy} onClose={onClose} />
     </form>
   )
@@ -300,6 +308,9 @@ function GroupBlock({ group, ids, at, list }) {
 
 export default function OrgChartEditor() {
   const { saved, loaded, error, retry, save } = useOrgChart()
+  // Only our own team has position permissions, not a visiting one.
+  const { canEditPermissions } = usePermissions()
+  const { save: savePermissions } = usePositionPermissions()
   const { addToast } = useToast()
   const [editing, setEditing] = useState(null) // { kind: 'position' | 'group', item }
   const [confirmId, setConfirmId] = useState(null)
@@ -358,6 +369,9 @@ export default function OrgChartEditor() {
       run(async () => {
         const used = usedText(await refreshUsage(), p.tag)
         if (used) throw new Error(`${p.tag} can't be deleted yet: ${used}`)
+        // What it was allowed goes first, so a later position with the same
+        // name starts clean. If that fails, the position stays.
+        if (canEditPermissions) await savePermissions(resetPermissionsPatch(p.tag))
         await save(removePositionPatch(p.tag))
       }, `Deleted the position ${p.tag}`)
     },
@@ -372,7 +386,7 @@ export default function OrgChartEditor() {
         Org chart
       </h3>
       <p className="text-xs text-gray-600 mb-3">
-        Add positions and groups, move positions between groups and change the order. This changes the Org Chart for everyone on the team, but not what anyone can do in the app. Protecting a position only limits who can give it or take it away; the built-in ones are protected in Role descriptions. Team Lead stays at the top, and Project Managers and Mentors & Coaches at the bottom. To delete a position you added, first take it off everyone who holds it; to delete a group, first move everything out of it.
+        Add positions and groups, move positions between groups and change the order. This changes the Org Chart for everyone on the team, but not what anyone can do in the app{canEditPermissions ? '; that is in Position permissions' : ''}. Protecting a position only limits who can give it or take it away; the built-in ones are protected in Role descriptions. Team Lead stays at the top, and Project Managers and Mentors & Coaches at the bottom. To delete a position you added, first take it off everyone who holds it; to delete a group, first move everything out of it.
       </p>
       {!loaded && !error && <p className="text-xs text-gray-600 mb-2 animate-pulse" role="status">Loading the Org Chart...</p>}
       {error && (
@@ -389,7 +403,7 @@ export default function OrgChartEditor() {
       )}
 
       {editing?.kind === 'position' ? (
-        <PositionForm key={editing.item?.tag || 'new'} position={editing.item} isProtected={!!editing.item && protectedTags(saved).includes(editing.item.tag)} groups={groups} taken={taken} canSave={loaded} onSave={savePosition} onClose={close} />
+        <PositionForm key={editing.item?.tag || 'new'} position={editing.item} isProtected={!!editing.item && protectedTags(saved).includes(editing.item.tag)} hasPermissions={canEditPermissions} groups={groups} taken={taken} canSave={loaded} onSave={savePosition} onClose={close} />
       ) : editing?.kind === 'group' ? (
         <GroupForm key={editing.item?.id || 'new'} group={editing.item} groups={groups} canSave={loaded} onSave={saveGroup} onClose={close} />
       ) : loaded && (

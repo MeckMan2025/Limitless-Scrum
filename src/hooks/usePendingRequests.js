@@ -95,9 +95,16 @@ export function usePendingRequests({ type, boardId } = {}) {
           added_by: request.requested_by,
           event_type: d.event_type || 'other',
         }
-        await fetch(`${supabaseUrl}/rest/v1/calendar_events`, {
+        const res = await fetch(`${supabaseUrl}/rest/v1/calendar_events`, {
           method: 'POST', headers, body: JSON.stringify(event),
         })
+        // Refused (an Admin took adding events off this lead's positions, say):
+        // the event isn't there, so the request stays pending for someone who can.
+        if (!res.ok) {
+          const why = await res.json().then(b => b?.message, () => null)
+          addToast(`Not approved: ${why || `the server said ${res.status}`}. The request is still pending.`, 'error', 8000)
+          return
+        }
       } else if (request.type === 'board') {
         const board = {
           id: String(Date.now()),

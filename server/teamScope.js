@@ -17,7 +17,9 @@
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 import { LEAD_TAGS } from '../src/lib/leadTags.js'
 import { filterRows } from '../src/lib/restQuery.js'
+import { hasPermission } from '../src/lib/permissionRules.js'
 import { pool, readTable } from './db.js'
+import { savedPermissions } from './positionPermissions.js'
 
 // table -> the column holding its team. Every table here is its own team's:
 // read, written, changed and deleted only there (special cases below).
@@ -61,7 +63,10 @@ export const keyOf = (t) => {
 // Who the caller is, for these rules, or undefined when they have no profile
 // yet (they then reach nothing). Their team is a team login's own address
 // (team1234@teams.radical), else their profile's.
-//   { id, team, tags, lead (a lead of their own team), homeCoFounder, homeAdmin }
+//   { id, team, tags, lead (a lead of their own team), homeCoFounder, homeAdmin,
+//     fullLead (the old account flag), permissions (what our Admins changed
+//     about what positions can do; {} for a visiting team, a team login or a
+//     guest, who keep the usual rules) }
 export async function callerScope(claims, db = pool) {
   const id = String(claims?.sub ?? '')
   if (!id) return undefined
@@ -71,10 +76,12 @@ export async function callerScope(claims, db = pool) {
   const team = loginTeam && keyOf(loginTeam) !== null ? keyOf(loginTeam) : keyOf(p?.team_number)
   const tags = Array.isArray(p?.function_tags) ? p.function_tags : []
   const teamLogin = !!loginTeam || tags.includes('Team')
-  const lead = !teamLogin && (p?.role === 'lead' || tags.some((t) => LEAD_TAGS.includes(t)))
+  const fullLead = !teamLogin && p?.role === 'lead'
+  const lead = fullLead || (!teamLogin && tags.some((t) => LEAD_TAGS.includes(t)))
+  const guest = !teamLogin && (p?.authority_tier === 'guest' || tags.includes('Guest'))
   return {
-    id, team, tags, lead, teamLogin,
-    guest: !teamLogin && (p?.authority_tier === 'guest' || tags.includes('Guest')),
+    id, team, tags, lead, fullLead, teamLogin, guest,
+    permissions: team === null && !teamLogin && !guest ? await savedPermissions(db) : {},
     // Their name as the app shows it (profiles.display_name).
     name: String(p?.display_name ?? '').trim(),
     homeCoFounder: team === null && !teamLogin && tags.includes('Co-Founder'),
@@ -95,11 +102,19 @@ const own = (table, row, s) => (table === 'scouting_schedule'
   ? (docTeam(row?.id).team ?? keyOf(row?.team_number)) === s.team
   : keyOf(row?.[TEAM_COLUMN[table]]) === s.team)
 const mine = (row, s) => String(row?.user_id ?? '') === s.id
+// May they do something every lead can by default (a permissionRules.js key):
+// a position of theirs allows it, or theirs is an older account marked as full
+// lead, which no position takes away.
+export const leadMay = (s, key) => !!s && !s.teamLogin && (s.fullLead || hasPermission(s.tags, key, s.permissions))
+
 // Who may put events on the team's calendar: the app's canAddEvents
-// (usePermissions.js): a lead, Outreach or Finance, or the team's login;
-// never a guest. Everyone else asks (a request a lead approves).
-export const mayAddEvents = (s) => !!s && !s.guest
-  && (s.lead || s.teamLogin || s.tags.includes('Outreach') || s.tags.includes('Finance'))
+// (usePermissions.js): a lead, Outreach or Finance unless our Admins changed
+// it, or the team's login; never a guest. Everyone else asks (a request a lead
+// approves).
+export const mayAddEvents = (s) => !!s && !s.guest && (s.teamLogin || leadMay(s, 'calendarEvents'))
+// Changing or deleting one stays with the leads too, also one whose position
+// may no longer add events: they keep the app's Edit and Delete buttons.
+const mayEditEvents = (s) => mayAddEvents(s) || (!!s && !s.guest && s.lead)
 
 // The name a message is posted under: the caller's own, never the body's. A
 // team login's carries its team, as the app shows it (QuickChat).
@@ -129,11 +144,12 @@ const RULES = {
     (r, s) => (isHubMessage(r) ? mine(r, s) : own('messages', r, s)),
     (r, s) => (isHubMessage(r) ? mine(r, s) || (own('messages', r, s) && s.lead) : own('messages', r, s) && (authorOf(r, s) || s.lead)),
   ],
-  // The calendar: the team reads it; those who may add events (mayAddEvents),
-  // or the event's own adder, change or delete one (review: Security-2).
+  // The calendar: the team reads it; those who may add events and the leads
+  // (mayEditEvents), or the event's own adder, change or delete one (review:
+  // Security-2).
   calendar_events: [
     (r, s) => own('calendar_events', r, s),
-    (r, s) => own('calendar_events', r, s) && (mayAddEvents(s) || (r?.added_by_user_id != null && String(r.added_by_user_id) === s.id)),
+    (r, s) => own('calendar_events', r, s) && (mayEditEvents(s) || (r?.added_by_user_id != null && String(r.added_by_user_id) === s.id)),
   ],
   // How someone feels: them and their team's leads.
   daily_pulse: [(r, s) => own('daily_pulse', r, s) && (mine(r, s) || s.lead), (r, s) => own('daily_pulse', r, s) && mine(r, s)],

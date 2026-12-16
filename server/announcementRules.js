@@ -5,10 +5,11 @@
 //                         created_by, created_by_id, created_at, expires_at?,
 //                         edited_at?, edited_by? }
 //
-// - Only account admins (functions.js authorizeAdmin: a home-team lead, or a
-//   visiting team's full-access controller) post, edit or delete
-//   announcements, and only on their own team. Who posted it, and who last
-//   edited it and when, are stamped from the profile.
+// - On our team, the positions with the 'announcements' permission (every
+//   lead, unless our Admins changed it: src/lib/permissionRules.js) post, edit
+//   or delete announcements; on a visiting team, its full-access controller
+//   (functions.js authorizeAdmin). Only ever on their own team. Who posted it,
+//   and who last edited it and when, are stamped from the profile.
 // - An announcement is for everyone, or for the people holding any of the
 //   roles it names (the stored role tags, as in profiles.function_tags). That
 //   is who it is shown to, not a secret: everyone on the team can read every
@@ -26,7 +27,7 @@ import { publish } from './realtime.js'
 import { authorizeAdmin, teamKey } from './functions.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 import { parsePrefer } from './restWrite.js'
-import { callerScope } from './teamScope.js'
+import { callerScope, leadMay } from './teamScope.js'
 
 export const ANNOUNCEMENT_TABLE = 'home_announcements'
 export const MAX_ANNOUNCEMENT = 1000
@@ -59,7 +60,8 @@ export async function handleAnnouncements(method, table, query, body, req, claim
   const mine = profiles.find((p) => String(p.id) === String(claims.sub)) || null
   // One definition of "your team" (teamScope.js): a team login's address, else
   // the profile's. No profile: undefined, which matches no announcement.
-  const team = (await callerScope(claims))?.team
+  const scope = await callerScope(claims)
+  const team = scope?.team
   const now = new Date().toISOString()
 
   const reply = (rows, status = 200) => {
@@ -81,8 +83,10 @@ export async function handleAnnouncements(method, table, query, body, req, claim
     return method === 'HEAD' ? { ...r, body: undefined } : r
   }
 
-  const who = await authorizeAdmin(claims)
-  if (!who || (who.team ?? null) !== team) return refuse(403, 'Only a lead can post, edit or delete announcements')
+  // Ours: by position. A visiting team's: its controller.
+  const who = team === null ? null : await authorizeAdmin(claims)
+  const may = team === null ? leadMay(scope, 'announcements') : !!who && who.team === team
+  if (!may) return refuse(403, "Your positions don't let you post, edit or delete announcements")
   // Everyone on this team, for realtime.
   const audience = new Set(profiles.filter((p) => teamKey(p.team_number) === team).map((p) => String(p.id)))
 

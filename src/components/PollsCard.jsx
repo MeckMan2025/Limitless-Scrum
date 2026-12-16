@@ -277,12 +277,12 @@ function Poll({ poll, votes, me, canVote, isAdmin, canSeeVoters, onChanged }) {
 
 export default function PollsCard() {
   const { user, isTeam } = useUser()
-  const { isGuest, canAdminAccounts, canSeePollVoters } = usePermissions()
+  const { isGuest, canManagePolls: isAdmin, canSeePollVoters } = usePermissions()
   const { polls, votes, loaded, reload } = usePolls()
   const [adding, setAdding] = useState(false)
-  const isAdmin = !!canAdminAccounts && !isTeam
   const canVote = !isGuest && !isTeam
-  // Everyone sees the open polls; leads also see closed ones, to reopen or delete.
+  // Everyone sees the open polls; whoever manages them also sees closed ones,
+  // to reopen or delete.
   const shown = polls.filter(p => isOpen(p) || isAdmin || p.created_by_id === user?.id)
   if (!loaded || (!shown.length && !isAdmin)) return null
 

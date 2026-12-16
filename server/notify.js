@@ -20,6 +20,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { LEAD_TAGS } from '../src/lib/leadTags.js'
+import { hasPermission } from '../src/lib/permissionRules.js'
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { publish } from './realtime.js'
 import { authorizeAdmin, teamKey, isTeamLogin } from './functions.js'
@@ -90,7 +91,8 @@ const authorOf = (all, s) => byId(all, s.author_id || s.user_id)
 
 // Requests: who reviews which kind. Any lead: the app's own list (leadTags.js).
 // Who may put events on the calendar (usePermissions canAddEventsFromTags).
-export const canAddEvents = (p) => hasTag(p, ['Co-Founder', ...LEAD_TAGS, 'Outreach', 'Finance'])
+// saved: what our Admins changed (teamScope.js callerScope's permissions).
+export const canAddEvents = (p, saved) => hasPermission(tagsOf(p), 'calendarEvents', saved)
 const FULL_LEADS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager']
 const reviews = (type, p) => (type === 'expense'
   ? hasTag(p, ['Finance', 'Business Lead', ...FULL_LEADS])

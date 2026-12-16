@@ -268,14 +268,14 @@ function Announcement({ a, isAdmin, onChanged }) {
 }
 
 export default function AnnouncementsCard() {
-  const { isTeam, functionTags } = useUser()
-  const { canAdminAccounts } = usePermissions()
+  const { functionTags } = useUser()
+  const { canManageAnnouncements: isAdmin } = usePermissions()
   const { items, loaded, reload } = useAnnouncements()
   const [adding, setAdding] = useState(false)
-  const isAdmin = !!canAdminAccounts && !isTeam
   const shown = useMemo(() => {
-    // A lead sees every one, to check and tidy them; everyone else sees the
-    // ones for everyone or for a position they hold, while they are current.
+    // Whoever manages them sees every one, to check and tidy them; everyone
+    // else sees the ones for everyone or for a position they hold, while they
+    // are current.
     if (isAdmin) return items
     const mine = functionTags || []
     return items.filter(a => live(a) && (a.audience?.everyone || !a.audience?.roles?.length || a.audience.roles.some(t => mine.includes(t))))

@@ -377,3 +377,24 @@ test("only those who may add events put one on the calendar (canAddEvents): lead
   assert.equal((await as('olive')('DELETE', '/calendar_events?id=eq.ev-olive')).body.length, 1)
   assert.equal((await as('lead')('DELETE', '/calendar_events?id=eq.ev-fin')).body.length, 1, 'a lead deletes any')
 })
+
+test('an Admin can change which positions add events, here only; reminders follow', async () => {
+  const permit = async (data) => assert.equal((await as('lead')('POST', '/scouting_schedule', {
+    body: { id: 'position_permissions', data }, headers: { Prefer: 'resolution=merge-duplicates, return=representation' },
+  })).status, 201)
+  const add = (who, id) => as(who)('POST', '/calendar_events', { body: { id, name: 'Build night', category: 'meeting', date_key: '2030-07-08' } })
+  const remind = (who, id) => as(who)('POST', '/scheduled_notifications', { body: { event_id: id, send_at: '2030-07-08T12:00:00Z' } })
+  assert.equal((await add('cara', 'pp-no')).status, 403, 'CAD, as usual')
+  await permit({ CAD: { calendarEvents: true }, Finance: { calendarEvents: false }, 'Team Lead': { calendarEvents: false } })
+  assert.equal((await add('cara', 'pp-cara')).status, 201, 'ticked')
+  const reminder = await remind('cara', 'pp-cara')
+  assert.equal(reminder.status, 201, JSON.stringify(reminder.body))
+  assert.equal((await add('fin', 'pp-fin')).status, 403, 'unticked')
+  assert.equal((await add('cap', 'pp-cap')).status, 403, 'an unticked lead')
+  assert.equal((await as('cap')('PATCH', '/calendar_events?id=eq.pp-cara', { body: { name: 'Moved' } })).body.length, 1, 'who still edits events, as leads do')
+  assert.equal((await add('gus', 'pp-gus')).status, 403, 'a guest')
+  assert.equal((await add('vic', 'pp-vic')).status, 201, "a visiting team's Team Lead is as before")
+  await permit({ CAD: null, Finance: null, 'Team Lead': null })
+  assert.equal((await add('cara', 'pp-cara2')).status, 403)
+  assert.equal((await add('fin', 'pp-fin')).status, 201)
+})

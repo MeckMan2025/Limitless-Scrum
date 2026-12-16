@@ -25,10 +25,11 @@
 // no request can set or remove it. Anonymous polls from before 1.8.19 promised
 // that nobody sees who voted for what; they have no stamp and stay secret.
 //
-// - Only account admins (functions.js authorizeAdmin: a home-team lead, or a
-//   visiting team's full-access controller) create polls, on their own team.
-//   Who made it is stamped from the profile.
-// - The poster or an admin edits, closes, reopens or deletes it. Editing the
+// - On our team, the positions with the 'polls' permission (every lead, unless
+//   our Admins changed it: src/lib/permissionRules.js) create polls; on a
+//   visiting team, its full-access controller (functions.js authorizeAdmin).
+//   Only ever on their own team. Who made it is stamped from the profile.
+// - The poster or one of those edits, closes, reopens or deletes it. Editing the
 //   options clears the votes on any option whose text changed or was removed;
 //   votes are kept by their option's text, so none moves to another option.
 // - One vote per person per poll. The vote's id, user_id and voter_name come
@@ -47,7 +48,7 @@ import { publish } from './realtime.js'
 import { authorizeAdmin, teamKey } from './functions.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 import { parsePrefer } from './restWrite.js'
-import { callerScope } from './teamScope.js'
+import { callerScope, leadMay } from './teamScope.js'
 
 export const POLL_TABLES = ['polls', 'poll_votes']
 const MAX_OPTIONS = 6
@@ -72,8 +73,9 @@ async function whoIs(claims) {
   const guest = !p || tags.includes('Guest') || (!teamLogin && (p.authority_tier || 'guest') === 'guest')
   // One definition of "your team" (teamScope.js); no profile: undefined, matching no poll.
   const person = !!p && !guest && !teamLogin
+  const scope = await callerScope(claims)
   return {
-    team: (await callerScope(claims))?.team, name: p?.display_name || claims.email || 'Someone',
+    scope, team: scope?.team, name: p?.display_name || claims.email || 'Someone',
     canVote: person, canSeeVoters: person && tags.some((t) => VOTER_VIEWER_TAGS.includes(t)),
   }
 }
@@ -187,13 +189,13 @@ export async function handlePolls(method, table, query, body, req, claims) {
   const audience = await teamAudience(me.team)
   const teamNumber = me.team ?? HOME_TEAM_NUMBER
 
-  // ---- polls: admins of this team make them; the poster or an admin changes them
+  // ---- polls: those who manage this team's make them; the poster or one of them changes them
   if (table === 'polls') {
-    const who = await authorizeAdmin(claims)
-    const admin = !!who && (who.team ?? null) === me.team
+    const who = me.team === null ? null : await authorizeAdmin(claims)
+    const admin = me.team === null ? leadMay(me.scope, 'polls') : !!who && who.team === me.team
     const mayChange = (p) => admin || (p.created_by_id != null && String(p.created_by_id) === String(claims.sub))
-    if (!admin && method === 'POST') return refuse(403, 'Only a lead can add polls')
-    if (!admin && method !== 'PATCH' && method !== 'DELETE') return refuse(403, 'Only a lead can add or change polls')
+    if (!admin && method === 'POST') return refuse(403, "Your positions don't let you add polls")
+    if (!admin && method !== 'PATCH' && method !== 'DELETE') return refuse(403, "Your positions don't let you add or change polls")
 
     if (method === 'POST') {
       const incoming = Array.isArray(body) ? body : [body || {}]
@@ -220,7 +222,7 @@ export async function handlePolls(method, table, query, body, req, claims) {
         await lockTable(db, 'polls')
         await lockTable(db, 'poll_votes')
         const matched = filterRows(mine(await readTable(db, 'polls', query)), query)
-        if (matched.some((r) => !mayChange(r))) throw Object.assign(new Error(), { answer: refuse(403, 'Only the person who posted a poll, or a lead, can change it') })
+        if (matched.some((r) => !mayChange(r))) throw Object.assign(new Error(), { answer: refuse(403, 'Only the person who posted a poll, or someone whose position manages polls, can change it') })
         if ('anonymous' in input && matched.some((r) => !!r.anonymous !== (input.anonymous === true))) {
           throw Object.assign(new Error(), { answer: refuse(400, "A poll can't switch between anonymous and tracked once it's posted") })
         }
@@ -256,7 +258,7 @@ export async function handlePolls(method, table, query, body, req, claims) {
         const matched = filterRows(mine(await readTable(db, 'polls', query)), query)
         const tooMany = deleteCapRefusal('polls', query, matched.length)
         if (tooMany) throw Object.assign(new Error(), { answer: refuse(400, tooMany) })
-        if (matched.some((r) => !mayChange(r))) throw Object.assign(new Error(), { answer: refuse(403, 'Only the person who posted a poll, or a lead, can delete it') })
+        if (matched.some((r) => !mayChange(r))) throw Object.assign(new Error(), { answer: refuse(403, 'Only the person who posted a poll, or someone whose position manages polls, can delete it') })
         const votes = await readTable(db, 'poll_votes')
         for (const p of matched) {
           await deleteRow(db, 'polls', p.id)

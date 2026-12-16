@@ -519,7 +519,7 @@ test('message groups: only an Admin changes them; everyone on the team reads the
     assert.equal((await save(who, { [TRAVEL]: null }, GROUPS)).status, 403, name)
     assert.equal((await h.rest(who.token, 'PATCH', `/scouting_schedule?id=eq.${GROUPS}`, { body: { data: { [TRAVEL]: null } } })).status, 403, `${name}: PATCH`)
   }
-  assert.equal((await save(pm, travel, GROUPS)).body.message, 'Only an Admin can change the message groups')
+  assert.equal((await save(pm, travel, GROUPS)).body.message, "Your positions don't let you change the message groups")
   assert.equal((await save(visitor, travel, `${GROUPS}@1234`)).status, 403, 'their own copy needs an Admin of theirs')
   assert.equal((await save(lead, travel, `${GROUPS}@1234`)).status, 403, 'nor ours')
   assert.equal((await h.rest(lead.token, 'DELETE', `/scouting_schedule?id=eq.${GROUPS}`)).status, 403)
@@ -661,4 +661,80 @@ test('the Org Chart: only sensible names, colors, places and sizes, one level de
   assert.equal((await save(lead, g({ parent: gid(1) }), ORG)).status, 201)
   assert.equal((await save(lead, removeGroupPatch(gid(1)), ORG)).status, 400)
   assert.equal((await save(lead, removeGroupPatch(gid(3)), ORG)).status, 201)
+})
+
+// ---- position permissions (src/lib/permissionRules.js) -------------------------
+
+const PERMS = 'position_permissions'
+
+test('position permissions: only an Admin of our own team writes them; no visiting team has any', async () => {
+  assert.equal((await save(lead, { CAD: { polls: true } }, PERMS)).status, 201)
+  assert.equal((await save(cf2, { CAD: { announcements: true }, 'Travel Lead': { calendarEvents: true } }, PERMS)).status, 201, 'a position the team added too')
+  const stored = { CAD: { polls: true, announcements: true }, 'Travel Lead': { calendarEvents: true } }
+  assert.deepEqual(await read(PERMS), stored, 'changes merge')
+
+  const login = await h.signup('teamlogin@example.org', 'Team')
+  assert.equal((await h.rest(login.token, 'POST', '/profiles', { body: { id: login.id, display_name: 'Team Login' } })).status, 201)
+  // The visiting team's Admin, made in an Org Chart test above.
+  const r = await h.api('POST', '/auth/v1/token?grant_type=password', { body: { email: 'vadmin@example.org', password: 'test-password-1' } })
+  assert.equal(r.status, 200)
+  const theirs = { token: r.body.access_token }
+  const grab = { Programming: { polls: true } }
+  for (const [who, name] of [[pm, 'a Project Manager'], [captain, 'a Team Lead'], [member, 'a member'], [guest, 'a guest'], [login, 'a team login'], [visitor, "another team's lead"], [theirs, "another team's Admin"]]) {
+    assert.equal((await save(who, grab, PERMS)).status, 403, name)
+    assert.equal((await h.rest(who.token, 'PATCH', `/scouting_schedule?id=eq.${PERMS}`, { body: { data: grab } })).status, 403, `${name}: PATCH`)
+  }
+  for (const [who, name] of [[theirs, 'their Admin'], [visitor, 'their lead'], [lead, 'our Admin']]) {
+    assert.equal((await save(who, grab, `${PERMS}@1234`)).status, 403, `a visiting team's copy: ${name}`)
+  }
+  assert.equal((await h.rest(lead.token, 'DELETE', `/scouting_schedule?id=eq.${PERMS}`)).status, 403)
+  assert.deepEqual(await read(PERMS), stored, 'unchanged')
+  assert.equal((await save(lead, { CAD: null, 'Travel Lead': null }, PERMS)).status, 201)
+  assert.deepEqual(await read(PERMS), {}, 'back to the usual')
+})
+
+test('position permissions: only real positions, permissions that can be changed, on or off', async () => {
+  for (const bad of [
+    { CAD: { accounts: true } }, { CAD: { positionPermissions: true } }, { 'Co-Founder': { positionPermissions: false } }, { 'Co-Founder': { orgChart: false } },
+    { CAD: { reviewSuggestions: true } }, { CAD: { pollVoters: true } }, { CAD: { editContent: true } }, { CAD: { accounts: null } }, { CAD: { nonsense: true } },
+    { Guest: { polls: true } }, { Team: { polls: true } }, { FullAccess: { polls: true } }, { cook: { polls: true } }, { 'Food, Drinks': { polls: true } },
+    { CAD: { polls: 'yes' } }, { CAD: { polls: 1 } }, { CAD: { polls: { on: true } } }, { CAD: true }, { CAD: ['polls'] },
+    Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`Cook ${i}`, { polls: true }])),
+  ]) assert.equal((await save(lead, bad, PERMS)).status, 400, JSON.stringify(bad).slice(0, 80))
+  assert.deepEqual(await read(PERMS), {}, 'nothing bad stored')
+  // Each within its limits, but more than the whole document may hold.
+  const all = { announcements: true, polls: true, calendarEvents: true, attendance: true, teamSettings: true, roleDescriptions: true, messageGroups: true }
+  const many = (from, value) => Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`${'X'.repeat(36)}${from + i}`, value]))
+  assert.equal((await save(lead, many(1000, all), PERMS)).status, 201)
+  assert.equal((await save(lead, many(2000, all), PERMS)).status, 413)
+  assert.equal((await save(lead, many(1000, null), PERMS)).status, 201)
+  assert.deepEqual(await read(PERMS), {})
+})
+
+test('position permissions: team settings, role descriptions and message groups follow them', async () => {
+  const cases = [
+    ['teamSettings', 'feature_switches', { calendar: true }],
+    ['teamSettings', 'home_screen', { hidden: { week: true } }],
+    ['teamSettings', 'nav_order', { positions: { home: 1 } }],
+    ['roleDescriptions', HOME_ROLES, { CAD: { desc: 'Draws the robot.' } }],
+    ['messageGroups', GROUPS, resetPatch('role:Media')],
+  ]
+  for (const [key, id, change] of cases) {
+    const usual = key === 'messageGroups' ? lead : pm
+    const usualTag = key === 'messageGroups' ? 'Co-Founder' : 'Project Manager'
+    const what = `${key}: ${id}`
+    assert.equal((await save(cad, change, id)).status, 403, `${what}, before`)
+    assert.equal((await save(usual, change, id)).status, 201, `${what}, the usual people`)
+    assert.equal((await save(lead, { CAD: { [key]: true }, [usualTag]: { [key]: false } }, PERMS)).status, 201)
+    assert.equal((await save(cad, change, id)).status, 201, `${what}, ticked`)
+    assert.equal((await save(usual, change, id)).status, 403, `${what}, unticked`)
+    assert.equal((await save(guest, change, id)).status, 403, `${what}, a guest`)
+    assert.equal((await save(lead, { CAD: null, [usualTag]: null }, PERMS)).status, 201, 'an Admin can always put it back')
+    assert.equal((await save(cad, change, id)).status, 403, `${what}, back to the usual`)
+    assert.equal((await save(usual, change, id)).status, 201, `${what}, the usual people again`)
+  }
+  // A visiting team keeps the usual rules, whatever our Admins changed.
+  assert.equal((await save(lead, { 'Project Manager': { roleDescriptions: false } }, PERMS)).status, 201)
+  assert.equal((await save(visitor, { CAD: { desc: 'Theirs.' } }, VISIT_ROLES)).status, 201)
+  assert.equal((await save(lead, { 'Project Manager': null }, PERMS)).status, 201)
 })
