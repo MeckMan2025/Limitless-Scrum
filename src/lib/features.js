@@ -18,6 +18,9 @@ export const FEATURES = [
   { key: 'polls', label: 'Polls', desc: 'Polls on the home page. Leads ask; everyone sees who voted for what.', on: true },
   { key: 'calendar', label: 'Calendar', desc: 'Team calendar and events.', tabs: ['calendar'] },
   { key: 'attendance', label: 'Attendance', desc: 'Check-ins and attendance records.', tabs: ['attendance'] },
+  // Off from the start: it changes how new sessions are counted
+  // (attendanceSession.js), so a lead chooses it.
+  { key: 'badgeCheckIn', label: 'Badge check-in', desc: 'Scan badges to check in. New sessions start with everyone absent until they scan. Needs Attendance on.' },
   { key: 'logs', label: 'Logs', desc: 'Outreach and expense logs.', tabs: ['logs', 'logs-outreach', 'logs-expenses', 'log-reach'] },
   { key: 'specialControls', label: 'Special Controls & role pages', desc: 'Lead controls and the business, comms, hardware and software pages.',
     tabs: ['special-controls', 'unfinished-tabs', 'portfolio', 'budget-tracker', 'fundraising', 'financial-history', 'expense-requests',

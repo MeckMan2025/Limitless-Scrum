@@ -8,7 +8,7 @@ import { ensureSessionForDate, genId, todayStr } from '../lib/attendanceSession'
 import { recordersText } from '../lib/attendanceRoles'
 import { positionsWith } from '../lib/permissionRules'
 import { useSavedPermissions } from '../lib/positionPermissions'
-import { ArrowLeft, ClipboardCheck, Trash2, Edit3, Plus, X, UserPlus, ChevronDown, ChevronUp, Clock, ScanLine, Contact } from 'lucide-react'
+import { ArrowLeft, ClipboardCheck, Trash2, Edit3, Plus, X, UserPlus, ChevronDown, ChevronUp, Clock, ScanLine, Contact, BookOpen } from 'lucide-react'
 import {
   presencePct, sessionDuration, recordTiming, timingTouched, filedTiming, timingColumns,
   loadStandingNotices, saveRecordTiming, applyTimingPatch, saveSessionDuration,
@@ -18,6 +18,8 @@ import { excludedFromAttendance } from '../lib/attendanceRoster'
 import BadgeScanInput from './BadgeScanInput'
 import BadgeKiosk from './BadgeKiosk'
 import BadgeAssign from './BadgeAssign'
+import BadgeSetup from './BadgeSetup'
+import { useFeatures } from '../lib/features'
 import { channelName } from '../lib/realtimeChannel'
 
 const REST_URL = import.meta.env.VITE_SUPABASE_URL
@@ -53,8 +55,14 @@ export default function AttendanceManager({ onBack }) {
   // One small read; each session picks out its own weekday.
   const [standing, setStanding] = useState([])
   const [expandedRec, setExpandedRec] = useState(null)
-  // The list, the badge kiosk at the door, or linking badges to people.
+  // The list, the badge kiosk at the door, linking badges to people, or how to
+  // set up the scanner. All but the list need the team's badge switch on.
   const [mode, setMode] = useState('list')
+  const badgesOn = useFeatures().badgeCheckIn
+  const canScan = canRecord && badgesOn
+  // Switched off while one of them is open: back to the list for good, so
+  // switching it on again doesn't reopen a kiosk nobody is expecting.
+  useEffect(() => { if (!badgesOn) setMode('list') }, [badgesOn])
   // Guards "Start Today's Session" against repeat taps. The ref is what the
   // handler reads (state updates are async and a fast second tap would miss it).
   const creatingRef = useRef(false)
@@ -565,11 +573,14 @@ export default function AttendanceManager({ onBack }) {
       : [...prev, record])
   }
 
-  if (mode === 'kiosk' && canRecord) {
+  if (mode === 'kiosk' && canScan) {
     return <BadgeKiosk onExit={() => setMode('list')} onScanned={handleScanned} />
   }
-  if (mode === 'badges' && canRecord) {
+  if (mode === 'badges' && canScan) {
     return <BadgeAssign onBack={() => setMode('list')} />
+  }
+  if (mode === 'setup' && canScan) {
+    return <BadgeSetup onBack={() => setMode('list')} />
   }
 
   // Detail view for a specific session
@@ -741,7 +752,7 @@ export default function AttendanceManager({ onBack }) {
             </section>
           )}
 
-          {canRecord && selectedSession.session_date === todayStr() && (
+          {canScan && selectedSession.session_date === todayStr() && (
             <BadgeScanInput onScanned={handleScanned} />
           )}
 
@@ -932,7 +943,7 @@ export default function AttendanceManager({ onBack }) {
           {' — '}{recorders} can edit after.
         </p>
 
-        {canRecord && (
+        {canScan && (
           <div className="grid grid-cols-2 gap-2">
             <button
               onClick={() => setMode('kiosk')}
@@ -946,9 +957,18 @@ export default function AttendanceManager({ onBack }) {
             >
               <Contact size={14} /> Assign Badges
             </button>
+            <button
+              onClick={() => setMode('setup')}
+              className="col-span-2 px-3 py-2 rounded-xl bg-white shadow-sm hover:shadow-md transition-all text-xs font-semibold text-gray-600 flex items-center justify-center gap-1.5"
+            >
+              <BookOpen size={14} /> Scanner Setup
+            </button>
           </div>
         )}
-        {canRecord && <BadgeScanInput onScanned={handleScanned} />}
+        {canScan && <BadgeScanInput onScanned={handleScanned} />}
+        {canRecord && !badgesOn && (
+          <p className="text-xs text-gray-400 text-center">Badge check-in is off. A lead can turn it on in Settings.</p>
+        )}
 
         {sessions.length === 0 ? (
           <p className="text-sm text-gray-400 text-center py-8">No attendance sessions yet.</p>

@@ -10,6 +10,7 @@ import { storedTeamScope } from '../lib/teamScope'
 import { teamScope, stampTeam } from './teamScope'
 import { excludedFromAttendance } from './attendanceRoster'
 import { filedTiming, loadStandingNotices, standingFor, timingColumns } from './attendanceTiming'
+import { getFeatures } from './features'
 
 const REST_URL = import.meta.env.VITE_SUPABASE_URL
 const REST_HEADERS = lazyRestHeaders
@@ -115,9 +116,17 @@ export async function ensureSessionForDate({ date, username, teamNumber }) {
   // is the shorter job at almost every meeting, and it beats the old rule
   // — present only if the app had been open in the last 30 seconds —
   // which marked the whole room absent whenever nobody had it open.
+  //
+  // With badge check-in on, today's session is the other way round: whoever
+  // would start present starts absent, and their scan marks them present.
+  // Only today's, because nobody can scan in to another day.
+  const absentUntilScanned = getFeatures().badgeCheckIn && date === todayStr()
   const records = members.map(p => {
-    const status = startingStatus(p.display_name)
-    const timing = status === 'present'
+    const expected = startingStatus(p.display_name)
+    const status = expected === 'present' && absentUntilScanned ? 'absent' : expected
+    // Worked out from what they filed, not from how they start: the minutes
+    // wait on an absent record and count as soon as the person scans.
+    const timing = expected === 'present'
       ? timingColumns(filedTiming({ sessionDate: date, username: p.display_name, notices, standing }))
       : null
     return stampTeam({

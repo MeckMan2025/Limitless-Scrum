@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.29',
+    date: '2026-12-15',
+    items: [
+      "🪪 Badge check-in now has its own switch, and it starts off. With Attendance on, a lead can turn it on in Settings to use the badge kiosk; new sessions then start with everyone absent until they scan, unless they're already excused. Attendance takers will find scanner instructions in Attendance › Meeting sessions › Scanner Setup.",
+    ],
+  },
+  {
     version: '1.8.28',
     date: '2026-12-15',
     items: [
