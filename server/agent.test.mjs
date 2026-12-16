@@ -222,7 +222,7 @@ test('POST /notify notifies existing accounts only, matching emails case-insensi
     body: { emails: ['  LEAD@Example.ORG ', 'nobody@example.org'], title: 'Your idea is being built', body: 'Thanks!' },
   })
   assert.equal(r.status, 200)
-  assert.deepEqual(r.body, { notified: 1 })
+  assert.deepEqual(r.body, { notified: 1, pushed: 0 })
   const mine = (await rest('GET', `/notifications?user_id=eq.${userId}`)).body
   assert.equal(mine.length, before + 1)
   const n = mine.at(-1)
@@ -232,7 +232,7 @@ test('POST /notify notifies existing accounts only, matching emails case-insensi
   assert.equal(n.read, false)
 
   const none = await agent('POST', '/notify', { body: { emails: ['nobody@example.org'], title: 'x' } })
-  assert.deepEqual(none.body, { notified: 0 })
+  assert.deepEqual(none.body, { notified: 0, pushed: 0 })
   assert.equal((await rest('GET', '/notifications?select=*')).body.length, before + 1, 'no notification for an unknown address')
 
   assert.equal((await agent('POST', '/notify', { body: { emails: [], title: 'x' } })).status, 400, 'no emails')

@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.8.27',
+    date: '2026-12-15',
+    items: [
+      "🔔 Limitless Scrum can now send alerts to your phone or computer, with its own logo. For now they are for plan approvers: when a plan is ready, on the preview, live, or needs attention. Turn them on in Settings › Push Notifications, then press Send a test notification to check. On an iPhone, add Limitless Scrum to your Home Screen first.",
+    ],
+  },
+  {
     version: '1.8.26',
     date: '2026-12-15',
     items: [

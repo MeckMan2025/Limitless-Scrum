@@ -3,8 +3,8 @@
 // The account tools User Management calls (admin-create-user,
 // admin-reset-password, admin-delete-user) are here in full, with the same
 // rules as supabase/functions/_shared/adminAuth.ts: who may use them, and on
-// whose accounts. The rest (push notifications, scheduled reminders) belong to features that are switched off by default
-// and need outside services; they answer without doing anything.
+// whose accounts. send-push answers without doing anything: a browser can't have
+// this server alert someone else's phone (push.js says what is sent).
 
 import { pool, readTable, lockTable, putRow, deleteRow, transaction } from './db.js'
 import { createUser, findUserByEmail, findUserById, hashPassword, MIN_PASSWORD } from './auth.js'
@@ -18,6 +18,7 @@ import { handleNotify } from './notify.js'
 import { fireDue } from './scheduled.js'
 import { reportRefusal, visitReport, forgetVisits } from './appVisits.js'
 import { pollVoters } from './pollRules.js'
+import { pushTest } from './push.js'
 
 // Must match ACCOUNT_ADMIN_TAGS in src/hooks/usePermissions.js.
 export const ADMIN_TAGS = [
@@ -230,6 +231,8 @@ export async function handleFunction(method, name, body, claims) {
   // Notifications are made by the server from the event they are about (notify.js).
   if (name === 'notify') return handleNotify(body, claims)
 
+  // A test alert to the caller's own devices (push.js).
+  if (name === 'push-test') return pushTest(claims)
   if (name === 'send-push') return { status: 200, body: { ok: true, sent: 0 } }
   // The server fires these itself every minute (scheduled.js); a poke only
   // fires what is already due, early.

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { restHeaders } from '../lib/restHeaders'
+import { restHeaders, jsonHeaders } from '../lib/restHeaders'
 import { Settings, Bell, Lock, LayoutGrid, SunMoon, Sun, Moon, Monitor, Pencil, ListOrdered, ArrowUp, ArrowDown } from 'lucide-react'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
@@ -68,6 +68,21 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
   const [notifPrefs, setNotifPrefs] = useState({ enabled: true, calendar: true, chat: true })
   const [pushBusy, setPushBusy] = useState(false)
   const [pushError, setPushError] = useState('')
+  const [pushTestNote, setPushTestNote] = useState('')
+
+  // Sends an alert to this person's own devices, to see that they arrive.
+  const sendPushTest = async () => {
+    setPushTestNote('Sending...')
+    try {
+      const res = await fetch(`${supabaseUrl}/functions/v1/push-test`, { method: 'POST', headers: jsonHeaders(), body: '{}' })
+      const out = await res.json().catch(() => ({}))
+      if (!res.ok) setPushTestNote(out.error || 'The test could not be sent.')
+      else if (out.sent) setPushTestNote(`Sent to ${out.sent} device${out.sent === 1 ? '' : 's'}. It can take a few seconds to show up.`)
+      else setPushTestNote('No device could be reached. Turn notifications off and on again here, then retry.')
+    } catch {
+      setPushTestNote('The test could not be sent. Check your connection.')
+    }
+  }
   const notifPrefsLoaded = useRef(false)
 
   const [newPassword, setNewPassword] = useState('')
@@ -300,6 +315,17 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
 
             {pushSubscribed && (
               <>
+                <div>
+                  <button
+                    type="button"
+                    onClick={sendPushTest}
+                    disabled={pushTestNote === 'Sending...'}
+                    className="px-3 py-1.5 rounded-lg border border-gray-200 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                  >
+                    Send a test notification
+                  </button>
+                  {pushTestNote && <p role="status" className="text-xs text-gray-600 mt-1">{pushTestNote}</p>}
+                </div>
                 <div className="flex items-center justify-between pl-4 border-l-2 border-gray-100">
                   <p className="text-sm text-gray-600">Calendar events</p>
                   <button

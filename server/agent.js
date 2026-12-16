@@ -10,7 +10,8 @@
 //   GET  /plans[?status=a,b]            the plans (planRules.js)
 //   POST /plans/<suggestion id>         move a plan along, only the agent's own steps (planRules.js)
 //   GET  /approvers                     the plan approvers' emails, for alerts
-//   POST /notify  {emails, title, body} an in-app notification to those accounts
+//   POST /notify  {emails, title, body} an in-app notification to those accounts, and a phone
+//                                       alert to those who turned them on (push.js)
 //
 // Never the author's name: the agent only needs the idea. It cannot read any
 // other table or change anything else, and it can never approve a plan or
@@ -25,6 +26,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { publish } from './realtime.js'
 import { agentPlans, boundApproverEmails } from './planRules.js'
+import { sendPush } from './push.js'
 
 const META = 'agent_key_sha256'
 const sha256 = (s) => createHash('sha256').update(String(s)).digest()
@@ -107,7 +109,8 @@ export async function handleAgent(method, path, query, body, req) {
       }
     })
     publish(changes)
-    return json(200, { notified: users.length })
+    const pushed = await sendPush(users.map((u) => u.id), { title, body: text })
+    return json(200, { notified: users.length, pushed })
   }
 
   return json(404, { error: 'Not found' })

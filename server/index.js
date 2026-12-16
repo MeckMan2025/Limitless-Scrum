@@ -6,6 +6,7 @@
 //   /scrum/                         the app (dist/)
 //   /scrum/healthz                  200 when the database answers (robotics.yml)
 //   /scrum/api/version              the running release's version (public)
+//   /scrum/api/push-key             the public key alerts are signed with    push.js
 //   /scrum/api/auth/v1/...          accounts                       auth.js
 //   /scrum/api/rest/v1/...          the app's tables               rest.js
 //   /scrum/api/realtime/v1/websocket  live updates                 realtime.js
@@ -37,6 +38,7 @@ import { handleFunction } from './functions.js'
 import { attachRealtime } from './realtime.js'
 import { handleAgent } from './agent.js'
 import { bindBuiltInApprovers } from './planRules.js'
+import { pushPublicKey } from './push.js'
 import { CHANGELOG } from '../src/data/changelog.js'
 
 const BASE = (process.env.BASE_PATH_1 || process.env.BASE_PATH || '/scrum').replace(/\/+$/, '')
@@ -177,6 +179,8 @@ const server = http.createServer(async (req, res) => {
     // Which release is running (the newest What's New entry). Public: the
     // suggestion agent checks it to know a release really went live.
     if (path === `${API}/version`) return sendJson(res, 200, { version: CHANGELOG[0]?.version || null }, { 'Cache-Control': 'no-store' })
+    // Public by design: a browser needs it to turn notifications on.
+    if (path === `${API}/push-key`) return sendJson(res, 200, { key: await pushPublicKey() }, { 'Cache-Control': 'no-store' })
     if (path === API || path.startsWith(`${API}/`)) return await serveApi(req, res, path, url)
     if (path === BASE || path === '/') { res.writeHead(302, { Location: `${BASE}/` }); return res.end() }
     if (path.startsWith(`${BASE}/`)) return await serveApp(req, res, path)
