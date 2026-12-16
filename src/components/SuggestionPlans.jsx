@@ -31,7 +31,7 @@ export const PLAN_STATUS = {
   changes_requested: { label: 'Waiting to revise the plan', style: 'bg-gray-100 text-gray-600' },
   approved: { label: 'Approved, waiting to build', style: 'bg-blue-100 text-blue-700' },
   building: { label: 'Being built', style: 'bg-blue-100 text-blue-700' },
-  built: { label: 'Built, waiting for its release', style: 'bg-indigo-100 text-indigo-700' },
+  built: { label: 'Built, waiting for its release', style: 'bg-purple-50 text-purple-700' },
   on_preview: { label: 'On the preview', style: 'bg-purple-100 text-purple-700' },
   go_live_requested: { label: 'Waiting to go live', style: 'bg-purple-100 text-purple-700' },
   going_live: { label: 'Going live', style: 'bg-purple-100 text-purple-700' },

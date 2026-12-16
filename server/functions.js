@@ -9,7 +9,7 @@
 import { pool, readTable, lockTable, putRow, deleteRow, transaction } from './db.js'
 import { createUser, findUserByEmail, findUserById, hashPassword, MIN_PASSWORD } from './auth.js'
 import { publish, sendTyping } from './realtime.js'
-import { typingAudience } from './dm.js'
+import { typingAudience, typingAllowed } from './dm.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 import { accountRoles } from '../src/lib/inviteRoles.js'
 import { newUnknownRoles, unknownMessage } from '../src/lib/roleCatalog.js'
@@ -237,6 +237,8 @@ export async function handleFunction(method, name, body, claims) {
   // whether a conversation exists.
   if (name === 'typing') {
     const to = body?.to
+    // Too often: dropped before any work, with the same answer (dm.js).
+    if (!typingAllowed(claims, to)) return { status: 200, body: { ok: true } }
     const audience = await typingAudience(pool, claims, to)
     if (audience.length) {
       const from = String(claims.sub)

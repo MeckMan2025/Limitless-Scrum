@@ -152,6 +152,11 @@ async function onMessage(s, text) {
   }
 
   if (event === 'broadcast' && ch && s.claims) {
+    // "Someone is typing" comes only from the server (sendTyping below, after
+    // dm.js says who may be told), never from a browser: a client broadcast
+    // named typing, or any on a channel that listens to direct messages, is
+    // dropped, so nobody can fake one into another person's Messages (1.9.0).
+    if (payload?.event === 'typing' || ch.bindings.some((b) => b.table === DM_TABLE)) return reply(s, joinRef, ref, topic)
     for (const other of sockets) {
       if (other === s || !other.claims) continue
       const och = other.channels.get(topic)

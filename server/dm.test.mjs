@@ -593,6 +593,32 @@ test("typing, in a group: the other members are told; outsiders and people who l
   })
 })
 
+test('typing (1.9.0): a flood is dropped, and no browser can fake the event', async () => {
+  await send('lena', 'bob', 'are you there?')
+  await listenTyping(['bob'], async (heard) => {
+    await sleep(300)
+    for (let i = 0; i < 6; i++) await typing('lena', id('bob'))
+    assert.equal((await heard()).bob?.length, 1, 'many at once: one is passed on')
+
+    // Lena, with a raw socket, joins Bob's channel name and broadcasts a typing
+    // event: with no listener on direct messages, and then with one. Neither reaches Bob.
+    const WebSocket = (await import(join(SERVER_DIR, 'node_modules/ws/index.js'))).default
+    const sock = new WebSocket(`${wsUrl}/websocket?apikey=anon&vsn=1.0.0`)
+    await new Promise((ok, fail) => { sock.on('open', ok); sock.on('error', fail) })
+    try {
+      const push = (m) => sock.send(JSON.stringify(m))
+      const fake = { type: 'broadcast', event: 'typing', payload: { from: id('carol'), conversation: id('carol') } }
+      push({ topic: 'realtime:typing-bob', event: 'phx_join', ref: '1', join_ref: '1', payload: { config: { postgres_changes: [] }, access_token: people.lena.token } })
+      await sleep(200)
+      push({ topic: 'realtime:typing-bob', event: 'broadcast', ref: '2', join_ref: '1', payload: fake })
+      push({ topic: 'realtime:typing-bob', event: 'phx_join', ref: '3', join_ref: '3', payload: { config: { postgres_changes: [{ event: '*', schema: 'public', table: 'direct_messages' }] }, access_token: people.lena.token } })
+      await sleep(200)
+      push({ topic: 'realtime:typing-bob', event: 'broadcast', ref: '4', join_ref: '3', payload: fake })
+      assert.deepEqual(await heard(), {}, 'a faked typing event is dropped')
+    } finally { sock.close() }
+  })
+})
+
 test('typing, signed out: refused', async () => {
   assert.equal((await api('POST', '/functions/v1/typing', { body: { to: id('bob') } })).status, 401)
 })

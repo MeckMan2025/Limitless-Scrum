@@ -133,9 +133,34 @@ export async function visibleRows(db, claims) {
 // the conversation id for a group, as the app names conversations. Nobody
 // unless the caller is in that conversation now, so a signal can't reach (or
 // come from) anyone outside it.
+// How often one person's typing is passed on (1.9.0): the app sends at most
+// one every few seconds; more than this is dropped before any database work.
+export const TYPING_GAP_MS = 250
+export const TYPING_PER_MINUTE = 60
+const typedAt = new Map() // sender id -> { last: Map(to -> ms), times: [ms] }
+export function typingAllowed(claims, to, now = Date.now()) {
+  const id = me(claims)
+  const t = typedAt.get(id) || { last: new Map(), times: [] }
+  t.times = t.times.filter((x) => now - x < 60_000)
+  const key = String(to)
+  if (now - (t.last.get(key) || 0) < TYPING_GAP_MS || t.times.length >= TYPING_PER_MINUTE) { typedAt.set(id, t); return false }
+  t.last.set(key, now)
+  if (t.last.size > 200) t.last = new Map([...t.last].slice(-100))
+  t.times.push(now)
+  typedAt.set(id, t)
+  return true
+}
+
 export async function typingAudience(db, claims, to) {
   const id = me(claims)
   if (!id || typeof to !== 'string' || !to || to === id) return []
+  // Only someone who could send a message there may say they're typing one:
+  // not a guest or a team login, and one to one only on the same team (checkSend, newMessage).
+  const teamLogin = /^team\d+@teams\.radical$/i.test(String(claims?.email || ''))
+  const profiles = await readTable(db, 'profiles')
+  const profileOf = (pid) => profiles.find((p) => String(p.id) === pid)
+  if (teamLogin || !canReceive(profileOf(id))) return []
+  if (!to.startsWith('g:') && teamKey(profileOf(to)?.team_number) !== teamKey(profileOf(id)?.team_number)) return []
   if (to.startsWith('g:')) {
     // Any one message will do: they all carry the members and who has left.
     const { rows } = await db.query(

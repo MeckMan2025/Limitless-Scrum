@@ -269,7 +269,7 @@ function PhotoViewer({ items, index, setIndex, office, me, onShare, onClose }) {
   }
   const btn = 'p-2 rounded-lg text-white/90 hover:bg-white/15'
   return (
-    <div className="fixed inset-0 z-[60] bg-black/90 flex flex-col" role="dialog" aria-label="Photo">
+    <div className="fixed inset-0 z-[60] bg-black/95 flex flex-col" role="dialog" aria-label="Photo">
       <div className="flex items-center gap-1 px-3 py-2 text-white">
         <p className="flex-1 min-w-0 text-sm font-semibold truncate">{item.title || 'Photo'} <span className="font-normal text-white/70">· {index + 1} of {items.length}</span></p>
         <button className={btn} title="Download" aria-label="Download" onClick={() => downloadOfficePhoto(item).catch(() => addToast("Couldn't download that photo", 'error'))}><Download size={18} /></button>

@@ -19,6 +19,7 @@ export const CHANGELOG = [
       "🔒 You choose who sees each photo or document: only you, everyone on the team, certain people, or a group (the same groups as Messages). Documents can also let those people edit. Only the people you choose can open it, the photo files included.",
       "📦 Plan approvers now group built suggestions into releases. Approve a plan into a release (pick one, or type a new version like 1.9.1). Move a plan to another release until it goes out. Then press Send to preview, and later Go live, once for the whole release.",
       "🔔 Phone alerts stay with the person who turned them on. Signing out turns them off on that device, and the next person to sign in doesn't get them. Plan approvers who had alerts on: turn them on again once in Settings › Push Notifications.",
+      "🛡️ Safer typing in Messages: only the server can now show \"is typing…\", so nobody can fake it, and someone sending a flood of typing signals is slowed down.",
     ],
   },
   {
