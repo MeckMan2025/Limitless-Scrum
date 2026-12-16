@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.9.2',
+    date: '2026-12-15',
+    items: [
+      "🔎 User Management now has a search box. Type part of a name or email to find someone without scrolling through the whole list.",
+    ],
+  },
+  {
     version: '1.9.1',
     date: '2026-12-15',
     items: [

@@ -3,7 +3,7 @@ import { onlyMyTeam, stampStored, teamScope } from '../lib/teamScope'
 import { restHeaders, AUTH_STORAGE_KEY } from '../lib/restHeaders'
 import { inviteRoles as rolesInInvite, accountRoles } from '../lib/inviteRoles'
 import { notifyRequestReviewers } from '../utils/requestRouting'
-import { Pencil, UserPlus, Trash2, Upload, Shield, Users, KeyRound, Info, X, Plus, Send, ChevronRight, GraduationCap } from 'lucide-react'
+import { Pencil, UserPlus, Trash2, Upload, Shield, Users, KeyRound, Info, X, Plus, Send, ChevronRight, GraduationCap, Search } from 'lucide-react'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import PasswordInput from './PasswordInput'
@@ -109,6 +109,7 @@ function UserManagement({ onViewProfile }) {
   const onMyTeam = (p) => teamOf(p) === String(myTeamNumber || HOME_TEAM_NUMBER)
   const visibleMembers = registeredMembers.filter(onMyTeam)
   const [activeSection, setActiveSection] = useState('radmems') // 'radmems' | 'mentors' | 'teamro'
+  const [peopleSearch, setPeopleSearch] = useState('') // shared by the Members and Mentors tabs
   // Direct "Add Member" (no whitelist) — creates the account and sets roles at once
   const [showAddMember, setShowAddMember] = useState(false)
   const [addEmail, setAddEmail] = useState('')
@@ -1672,13 +1673,43 @@ function UserManagement({ onViewProfile }) {
 
                   // Mentors and coaches have their own tab, so each list shows
                   // only its own people.
-                  const shown = combined.filter(r => isAdultRow(r) === (activeSection === 'mentors'))
+                  const onMentors = activeSection === 'mentors'
+                  // The search looks at the name and email the card shows.
+                  const search = norm(peopleSearch)
+                  const matches = (row) => !search || nameOf(row).includes(search) ||
+                    norm(row.__invite ? row.email : emailFor(row)).includes(search)
+                  const found = combined.filter(matches)
+                  const shown = found.filter(r => isAdultRow(r) === onMentors)
+                  // Matches in the other tab, so looking for a mentor under
+                  // Members isn't a dead end. Only for people who have the tabs.
+                  const elsewhere = search && (canManageUsers || canManageOwnTeam) ? found.length - shown.length : 0
 
                   return (
                     <>
+                      <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-gray-300 bg-white">
+                        <Search size={14} className="text-gray-500 shrink-0" />
+                        <input
+                          value={peopleSearch}
+                          onChange={(e) => setPeopleSearch(e.target.value)}
+                          placeholder="Search by name or email"
+                          aria-label="Search by name or email"
+                          className="flex-1 min-w-0 bg-transparent outline-none text-sm text-gray-700"
+                        />
+                        {peopleSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setPeopleSearch('')}
+                            aria-label="Clear search"
+                            title="Clear search"
+                            className="p-1 -my-1 rounded hover:bg-gray-100 shrink-0"
+                          >
+                            <X size={14} className="text-gray-500" />
+                          </button>
+                        )}
+                      </div>
                       {shown.length === 0 ? (
                         <p className="text-center text-gray-400 mt-10">
-                          {activeSection === 'mentors' ? 'No mentors or coaches yet.' : 'No members yet.'}
+                          {search ? 'Nobody here matches that search.' : onMentors ? 'No mentors or coaches yet.' : 'No members yet.'}
                         </p>
                       ) : shown.map(row => (row.__invite
                         ? renderMember(
@@ -1686,6 +1717,15 @@ function UserManagement({ onViewProfile }) {
                             row
                           )
                         : renderMember(row)))}
+                      {elsewhere > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveSection(onMentors ? 'radmems' : 'mentors')}
+                          className="w-full px-3 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 transition-colors text-sm font-medium text-gray-700"
+                        >
+                          {elsewhere} {elsewhere === 1 ? 'match' : 'matches'} in {onMentors ? 'Members' : 'Mentors'}
+                        </button>
+                      )}
                     </>
                   )
                 })()
