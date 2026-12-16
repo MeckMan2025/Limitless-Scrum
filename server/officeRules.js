@@ -6,7 +6,17 @@
 //                  owner_id, owner_name, created_at, updated_at, updated_by, updated_by_id, rev,
 //                  share: { everyone, people: [profile ids], groups: [message group ids], edit },
 //                  photo: { path, thumb_path, width, height }, caption      (photos)
-//                  html, guide_board: board id or null                      (documents) }
+//                  html, guide_board: board id or null                      (documents),
+//                  task_id: the task it is the work document of             (those only) }
+//
+// A document with a task_id is that task's work document. It is seen, and its
+// title and text changed, by everyone on the task (src/lib/taskPeople.js),
+// worked out from the task each time and never from a saved list, so people
+// added to the task get in and people taken off it lose access. The task is
+// named when the document is made, by someone on the task or a lead, and never
+// changes; there is one per task. Its sharing can't be changed, nor can it be
+// a guide, which is shared with the whole team. Its owner keeps access whatever
+// happens to the task, and only they can delete it.
 //
 // A document with a guide_board is a how-to guide for that board. It holds the
 // board's id, so renaming the board keeps its guides. While it is set the
@@ -33,7 +43,8 @@
 //   PATCH   the owner changes anything they wrote: title, caption, html, share,
 //           guide_board.
 //           A document shared with share.edit lets those it is shared with
-//           change its title and text, nothing else. A PATCH may send the
+//           change its title and text, nothing else; a work document lets
+//           everyone on its task. A PATCH may send the
 //           rev it was based on; if someone saved since, it is refused (409)
 //           so nobody's work is overwritten unseen. The server counts rev.
 //   DELETE  the owner only. A photo's files go with it.
@@ -53,6 +64,7 @@ import { callerScope, keyOf } from './teamScope.js'
 import { canReceive } from './dm.js'
 import { buildGroups } from '../src/lib/messageGroupRules.js'
 import { cleanDocHtml, MAX_DOC_CHARS } from '../src/lib/officeHtml.js'
+import { isOnTask } from '../src/lib/taskPeople.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
 
 export const OFFICE_TABLE = 'office_items'
@@ -74,7 +86,8 @@ const fail = (status, message) => Object.assign(new Error(message), { answer: re
 // ---- who is who ---------------------------------------------------------------
 
 // Everyone who can use Office on this team, and the groups as they stand now.
-// { people: [profile], groups: Map(group id -> Set(member ids)) }
+// { team, people: [profile], groups: Map(group id -> Set(member ids)),
+//   tasks: Map(task id -> task), filled by addTasks for work documents }
 export async function teamCircle(db, team) {
   const profiles = (await readTable(db, 'profiles'))
     .filter((p) => p?.id && keyOf(p.team_number) === team && canReceive(p))
@@ -82,13 +95,28 @@ export async function teamCircle(db, team) {
   const docId = team === null ? 'message_groups' : `message_groups@${team}`
   const doc = (await readTable(db, 'scouting_schedule', new URLSearchParams({ id: `eq.${docId}` }))).find((r) => r.id === docId)
   const groups = new Map(buildGroups(doc?.data || {}, profiles).map((g) => [g.id, new Set(g.members.map((m) => String(m.id)))]))
-  return { people: profiles, groups }
+  return { team, people: profiles, groups, tasks: new Map() }
 }
 
-// May this person (an id on the item's team) see this item?
+// The tasks these items are work documents of, as they are now, added to the
+// circle: sees() needs them. Nothing is read when none of them is one. A task
+// in the Trash still counts, so its document is there when it is restored.
+async function addTasks(db, circle, items) {
+  const ids = [...new Set(items.map((r) => r.task_id).filter((id) => id != null).map(String))]
+  if (!ids.length) return
+  const { rows } = await db.query(`select data from rows where tbl = 'tasks' and id = any($1::text[])`, [ids])
+  for (const { data } of rows) if (keyOf(data.owner_team) === circle.team) circle.tasks.set(String(data.id), data)
+}
+
+// May this person (an id on the item's team) see this item? For a work
+// document, its task must be in the circle first (addTasks).
 export function sees(row, id, circle) {
   if (!row || !id) return false
   if (String(row.owner_id) === id) return true
+  if (row.task_id != null) {
+    const p = circle.people.find((x) => String(x.id) === id)
+    return !!p && isOnTask(circle.tasks.get(String(row.task_id)), { name: p.display_name, tags: p.function_tags })
+  }
   const share = row.share || {}
   if (share.everyone === true) return circle.people.some((p) => String(p.id) === id)
   if (Array.isArray(share.people) && share.people.map(String).includes(id)) return true
@@ -111,6 +139,13 @@ async function officeCaller(claims, db = pool) {
 }
 
 const sameTeam = (row, scope) => keyOf(row?.team_number) === scope.team
+
+// The items a query asks for that the caller can see.
+async function visible(db, table, query, scope, circle) {
+  const asked = filterRows((await readTable(db, table, query)).filter((r) => sameTeam(r, scope)), query)
+  await addTasks(db, circle, asked)
+  return asked.filter((r) => sees(r, scope.id, circle))
+}
 
 // ---- what may be stored -------------------------------------------------------
 
@@ -146,6 +181,23 @@ async function cleanGuideBoard(input, scope, db) {
 
 // A guide's sharing: everyone, keeping only whether they can edit it.
 const guideShare = (share) => ({ everyone: true, people: [], groups: [], edit: share?.edit === true })
+
+// The task a new document is the work document of, or null for an ordinary one.
+// Called with the table locked, so two people starting one at once get one.
+async function cleanTask(input, scope, circle, db) {
+  if (input.task_id == null || input.task_id === '') return null
+  const id = String(input.task_id)
+  if (input.kind !== 'doc') throw fail(400, 'Only a document can belong to a task')
+  await addTasks(db, circle, [{ task_id: id }])
+  const task = circle.tasks.get(id)
+  if (!task || task.deleted_at) throw fail(400, 'That task is not on your team\'s boards any more')
+  if (!scope.lead && !isOnTask(task, { name: scope.name, tags: scope.tags })) throw fail(403, 'Only people on the task, or a lead, can start its work document')
+  if (input.share != null) throw fail(400, 'A work document is shared with everyone on its task')
+  if (input.guide_board) throw fail(400, 'A work document can\'t be a guide')
+  const { rowCount } = await db.query(`select 1 from rows where tbl = $1 and data->>'task_id' = $2 limit 1`, [OFFICE_TABLE, id])
+  if (rowCount) throw fail(409, 'This task already has a work document. Only people on the task can open it.')
+  return id
+}
 
 async function cleanPhoto(input, owner, db) {
   const ph = input && typeof input === 'object' ? input : {}
@@ -185,8 +237,7 @@ export async function handleOffice(method, table, query, body, req, claims) {
   if (method === 'GET' || method === 'HEAD') {
     if (!scope) return reply([])
     const circle = await teamCircle(pool, scope.team)
-    const mine = (await readTable(pool, table, query)).filter((r) => sameTeam(r, scope) && sees(r, scope.id, circle))
-    const rows = orderRows(filterRows(mine, query), query.get('order'))
+    const rows = orderRows(await visible(pool, table, query, scope, circle), query.get('order'))
     const offset = Number(query.get('offset') || 0)
     const limit = query.get('limit') ? Number(query.get('limit')) : undefined
     const r = reply(rows.slice(offset, limit != null ? offset + limit : undefined))
@@ -208,6 +259,7 @@ export async function handleOffice(method, table, query, body, req, claims) {
         const kind = input?.kind
         if (!KINDS.includes(kind)) throw fail(400, "An Office item is a 'photo' or a 'doc'")
         if ('guide_board' in input && kind !== 'doc') throw fail(400, 'Only a document can be a guide')
+        const taskId = await cleanTask(input, scope, circle, db)
         const guide = await cleanGuideBoard(input.guide_board, scope, db)
         const row = {
           id: randomUUID(), kind, team_number: scope.team ?? HOME_TEAM_NUMBER,
@@ -217,7 +269,7 @@ export async function handleOffice(method, table, query, body, req, claims) {
           share: guide ? guideShare(input.share) : cleanShare(input.share, kind, circle, scope.id),
         }
         if (kind === 'photo') Object.assign(row, { photo: await cleanPhoto(input.photo, scope.id, db), caption: String(input.caption ?? '').trim().slice(0, MAX_CAPTION) })
-        else Object.assign(row, { html: cleanHtml(input.html), guide_board: guide })
+        else Object.assign(row, { html: cleanHtml(input.html), guide_board: guide }, taskId ? { task_id: taskId } : {})
         await putRow(db, table, row)
         changes.push({ table, type: 'INSERT', record: row, only: audienceOf(row, circle) })
         rows.push(row)
@@ -240,13 +292,18 @@ export async function handleOffice(method, table, query, body, req, claims) {
     const out = await transaction(async (db) => {
       await lockTable(db, table)
       const circle = await teamCircle(db, scope.team)
-      const matched = filterRows((await readTable(db, table, query)).filter((r) => sameTeam(r, scope) && sees(r, scope.id, circle)), query)
+      const matched = await visible(db, table, query, scope, circle)
       const res = []
       for (const r of matched) {
         const owner = String(r.owner_id) === scope.id
         const keys = Object.keys(input).filter((k) => !['rev', 'updated_at', 'id'].includes(k))
         const editorKeys = ['title', 'html']
-        if (!owner && !(r.kind === 'doc' && r.share?.edit === true && keys.every((k) => editorKeys.includes(k)))) {
+        // A work document's task and sharing are fixed, for its owner too.
+        if ('task_id' in input && String(input.task_id ?? '') !== String(r.task_id ?? '')) throw fail(400, 'The task a document belongs to can\'t be changed')
+        if (r.task_id != null && 'share' in input) throw fail(400, 'A work document is shared with everyone on its task')
+        if (r.task_id != null && input.guide_board) throw fail(400, 'A work document can\'t be a guide')
+        const mayEdit = r.kind === 'doc' && (r.task_id != null || r.share?.edit === true)
+        if (!owner && !(mayEdit && keys.every((k) => editorKeys.includes(k)))) {
           throw fail(403, r.kind === 'doc' && r.share?.edit ? 'Only its owner can change who it is shared with' : 'Only its owner can change this')
         }
         if (input.rev != null && Number(input.rev) !== Number(r.rev || 1)) {
@@ -285,7 +342,7 @@ export async function handleOffice(method, table, query, body, req, claims) {
     const out = await transaction(async (db) => {
       await lockTable(db, table)
       const circle = await teamCircle(db, scope.team)
-      const matched = filterRows((await readTable(db, table, query)).filter((r) => sameTeam(r, scope) && sees(r, scope.id, circle)), query)
+      const matched = await visible(db, table, query, scope, circle)
       const tooMany = deleteCapRefusal(table, query, matched.length)
       if (tooMany) throw fail(400, tooMany)
       if (matched.some((r) => String(r.owner_id) !== scope.id)) throw fail(403, 'Only its owner can delete this')

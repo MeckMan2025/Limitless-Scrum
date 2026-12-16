@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.9.4',
+    date: '2026-12-16',
+    items: [
+      "📝 Tasks can now have a work document for notes and progress. Open a task and press Start a work document: everyone on the task can open and edit it, and people added to the task later get in automatically.",
+    ],
+  },
+  {
     version: '1.9.3',
     date: '2026-12-16',
     items: [

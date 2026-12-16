@@ -382,6 +382,8 @@ function App() {
   const features = useFeatures()
   // Guides are Office documents: hidden with Office off, and from those Office isn't for.
   const guidesOn = features.office && !isGuest && !effectiveIsTeam
+  // So is a task's work document, which the server also keeps from anyone with the Guest role.
+  const workDocsOn = guidesOn && !(functionTags || []).includes('Guest')
   // The task-load popup renders in several places, so it asks for navigation
   // by event instead of a threaded callback.
   useEffect(() => {
@@ -520,6 +522,8 @@ function App() {
   // through it would just bounce them off the access check.
   const [showSessions, setShowSessions] = useState(false)
   const [viewTask, setViewTask] = useState(null)
+  // The document Office should open at: a task's work document, until Office has it.
+  const [officeDocId, setOfficeDocId] = useState(null)
   const [viewPersonTasks, setViewPersonTasks] = useState(null) // display_name
   const [prefillAssignee, setPrefillAssignee] = useState('')
   // Set when a board was opened from someone's task page, so we can offer
@@ -920,6 +924,16 @@ function App() {
     const list = tasksByTab[boardId] || []
     const task = list.find(t => String(t.id) === String(taskId))
     if (task) setEditingTask(task)
+  }
+
+  // A task's work document, in Office. A person's task page covers whatever tab
+  // is open, so it closes too.
+  const openWorkDoc = (docId) => {
+    setViewTask(null)
+    setViewPersonTasks(null)
+    setCameFromPerson('')
+    setOfficeDocId(docId)
+    setActiveTab('office')
   }
 
   // Back out of a special view to wherever it was opened from.
@@ -1519,6 +1533,9 @@ function App() {
           onMove={canDragTask(viewTask) ? (st) => moveTask(viewTask.id, st) : null}
           boards={teamBoards}
           showGuides={guidesOn}
+          showWorkDoc={workDocsOn}
+          viewer={{ name: username, tags: functionTags || [], lead: isLead || signsOff }}
+          onOpenDoc={openWorkDoc}
         />
       )}
       {features.popups && import.meta.env.DEV && showPulse && user?.id && <DailyPulsePopup userId={user.id} onClose={() => setShowPulse(false)} onComplete={() => setShowPulse(false)} />}
@@ -1569,6 +1586,8 @@ function App() {
               project: t.project || '',
               description: t.description,
               assignee: t.assignee,
+              assignees: t.assignees?.length ? t.assignees : [t.assignee].filter(Boolean),
+              sides: t.sides || [],
               dueDate: t.due_date,
               mentor: t.mentor,
               lead: t.lead || '',
@@ -1680,7 +1699,7 @@ function App() {
       ) : activeTab === 'messages' ? (
         <MessagesView />
       ) : activeTab === 'office' ? (
-        <OfficeView boards={teamBoards} />
+        <OfficeView boards={teamBoards} openDocId={officeDocId} onDocOpened={() => setOfficeDocId(null)} />
       ) : activeTab === 'org-chart' ? (
         <OrgChart onViewProfile={(profileId) => { setViewingProfileId(profileId); setActiveTab('profile') }} />
       ) : activeTab === 'suggestions' ? (

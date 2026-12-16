@@ -8,7 +8,7 @@ import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { useToast } from './ToastProvider'
 import NotificationBell from './NotificationBell'
-import { useOffice, useOfficeFile, uploadOfficePhoto, downloadOfficePhoto, shareSummary, ONLY_ME } from '../lib/office'
+import { useOffice, useOfficeFile, uploadOfficePhoto, downloadOfficePhoto, shareSummary, sharedWith, ONLY_ME } from '../lib/office'
 import { cleanDocHtml, docText, safeHref } from '../lib/officeHtml'
 import { guideBoardName } from '../lib/guides'
 
@@ -24,6 +24,10 @@ import { guideBoardName } from '../lib/guides'
 // A document's owner can make it the guide for a board ("Guide for"). Everyone
 // on the team can then read it, from that board and from tasks (Guides.jsx),
 // so it stays out of "Shared with me".
+//
+// A task's work document (task_id) is started and opened from the task
+// (TaskDetailModal.jsx). Everyone on the task can edit it, and its sharing
+// follows the task, so it has no Share button and can't be a guide.
 
 const fmt = (iso) => {
   if (!iso) return ''
@@ -391,7 +395,7 @@ function DocList({ items, office, me, boards, onOpen }) {
                     )}
                     <span className="block text-xs text-gray-600 truncate">{docText(d.html).slice(0, 140) || 'Empty'}</span>
                     <span className="block text-[11px] text-gray-500 mt-0.5 truncate">
-                      {String(d.owner_id) === String(me) ? 'You' : d.owner_name} · edited {fmt(d.updated_at)}{d.updated_by_id && String(d.updated_by_id) !== String(d.owner_id) ? ` by ${d.updated_by}` : ''} · {shareSummary(d.share, office)}{d.share?.edit ? ' (can edit)' : ''}
+                      {String(d.owner_id) === String(me) ? 'You' : d.owner_name} · edited {fmt(d.updated_at)}{d.updated_by_id && String(d.updated_by_id) !== String(d.owner_id) ? ` by ${d.updated_by}` : ''} · {sharedWith(d, office)}{d.share?.edit ? ' (can edit)' : ''}
                     </span>
                   </span>
                 </button>
@@ -408,7 +412,8 @@ const SAVE_DELAY_MS = 1200
 function DocEditor({ item, office, me, boards, onBack }) {
   const { addToast } = useToast()
   const mine = String(item.owner_id) === String(me)
-  const canEdit = mine || item.share?.edit === true
+  // A work document is here only for people on its task, who all edit it.
+  const canEdit = mine || !!item.task_id || item.share?.edit === true
   const editor = useRef(null)
   const [title, setTitle] = useState(item.title || '')
   const [status, setStatus] = useState('saved') // saved | dirty | saving | error | conflict
@@ -558,13 +563,13 @@ function DocEditor({ item, office, me, boards, onBack }) {
           className="flex-1 min-w-[10rem] text-lg font-bold text-gray-800 outline-none bg-transparent rounded px-1 focus:bg-gray-50" />
         <span className="text-[11px] text-gray-500" aria-live="polite">{canEdit ? statusText : 'View only'}</span>
         <button onClick={print} title="Print or save as PDF" aria-label="Print or save as PDF" className="p-1.5 rounded-lg text-gray-600 hover:bg-gray-100"><Printer size={17} /></button>
-        {mine && <button onClick={() => setSharing(true)} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-yellow hover:bg-brand-yellow-dark text-brand-black text-sm font-semibold"><Share2 size={15} /> Share</button>}
+        {mine && !item.task_id && <button onClick={() => setSharing(true)} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-yellow hover:bg-brand-yellow-dark text-brand-black text-sm font-semibold"><Share2 size={15} /> Share</button>}
         {mine && <button onClick={() => setConfirm(true)} title="Delete document" aria-label="Delete document" className="p-1.5 rounded-lg text-gray-500 hover:text-red-600 hover:bg-red-50"><Trash2 size={17} /></button>}
       </div>
       <p className="px-4 pt-1.5 text-[11px] text-gray-500 truncate">
-        {mine ? 'Yours' : `${item.owner_name}'s`} · shared with {shareSummary(item.share, office)}{item.share?.edit ? ', who can edit' : ''} · last edited {fmt(item.updated_at)} by {item.updated_by}
+        {mine ? 'Yours' : `${item.owner_name}'s`} · shared with {sharedWith(item, office)}{item.share?.edit ? ', who can edit' : ''} · last edited {fmt(item.updated_at)} by {item.updated_by}
       </p>
-      {mine && (
+      {mine && !item.task_id && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pt-2">
           <label htmlFor="doc-guide-board" className="text-xs font-semibold text-gray-700">Guide for</label>
           <select id="doc-guide-board" value={item.guide_board || ''} onChange={e => markGuide(e.target.value)} disabled={marking} aria-describedby="doc-guide-note"
@@ -659,15 +664,23 @@ function Empty({ icon: Icon, text }) {
 const FILTERS = [['all', 'All'], ['mine', 'Mine'], ['shared', 'Shared with me']]
 
 // boards: the team's boards, { id, name }, without Main (App.jsx teamBoards).
-export default function OfficeView({ boards = [] }) {
+// openDocId: a document to open straight away (a task's work document), or
+// null; onDocOpened: it has been, so coming back to Office later shows the list.
+export default function OfficeView({ boards = [], openDocId = null, onDocOpened }) {
   const { user, isTeam } = useUser()
   const { isGuest } = usePermissions()
   const me = user?.id ? String(user.id) : ''
   const office = useOffice(isGuest || isTeam ? '' : me)
-  const [section, setSection] = useState(() => { try { return localStorage.getItem('scrum-office-section') || 'photos' } catch { return 'photos' } })
+  const [section, setSection] = useState(() => { if (openDocId) return 'docs'; try { return localStorage.getItem('scrum-office-section') || 'photos' } catch { return 'photos' } })
   const [filter, setFilter] = useState('all')
   const [q, setQ] = useState('')
-  const [openDoc, setOpenDoc] = useState(null)
+  const [openDoc, setOpenDoc] = useState(openDocId)
+  useEffect(() => {
+    if (!openDocId) return
+    setSection('docs')
+    setOpenDoc(openDocId)
+    onDocOpened?.()
+  }, [openDocId]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { try { localStorage.setItem('scrum-office-section', section) } catch { /* private window */ } }, [section])
 
   const shown = useMemo(() => {
@@ -695,6 +708,8 @@ export default function OfficeView({ boards = [] }) {
   }
 
   const doc = openDoc ? office.items.find(i => i.id === openDoc) : null
+  // Asked for, but deleted or no longer shared with this person.
+  const docGone = !!openDoc && !doc && office.loaded && !office.error
   const tab = (id, Icon, label) => (
     <button role="tab" aria-selected={section === id} onClick={() => { setSection(id); setOpenDoc(null) }}
       className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold transition-colors ${section === id ? 'bg-white text-gray-800 shadow-sm' : 'text-gray-600 hover:text-gray-800'}`}>
@@ -737,6 +752,12 @@ export default function OfficeView({ boards = [] }) {
                   className="flex-1 bg-transparent outline-none text-sm text-gray-700 placeholder:text-gray-400" />
               </div>
             </div>
+            {docGone && (
+              <div className="mb-3 flex items-center gap-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-900" role="status">
+                <span className="flex-1">That document is no longer available. It was deleted, or it isn't shared with you any more.</span>
+                <button onClick={() => setOpenDoc(null)} className="font-semibold hover:underline">OK</button>
+              </div>
+            )}
             {office.error && (
               <div className="mb-3 flex items-center gap-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">
                 <span className="flex-1">{office.error}</span>

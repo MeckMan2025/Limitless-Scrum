@@ -7,6 +7,7 @@ import { channelName } from './realtimeChannel'
 import { resizeToBlob, loadImageFile, uploadPhotoBlob, newPhotoName } from './photos'
 import { useMessageGroups } from './messageGroups'
 import { buildGroups } from './messageGroupRules'
+import { taskLabel } from './taskProject'
 
 // The Office tab's photos and documents (server/officeRules.js). The server
 // hands this browser only what is shared with it, for reads and live updates
@@ -43,6 +44,32 @@ export function shareSummary(share, { people, groups }) {
   if (!names.length) return 'Only you'
   if (names.length <= 3) return names.join(', ')
   return `${names.slice(0, 2).join(', ')} +${names.length - 2}`
+}
+
+// The same for an item. A task's work document follows the task's people, not a share.
+export const sharedWith = (item, office) => (item.task_id ? 'Everyone on the task' : shareSummary(item.share, office))
+
+// ---- a task's work document -------------------------------------------------------
+
+// { id, title, updated_at, updated_by }, or null when there is none you can open.
+export async function findTaskDoc(taskId) {
+  const res = await rest(`${OFFICE_TABLE}?task_id=eq.${encodeURIComponent(taskId)}&select=id,title,updated_at,updated_by`)
+  if (!res.ok) throw new Error(await why(res, "The work document couldn't be loaded"))
+  const [row] = await res.json()
+  return row || null
+}
+
+// Start one, named after the task. Rejects with the server's reason, and with
+// .conflict set when the task already has one.
+export async function startTaskDoc(task) {
+  const res = await rest(OFFICE_TABLE, { method: 'POST', body: JSON.stringify([{ kind: 'doc', task_id: task.id, title: taskLabel(task), html: '<p></p>' }]) })
+  if (!res.ok) {
+    const e = new Error(await why(res, "The work document couldn't be started"))
+    e.conflict = res.status === 409
+    throw e
+  }
+  const [row] = await res.json()
+  return row
 }
 
 // ---- photo files ----------------------------------------------------------------
@@ -196,7 +223,10 @@ export function useOffice(me) {
       throw e
     }
     const [row] = await res.json()
-    if (row) put(row)
+    // Nothing matched: it was deleted, or you lost access (taken off the task)
+    // while it was on screen. Saying "saved" here would lose what was typed.
+    if (!row) throw new Error("You no longer have access to this, so your change wasn't saved")
+    put(row)
     return row
   }, [])
 

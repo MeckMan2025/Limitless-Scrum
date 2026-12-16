@@ -226,6 +226,128 @@ test('unmarking a guide leaves it shared; then it can be made private', async ()
   assert.ok(!(await seen('ben', d.id)))
 })
 
+// ---- work documents ----
+
+async function addTask(extra = {}, key = 'boss') {
+  const r = await as(key)('POST', '/tasks', { body: { title: 'Build it', board_id: 'business', status: 'todo', sides: [], assignee: '', assignees: [], ...extra } })
+  assert.equal(r.status, 201, JSON.stringify(r.body))
+  return r.body[0]
+}
+async function setTask(id, patch) {
+  const r = await as('boss')('PATCH', `/tasks?id=eq.${id}`, { body: patch })
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.equal(r.body.length, 1)
+}
+const workDoc = (taskId, extra = {}) => ({ kind: 'doc', title: 'Build it', html: '<p></p>', task_id: taskId, ...extra })
+const startDoc = (key, taskId, extra) => as(key)('POST', T, { body: workDoc(taskId, extra) })
+
+test('a work document: each way of being on the task lets you in, and nobody else', async () => {
+  // Started by Bo, a lead who is on none of these tasks, so only the task decides.
+  const cases = [
+    ['an assignee', { assignee: 'Ben Coder', assignees: ['Ben Coder'] }, ['ben']],
+    ['several assignees', { assignee: 'Ben Coder', assignees: ['Ben Coder', 'Cat Media'] }, ['ben', 'cat']],
+    ['capitals and outer spaces', { assignee: ' ben CODER ' }, ['ben']],
+    ['the task lead', { lead: 'Cat Media' }, ['cat']],
+    ['the mentor', { mentor: 'Cat Media' }, ['cat']],
+    ['who assigned it', { assigned_by: 'Ann Owner' }, ['ann']],
+    ['the Business side', { sides: ['business'] }, ['cat']],
+    ['the Technical side', { sides: ['hardware'] }, ['ann']],
+    ['the Software side, by its board id', { sides: ['programming'] }, ['ben']],
+    ['a side as the assignee', { assignee: '__team_software__' }, ['ben']],
+    ['the Presentation team', { assignee: '__team_presentation__' }, ['pia']],
+    ['Everyone', { assignee: '__everyone__', assignees: ['__everyone__'] }, ['ann', 'ben', 'cat', 'pia']],
+    ['Up for Grabs', { assignee: '__up_for_grabs__', assignees: ['__up_for_grabs__'] }, []],
+    ['a custom board', { sides: ['work-custom'] }, []],
+    ['only filed on a board', { board_id: 'programming' }, []],
+    ['a guest or another team, by name', { assignees: ['Gus Guest', 'Vic Visitor'] }, []],
+  ]
+  await person('pia', 'Presentation Member', 'Pia Pitch')
+  await board('boss', { id: 'work-custom', name: 'Custom' })
+  for (const [what, extra, on] of cases) {
+    const t = await addTask(extra)
+    const d = await make('boss', workDoc(t.id))
+    assert.equal(d.task_id, String(t.id))
+    for (const k of ['ann', 'ben', 'cat', 'pia', 'gus', 'vic']) assert.equal(await seen(k, d.id), on.includes(k), `${what}: ${k}`)
+    assert.ok(await seen('boss', d.id), `${what}: whoever started it`)
+    const found = await as(on[0] || 'boss')('GET', `${T}?task_id=eq.${t.id}&select=id,title`)
+    assert.deepEqual(found.body, [{ id: d.id, title: 'Build it' }], `${what}: found from the task`)
+  }
+})
+
+test('a work document follows the task: added, taken off, claimed', async () => {
+  const t = await addTask({ assignee: 'Ann Owner', assignees: ['Ann Owner'] })
+  const d = await make('ann', workDoc(t.id))
+  assert.ok(!(await seen('ben', d.id)))
+  await setTask(t.id, { assignees: ['Ann Owner', 'Ben Coder'] })
+  assert.ok(await seen('ben', d.id), 'added: straight in')
+  const e = await change('ben', d.id, { title: 'Our notes', html: '<p>Ben</p>', rev: 1 })
+  assert.equal(e.status, 200, JSON.stringify(e.body))
+  assert.equal(e.body[0].html, '<p>Ben</p>')
+  assert.equal(e.body[0].owner_id, P.ann.id)
+  assert.equal((await as('ben')('DELETE', `${T}?id=eq.${d.id}`)).status, 403, 'only who started it deletes it')
+
+  await setTask(t.id, { assignee: 'Cat Media', assignees: ['Cat Media'] })
+  assert.ok(!(await seen('ben', d.id)), 'taken off: straight out')
+  assert.equal((await change('ben', d.id, { html: '<p>late</p>' })).body.length, 0, 'and a save reaches nothing')
+  assert.ok(await seen('cat', d.id))
+  assert.equal((await as('ann')('GET', `${T}?id=eq.${d.id}`)).body[0].html, '<p>Ben</p>', 'who started it keeps it')
+
+  const grabs = await addTask({ assignee: '__up_for_grabs__', assignees: ['__up_for_grabs__'] })
+  const g = await make('boss', workDoc(grabs.id))
+  assert.ok(!(await seen('ben', g.id)))
+  const claim = await as('ben')('PATCH', `/tasks?id=eq.${grabs.id}&assignee=eq.__up_for_grabs__`, { body: { assignee: 'Ben Coder' } })
+  assert.equal(claim.body.length, 1)
+  assert.ok(await seen('ben', g.id), 'the claimer is in')
+  assert.ok(!(await seen('cat', g.id)))
+
+  assert.equal((await as('ann')('DELETE', `${T}?id=eq.${d.id}`)).status, 200)
+  assert.equal((await startDoc('cat', t.id)).status, 201, 'once deleted, another can be started')
+})
+
+test('starting a work document: people on the task or a lead, one per task, live tasks of your own team', async () => {
+  const t = await addTask({ assignee: 'Ann Owner', assignees: ['Ann Owner'] })
+  assert.equal((await startDoc('ben', t.id)).status, 403, 'not on it, not a lead')
+  assert.equal((await startDoc('gus', t.id)).status, 403, 'a guest')
+  assert.equal((await startDoc('vic', t.id)).status, 400, 'another team')
+  assert.equal((await startDoc('ann', 'no-such-task')).status, 400)
+  assert.equal((await startDoc('ann', t.id, { share: { everyone: true } })).status, 400, 'no custom sharing')
+  assert.equal((await startDoc('ann', t.id, { guide_board: 'business' })).status, 400, 'nor a guide')
+  assert.equal((await as('ann')('POST', T, { body: [workDoc(t.id), workDoc(t.id)] })).status, 409, 'nor two at once')
+
+  const d = await make('ann', workDoc(t.id))
+  for (const k of ['ann', 'boss']) {
+    const again = await startDoc(k, t.id)
+    assert.equal(again.status, 409, k)
+    assert.match(again.body.message, /already has a work document/)
+  }
+  assert.ok(!(await seen('boss', d.id)), 'a lead is told, not let in')
+
+  const binned = await addTask({ assignee: 'Ann Owner', assignees: ['Ann Owner'] })
+  await setTask(binned.id, { deleted_at: new Date().toISOString() })
+  assert.equal((await startDoc('ann', binned.id)).status, 400, 'a task in the Trash')
+
+  const theirs = await addTask({ assignee: 'Ann Owner', assignees: ['Ann Owner'] }, 'vic')
+  assert.equal((await startDoc('ann', theirs.id)).status, 400, 'another team\'s task, even with your name on it')
+  const v = await make('vic', workDoc(theirs.id))
+  assert.ok(!(await seen('ann', v.id)))
+})
+
+test('a work document\'s task and sharing can\'t be changed', async () => {
+  const t = await addTask({ assignee: 'Ann Owner', assignees: ['Ann Owner', 'Ben Coder'] })
+  const other = await addTask({ assignee: 'Ann Owner', assignees: ['Ann Owner'] })
+  const d = await make('ann', workDoc(t.id))
+  for (const k of ['ann', 'ben']) {
+    for (const body of [{ task_id: other.id }, { task_id: null }, { share: { everyone: true } }, { share: { people: [P.cat.id] } }, { guide_board: 'business' }]) {
+      assert.equal((await change(k, d.id, body)).status, 400, `${k} ${JSON.stringify(body)}`)
+    }
+  }
+  const plain = await make('ann', doc({}))
+  assert.equal((await change('ann', plain.id, { task_id: t.id })).status, 400, 'nor can an ordinary document be given one')
+  assert.ok(!(await seen('cat', d.id)))
+  assert.ok(!(await seen('ben', plain.id)))
+  assert.equal((await as('ann')('GET', `${T}?id=eq.${d.id}`)).body[0].task_id, String(t.id))
+})
+
 // ---- photo files ----
 
 async function upload(key, path, type = 'image/jpeg') {
