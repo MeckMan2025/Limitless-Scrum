@@ -6,7 +6,14 @@
 //                  owner_id, owner_name, created_at, updated_at, updated_by, updated_by_id, rev,
 //                  share: { everyone, people: [profile ids], groups: [message group ids], edit },
 //                  photo: { path, thumb_path, width, height }, caption      (photos)
-//                  html                                                     (documents) }
+//                  html, guide_board: board id or null                      (documents) }
+//
+// A document with a guide_board is a how-to guide for that board. It holds the
+// board's id, so renaming the board keeps its guides. While it is set the
+// document is always shared with everyone on the team, whatever is sent: only
+// share.edit is still the owner's choice. The board is checked when the value
+// changes, so a guide whose board was deleted stays readable and editable
+// until its owner picks another. Taking it off leaves the sharing as it is.
 //
 // Who sees an item: its owner, always; and, on the owner's team only, everyone
 // (share.everyone), the people it names, and whoever is in one of the groups
@@ -23,7 +30,8 @@
 //   POST    a new item, owned by the caller (stamped from the sign-in) on their
 //           team. A photo names its file in the 'office' bucket, which must be
 //           one the caller uploaded (<their id>/...). No upserts.
-//   PATCH   the owner changes anything they wrote: title, caption, html, share.
+//   PATCH   the owner changes anything they wrote: title, caption, html, share,
+//           guide_board.
 //           A document shared with share.edit lets those it is shared with
 //           change its title and text, nothing else. A PATCH may send the
 //           rev it was based on; if someone saved since, it is refused (409)
@@ -54,6 +62,8 @@ export const MAX_CAPTION = 2000
 const MAX_PEOPLE = 300
 const MAX_GROUPS = 100
 const KINDS = ['photo', 'doc']
+// The home team always has these boards on screen, with or without a row yet (App.jsx DEFAULT_BOARDS).
+const DEFAULT_BOARD_IDS = ['business', 'technical', 'programming']
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 const refuse = (status, message, code) => json(status, {
@@ -122,6 +132,21 @@ function cleanShare(input, kind, circle, owner) {
   return { everyone, people, groups, edit: kind === 'doc' && s.edit === true }
 }
 
+// The board a document is a guide for: one of the caller's team's boards, or
+// null for not a guide. Main is a view of the other boards, so never Main.
+async function cleanGuideBoard(input, scope, db) {
+  if (input == null || input === '') return null
+  const id = String(input)
+  if (id === 'main') throw fail(400, 'Main shows every board\'s guides. Pick one of the other boards')
+  const ours = (scope.team === null && DEFAULT_BOARD_IDS.includes(id))
+    || (await readTable(db, 'boards')).some((b) => String(b.id) === id && keyOf(b.owner_team) === scope.team)
+  if (!ours) throw fail(400, 'A guide needs one of your team\'s boards')
+  return id
+}
+
+// A guide's sharing: everyone, keeping only whether they can edit it.
+const guideShare = (share) => ({ everyone: true, people: [], groups: [], edit: share?.edit === true })
+
 async function cleanPhoto(input, owner, db) {
   const ph = input && typeof input === 'object' ? input : {}
   if (!ownFile(ph.path, owner)) throw fail(400, 'A photo needs a file you uploaded')
@@ -182,15 +207,17 @@ export async function handleOffice(method, table, query, body, req, claims) {
       for (const input of incoming) {
         const kind = input?.kind
         if (!KINDS.includes(kind)) throw fail(400, "An Office item is a 'photo' or a 'doc'")
+        if ('guide_board' in input && kind !== 'doc') throw fail(400, 'Only a document can be a guide')
+        const guide = await cleanGuideBoard(input.guide_board, scope, db)
         const row = {
           id: randomUUID(), kind, team_number: scope.team ?? HOME_TEAM_NUMBER,
           title: text(input.title, MAX_TITLE) || (kind === 'doc' ? 'Untitled document' : ''),
           owner_id: scope.id, owner_name: scope.name || claims.email || 'Someone',
           created_at: now, updated_at: now, updated_by: scope.name || claims.email || 'Someone', updated_by_id: scope.id, rev: 1,
-          share: cleanShare(input.share, kind, circle, scope.id),
+          share: guide ? guideShare(input.share) : cleanShare(input.share, kind, circle, scope.id),
         }
         if (kind === 'photo') Object.assign(row, { photo: await cleanPhoto(input.photo, scope.id, db), caption: String(input.caption ?? '').trim().slice(0, MAX_CAPTION) })
-        else row.html = cleanHtml(input.html)
+        else Object.assign(row, { html: cleanHtml(input.html), guide_board: guide })
         await putRow(db, table, row)
         changes.push({ table, type: 'INSERT', record: row, only: audienceOf(row, circle) })
         rows.push(row)
@@ -229,7 +256,13 @@ export async function handleOffice(method, table, query, body, req, claims) {
         if ('title' in input) u.title = text(input.title, MAX_TITLE) || (r.kind === 'doc' ? 'Untitled document' : '')
         if ('caption' in input && r.kind === 'photo') u.caption = String(input.caption ?? '').trim().slice(0, MAX_CAPTION)
         if ('html' in input && r.kind === 'doc') u.html = cleanHtml(input.html)
-        if ('share' in input) u.share = cleanShare(input.share, r.kind, circle, String(r.owner_id))
+        if ('guide_board' in input) {
+          if (r.kind !== 'doc') throw fail(400, 'Only a document can be a guide')
+          // Only a new value is checked: the board of an old one may be gone.
+          if (String(input.guide_board ?? '') !== String(r.guide_board ?? '')) u.guide_board = await cleanGuideBoard(input.guide_board, scope, db)
+        }
+        if (u.guide_board) u.share = guideShare('share' in input ? input.share : r.share)
+        else if ('share' in input) u.share = cleanShare(input.share, r.kind, circle, String(r.owner_id))
         Object.assign(u, { updated_at: now, updated_by: scope.name || claims.email || 'Someone', updated_by_id: scope.id, rev: Number(r.rev || 1) + 1 })
         await putRow(db, table, u)
         const before = audienceOf(r, circle)

@@ -55,6 +55,7 @@ function previewRows(r) {
     add('Task lead', d.lead)
     add('Priority', d.priority)
     add('Due', d.dueDate || d.due_date)
+    add('Guides', d.guides?.length ? `${d.guides.length} attached` : '')
     add('Details', d.description)
   } else if (r.type === 'board') {
     add('Board name', d.name || d.title)

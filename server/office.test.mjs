@@ -132,6 +132,100 @@ test('guests write nothing; nobody upserts', async () => {
   assert.equal((await as('ann')('POST', T, { body: { ...doc({}), id: d.id }, headers: { Prefer: 'return=representation,resolution=merge-duplicates' } })).status, 403)
 })
 
+// ---- guides ----
+
+const EVERYONE = { everyone: true, people: [], groups: [], edit: false }
+const change = (key, id, body) => as(key)('PATCH', `${T}?id=eq.${id}`, { body })
+async function board(key, row) {
+  const r = await as(key)('POST', '/boards', { body: { permanent: false, ...row } })
+  assert.equal(r.status, 201, JSON.stringify(r.body))
+}
+
+test('a guide: the whole team reads it, but not guests or another team', async () => {
+  const d = await make('ann', doc({}))
+  assert.equal(d.guide_board, null)
+  assert.ok(!(await seen('ben', d.id)))
+  const r = await change('ann', d.id, { guide_board: 'programming' })
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.equal(r.body[0].guide_board, 'programming')
+  assert.deepEqual(r.body[0].share, EVERYONE)
+  for (const k of ['ben', 'cat', 'boss']) assert.ok(await seen(k, d.id), `${k} sees it`)
+  for (const k of ['gus', 'vic']) assert.ok(!(await seen(k, d.id)), `${k} must not see it`)
+
+  // The list the app asks for: guides only, without their text.
+  const plain = await make('ann', doc({ everyone: true }))
+  const list = await as('ben')('GET', `${T}?kind=eq.doc&guide_board=not.is.null&select=id,title,guide_board`)
+  assert.ok(ids(list).includes(d.id))
+  assert.ok(!ids(list).includes(plain.id), 'a normal document is not a guide')
+  assert.ok(list.body.every((x) => !('html' in x)))
+
+  const made = await make('ann', doc({ people: [P.ben.id], edit: true }, { guide_board: 'business' }))
+  assert.deepEqual(made.share, { ...EVERYONE, edit: true }, 'made as a guide: everyone too')
+})
+
+test('a guide\'s sharing can\'t be narrowed, only whether they can edit it', async () => {
+  const d = await make('ann', doc({}, { guide_board: 'business' }))
+  for (const share of [{}, { people: [P.ben.id] }, { everyone: false, groups: ['role:Programming'] }]) {
+    const r = await change('ann', d.id, { share })
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    assert.deepEqual(r.body[0].share, EVERYONE)
+  }
+  assert.deepEqual((await change('ann', d.id, { share: { edit: true } })).body[0].share, { ...EVERYONE, edit: true })
+  const edited = await change('ben', d.id, { html: '<p>Better steps</p>' })
+  assert.equal(edited.status, 200, 'and then they can')
+  assert.deepEqual(edited.body[0].share, { ...EVERYONE, edit: true })
+})
+
+test('only the owner marks or unmarks a guide', async () => {
+  const view = await make('ann', doc({ everyone: true }))
+  assert.equal((await change('ben', view.id, { guide_board: 'business' })).status, 403)
+  const d = await make('ann', doc({ everyone: true, edit: true }))
+  assert.equal((await change('ben', d.id, { guide_board: 'business' })).status, 403, 'nor someone who can edit it')
+  assert.equal((await change('ann', d.id, { guide_board: 'business' })).status, 200)
+  assert.equal((await change('ben', d.id, { guide_board: null })).status, 403)
+  assert.equal((await change('boss', d.id, { guide_board: '' })).status, 403, 'nor an Admin')
+})
+
+test('a guide needs one of the team\'s own boards', async () => {
+  await board('vic', { id: 'guide-theirs', name: 'Theirs', owner_team: '1234' })
+  const d = await make('ann', doc({}))
+  for (const id of ['main', 'made-up', 'guide-theirs', { id: 'business' }]) {
+    const r = await change('ann', d.id, { guide_board: id })
+    assert.equal(r.status, 400, JSON.stringify(id))
+    assert.match(r.body.message, /board/)
+    assert.equal((await as('ann')('POST', T, { body: doc({}, { guide_board: id }) })).status, 400, JSON.stringify(id))
+  }
+  assert.ok(!(await seen('ben', d.id)), 'a refused change shares nothing')
+
+  const theirs = await make('vic', doc({}, { guide_board: 'guide-theirs' }))
+  assert.equal(theirs.guide_board, 'guide-theirs', 'their own team can')
+  assert.equal((await change('vic', theirs.id, { guide_board: 'business' })).status, 400, 'our three boards are ours')
+})
+
+test('a renamed board keeps its guides; a deleted one leaves them readable', async () => {
+  await board('boss', { id: 'guide-crew', name: 'Crew' })
+  const d = await make('ann', doc({}, { guide_board: 'guide-crew' }))
+  assert.equal((await as('boss')('PATCH', '/boards?id=eq.guide-crew', { body: { name: 'Pit crew' } })).status, 200)
+  assert.equal((await as('ben')('GET', `${T}?id=eq.${d.id}`)).body[0].guide_board, 'guide-crew')
+
+  assert.ok((await as('boss')('DELETE', '/boards?id=eq.guide-crew')).status < 300)
+  assert.ok(await seen('ben', d.id))
+  const same = await change('ann', d.id, { title: 'Still here', guide_board: 'guide-crew' })
+  assert.equal(same.status, 200, 'sending the same board again changes nothing')
+  assert.equal((await change('ann', d.id, { guide_board: 'technical' })).body[0].guide_board, 'technical', 'its owner picks another')
+})
+
+test('unmarking a guide leaves it shared; then it can be made private', async () => {
+  const d = await make('ann', doc({}, { guide_board: 'business' }))
+  const off = await change('ann', d.id, { guide_board: '' })
+  assert.equal(off.status, 200, JSON.stringify(off.body))
+  assert.equal(off.body[0].guide_board, null)
+  assert.deepEqual(off.body[0].share, EVERYONE)
+  assert.ok(await seen('ben', d.id))
+  assert.equal((await change('ann', d.id, { share: {} })).body[0].share.everyone, false)
+  assert.ok(!(await seen('ben', d.id)))
+})
+
 // ---- photo files ----
 
 async function upload(key, path, type = 'image/jpeg') {
@@ -168,6 +262,9 @@ test('photos: files only under your own id, read only by those it is shared with
   assert.equal(await read('ben', `${P.ann.id}/thumb.jpg`), 200, 'and its thumbnail')
   assert.equal(await read('cat', path), 404)
   assert.equal(await read('vic', path), 404)
+
+  assert.equal((await change('ann', p.id, { guide_board: 'business' })).status, 400, 'a photo is never a guide')
+  assert.equal((await as('ann')('POST', T, { body: { kind: 'photo', photo: { path }, share: {}, guide_board: 'business' } })).status, 400)
 
   assert.equal((await as('ben')('PATCH', `${T}?id=eq.${p.id}`, { body: { caption: 'x' } })).status, 403, 'only the owner edits a photo')
   assert.equal((await as('ann')('DELETE', `${T}?id=eq.${p.id}`)).status, 200)

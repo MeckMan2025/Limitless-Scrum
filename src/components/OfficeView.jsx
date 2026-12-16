@@ -10,6 +10,7 @@ import { useToast } from './ToastProvider'
 import NotificationBell from './NotificationBell'
 import { useOffice, useOfficeFile, uploadOfficePhoto, downloadOfficePhoto, shareSummary, ONLY_ME } from '../lib/office'
 import { cleanDocHtml, docText, safeHref } from '../lib/officeHtml'
+import { guideBoardName } from '../lib/guides'
 
 // The Office tab: the team's shared photos and documents.
 //
@@ -19,6 +20,10 @@ import { cleanDocHtml, docText, safeHref } from '../lib/officeHtml'
 // server sees to that (server/officeRules.js). A document can also let them
 // edit it, like a shared Google Doc: everyone's saves arrive live, and a save
 // made on an old copy is refused rather than overwriting someone's work.
+//
+// A document's owner can make it the guide for a board ("Guide for"). Everyone
+// on the team can then read it, from that board and from tasks (Guides.jsx),
+// so it stays out of "Shared with me".
 
 const fmt = (iso) => {
   if (!iso) return ''
@@ -59,6 +64,15 @@ function Modal({ title, onClose, children, wide }) {
 }
 
 // ---- sharing --------------------------------------------------------------------
+
+function CanEditBox({ value, onChange }) {
+  return (
+    <label className="flex items-center gap-2 text-sm text-gray-700">
+      <input type="checkbox" checked={!!value.edit} onChange={e => onChange({ ...value, edit: e.target.checked })} className="w-4 h-4 accent-brand-blue-dark" />
+      They can edit it too (only you can change who it's shared with)
+    </label>
+  )
+}
 
 // Who it goes to: Only me, Everyone on the team, or certain people and groups.
 function SharePicker({ value, onChange, people, groups, me, kind }) {
@@ -129,12 +143,7 @@ function SharePicker({ value, onChange, people, groups, me, kind }) {
           <p className="px-3 py-2 text-[11px] text-gray-600 border-t border-gray-100">A group is whoever is in it now, so people who join it later see this too.</p>
         </div>
       )}
-      {kind === 'doc' && mode !== 'me' && (
-        <label className="flex items-center gap-2 text-sm text-gray-700">
-          <input type="checkbox" checked={!!value.edit} onChange={e => onChange({ ...value, edit: e.target.checked })} className="w-4 h-4 accent-brand-blue-dark" />
-          They can edit it too (only you can change who it's shared with)
-        </label>
-      )}
+      {kind === 'doc' && mode !== 'me' && <CanEditBox value={value} onChange={onChange} />}
     </div>
   )
 }
@@ -157,7 +166,14 @@ function ShareDialog({ item, office, me, onClose }) {
   return (
     <Modal title={`Share "${item.title || (item.kind === 'photo' ? 'Photo' : 'Document')}"`} onClose={onClose}>
       <div className="p-4 overflow-y-auto">
-        <SharePicker value={value} onChange={setValue} people={office.people} groups={office.groups} me={me} kind={item.kind} />
+        {item.guide_board ? (
+          <div className="space-y-3">
+            <p className="flex items-center gap-2 text-sm font-semibold text-gray-800"><Globe size={16} className="text-brand-blue-ink shrink-0" /> Guides are shared with everyone</p>
+            <CanEditBox value={value} onChange={setValue} />
+          </div>
+        ) : (
+          <SharePicker value={value} onChange={setValue} people={office.people} groups={office.groups} me={me} kind={item.kind} />
+        )}
       </div>
       <div className="flex justify-end gap-2 px-4 py-3 border-t border-gray-100">
         <button onClick={onClose} className="px-4 py-2 rounded-lg text-sm font-semibold text-gray-700 hover:bg-gray-100">Cancel</button>
@@ -341,7 +357,7 @@ function Photos({ items, office, me }) {
 
 // ---- documents ------------------------------------------------------------------
 
-function DocList({ items, office, me, onOpen }) {
+function DocList({ items, office, me, boards, onOpen }) {
   const { addToast } = useToast()
   const [making, setMaking] = useState(false)
   const create = async () => {
@@ -368,6 +384,11 @@ function DocList({ items, office, me, onOpen }) {
                   <FileText size={20} className="text-brand-blue-ink mt-0.5 shrink-0" />
                   <span className="flex-1 min-w-0">
                     <span className="block text-sm font-semibold text-gray-800 truncate">{d.title || 'Untitled document'}</span>
+                    {d.guide_board && (
+                      <span className="inline-block max-w-full truncate my-0.5 px-2 py-0.5 rounded-full bg-brand-blue/25 text-[11px] font-semibold text-brand-blue-ink">
+                        Guide: {guideBoardName(boards, d.guide_board)}
+                      </span>
+                    )}
                     <span className="block text-xs text-gray-600 truncate">{docText(d.html).slice(0, 140) || 'Empty'}</span>
                     <span className="block text-[11px] text-gray-500 mt-0.5 truncate">
                       {String(d.owner_id) === String(me) ? 'You' : d.owner_name} · edited {fmt(d.updated_at)}{d.updated_by_id && String(d.updated_by_id) !== String(d.owner_id) ? ` by ${d.updated_by}` : ''} · {shareSummary(d.share, office)}{d.share?.edit ? ' (can edit)' : ''}
@@ -384,7 +405,7 @@ function DocList({ items, office, me, onOpen }) {
 
 const SAVE_DELAY_MS = 1200
 
-function DocEditor({ item, office, me, onBack }) {
+function DocEditor({ item, office, me, boards, onBack }) {
   const { addToast } = useToast()
   const mine = String(item.owner_id) === String(me)
   const canEdit = mine || item.share?.edit === true
@@ -473,6 +494,36 @@ function DocEditor({ item, office, me, onBack }) {
   }
   const keepMine = () => { const rev = incoming?.rev; setIncoming(null); save(rev) }
 
+  // "Guide for": the board this is the guide for, or '' for not a guide. It is
+  // a save like any other, so it waits for the text's and counts as this
+  // screen's own: otherwise it would look like someone else's newer version.
+  const [marking, setMarking] = useState(false)
+  const markGuide = async (board) => {
+    setMarking(true)
+    try {
+      while (saving.current) await new Promise(r => setTimeout(r, 100))
+      if (dirty.current && !incomingRef.current) await save()
+      if (dirty.current || incomingRef.current) {
+        addToast('Your latest changes need saving first. Then pick the board again.', 'error')
+        return
+      }
+      saving.current = true
+      const row = await office.change(item.id, { guide_board: board || null, rev: base.current })
+      base.current = row?.rev || base.current + 1
+      addToast(board ? `Now a guide for ${guideBoardName(boards, board)}, shared with everyone on the team`
+        : "No longer a guide. It's still shared with everyone; press Share to change that.", 'success')
+    } catch (e) {
+      saving.current = false
+      if (e.conflict) await office.fetchOne(item.id).catch(() => {})
+      addToast(e.conflict ? 'Someone just saved this document. Pick the board again.' : e.message, 'error')
+    } finally {
+      saving.current = false
+      setMarking(false)
+    }
+  }
+  // Typed while the board was being saved: save it now.
+  useEffect(() => { if (!marking && dirty.current) touched() }, [marking]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const cmd = (name, value) => {
     if (!canEdit) return
     editor.current?.focus()
@@ -513,6 +564,21 @@ function DocEditor({ item, office, me, onBack }) {
       <p className="px-4 pt-1.5 text-[11px] text-gray-500 truncate">
         {mine ? 'Yours' : `${item.owner_name}'s`} · shared with {shareSummary(item.share, office)}{item.share?.edit ? ', who can edit' : ''} · last edited {fmt(item.updated_at)} by {item.updated_by}
       </p>
+      {mine && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pt-2">
+          <label htmlFor="doc-guide-board" className="text-xs font-semibold text-gray-700">Guide for</label>
+          <select id="doc-guide-board" value={item.guide_board || ''} onChange={e => markGuide(e.target.value)} disabled={marking} aria-describedby="doc-guide-note"
+            className="max-w-full px-2 py-1 rounded-lg border border-gray-200 text-sm disabled:opacity-50">
+            <option value="">Not a guide</option>
+            {boards.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+            {item.guide_board && !boards.some(b => b.id === item.guide_board) && <option value={item.guide_board}>Deleted board</option>}
+          </select>
+          <span id="doc-guide-note" className="text-[11px] text-gray-600">
+            {item.guide_board ? `Everyone on the team can read${item.share?.edit ? ' and edit' : ''} this.`
+              : `Picking a board shares this with everyone on the team straight away${item.share?.edit ? ', and they can edit it' : ''}.`}
+          </span>
+        </div>
+      )}
       {confirm && (
         <div className="mx-3 mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-red-50 px-3 py-2" role="alertdialog">
           <p className="flex-1 text-sm text-red-800">Delete this document for everyone it's shared with?</p>
@@ -592,7 +658,8 @@ function Empty({ icon: Icon, text }) {
 
 const FILTERS = [['all', 'All'], ['mine', 'Mine'], ['shared', 'Shared with me']]
 
-export default function OfficeView() {
+// boards: the team's boards, { id, name }, without Main (App.jsx teamBoards).
+export default function OfficeView({ boards = [] }) {
   const { user, isTeam } = useUser()
   const { isGuest } = usePermissions()
   const me = user?.id ? String(user.id) : ''
@@ -606,7 +673,12 @@ export default function OfficeView() {
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase()
     return office.items.filter(it => it.kind === (section === 'photos' ? 'photo' : 'doc'))
-      .filter(it => filter === 'all' || (filter === 'mine') === (String(it.owner_id) === me))
+      .filter(it => {
+        if (filter === 'all') return true
+        const mine = String(it.owner_id) === me
+        // Guides go to everyone, so they'd bury what was shared with you personally.
+        return filter === 'mine' ? mine : !mine && !it.guide_board
+      })
       .filter(it => !s || [it.title, it.caption, it.owner_name, it.kind === 'doc' ? docText(it.html) : ''].some(t => String(t || '').toLowerCase().includes(s)))
   }, [office.items, section, filter, q, me])
 
@@ -643,7 +715,7 @@ export default function OfficeView() {
       </header>
       <div className="p-3 sm:p-5 max-w-6xl w-full mx-auto">
         {doc ? (
-          <DocEditor key={doc.id} item={doc} office={office} me={me} onBack={() => setOpenDoc(null)} />
+          <DocEditor key={doc.id} item={doc} office={office} me={me} boards={boards} onBack={() => setOpenDoc(null)} />
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2 mb-3">
@@ -673,7 +745,7 @@ export default function OfficeView() {
             )}
             {!office.loaded ? <p className="py-16 text-center text-sm text-gray-600">Loading…</p>
               : section === 'photos' ? <Photos items={shown} office={office} me={me} />
-                : <DocList items={shown} office={office} me={me} onOpen={setOpenDoc} />}
+                : <DocList items={shown} office={office} me={me} boards={boards} onOpen={setOpenDoc} />}
           </>
         )}
       </div>

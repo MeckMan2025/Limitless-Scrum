@@ -4,6 +4,7 @@ import { useState, useRef } from 'react'
 import { X, ArrowLeft, Search } from 'lucide-react'
 import ProjectPicker from './ProjectPicker'
 import { cleanProject, taskLabel } from '../lib/taskProject'
+import { GuidePicker } from './Guides'
 
 // These two answer "who's on it" by themselves, so picking one clears the names.
 const SPECIALS = [
@@ -18,7 +19,9 @@ const SKILL_OPTIONS = [
 ]
 
 
-function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToPerson, onBackToPerson, projects = [], boards }) {
+// showGuides: Office is on and this person can use it. Without it a task keeps
+// the guides it has. currentBoard: where a new task lands with no side picked.
+function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToPerson, onBackToPerson, projects = [], boards, showGuides, currentBoard }) {
   // The sides to pick from: this team's boards, by their current names
   // (taskTeams.js). Without a board list (no-account previews), the three first ones.
   const sideOptions = boards ? boardSides(boards) : SIDES
@@ -44,6 +47,8 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
     // assignees. They need not be one of the assignees.
     lead: task?.lead || '',
     skills: task?.skills || [],
+    // Office documents that explain the task, by id (lib/guides.js).
+    guides: task?.guides || [],
     priority: task?.priority || 'medium',
   })
   // What's typed in "Find a teammate". Not in formData, so it is never saved
@@ -150,6 +155,15 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
       skills: prev.skills.includes(skill)
         ? prev.skills.filter(s => s !== skill)
         : [...prev.skills, skill],
+    }))
+  }
+
+  const toggleGuide = (id) => {
+    setFormData(prev => ({
+      ...prev,
+      guides: prev.guides.includes(id)
+        ? prev.guides.filter(g => g !== id)
+        : [...prev.guides, id],
     }))
   }
 
@@ -474,6 +488,20 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
               ))}
             </div>
           </div>
+
+          {showGuides && (
+            <div role="group" aria-labelledby="task-guides">
+              <p id="task-guides" className="block text-sm font-medium text-gray-700 mb-1">
+                Guides <span className="text-xs font-normal text-gray-600">(optional — how it's done, from Office)</span>
+              </p>
+              <GuidePicker
+                value={formData.guides}
+                onToggle={toggleGuide}
+                boards={boards || []}
+                taskBoards={formData.sides.length ? boardsForSides(formData.sides, boards) : [task?.boardId || task?.board_id || currentBoard]}
+              />
+            </div>
+          )}
 
           <div className="flex gap-2 pt-4">
             <button

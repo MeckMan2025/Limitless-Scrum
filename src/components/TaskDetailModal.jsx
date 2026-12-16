@@ -3,6 +3,7 @@ import { assigneeLabel } from '../lib/taskTeams'
 import { X, Calendar, User, Pencil, Zap, LifeBuoy, UserPlus, Star } from 'lucide-react'
 import { signoffSummary } from '../lib/taskSignoff'
 import { taskLabel } from '../lib/taskProject'
+import { TaskGuides } from './Guides'
 
 // Read-only task details — anyone can open a task and read everything; the
 // Edit button appears only for people who can actually edit.
@@ -16,7 +17,8 @@ const PRIORITY_CHIP = {
 }
 const STATUS_LABEL = { todo: 'To Do', 25: '25%', 50: '50%', 75: '75%', 'in-progress': 'In Progress', done: 'Done', completed: 'Done' }
 
-export default function TaskDetailModal({ task, onClose, onEdit, onMove }) {
+// showGuides: Office is on and this person can use it.
+export default function TaskDetailModal({ task, onClose, onEdit, onMove, boards = [], showGuides }) {
   if (!task) return null
   const assignee = assigneeLabel(task.assignee)
 
@@ -79,6 +81,8 @@ export default function TaskDetailModal({ task, onClose, onEdit, onMove }) {
                 ? <p className="text-sm text-gray-700 whitespace-pre-wrap">{task.description}</p>
                 : <p className="text-sm italic text-gray-500">No description</p>}
             </div>
+
+            {showGuides && (task.guides || []).length > 0 && <TaskGuides ids={task.guides} boards={boards} />}
 
             {(task.skills || []).length > 0 && (
               <div>

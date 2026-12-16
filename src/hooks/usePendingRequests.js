@@ -80,6 +80,7 @@ export function usePendingRequests({ type, boardId } = {}) {
           due_date: d.dueDate || '',
           status: d.status || 'todo',
           skills: d.skills || [],
+          guides: d.guides || [],
           created_at: todayKey(),
         }
         await fetch(`${supabaseUrl}/rest/v1/tasks`, {

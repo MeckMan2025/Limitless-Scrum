@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: '1.9.3',
+    date: '2026-12-16',
+    items: [
+      "📘 Office documents can now be guides. Open your document, pick a board under \"Guide for\", and everyone on the team can read it from the new Guides button on that board. You can also attach guides to a task, so whoever is on it can see how it's done. Guides don't fill up Shared with me.",
+    ],
+  },
+  {
     version: '1.9.2',
     date: '2026-12-15',
     items: [
