@@ -34,6 +34,44 @@ async function restDeleteSubscription(userId, endpoint) {
   }
 }
 
+// The public key this site's server signs its alerts with (server/push.js).
+// Asked for rather than built in: the preview and the live site have their own.
+async function fetchPushKey() {
+  const res = await fetch(`${supabaseUrl}/push-key`)
+  const key = res.ok ? (await res.json().catch(() => null))?.key : null
+  if (typeof key !== 'string' || !key) throw new Error('no push key from the server')
+  return key
+}
+
+// Whose this device's subscription is. A browser has one push subscription,
+// whoever is signed in: on a shared computer (the kiosk laptop) it must stay
+// the person's who turned alerts on, and never pass to the next person to sign
+// in, who never asked for them (1.9.0).
+const OWNER_KEY = 'scrum-push-owner'
+const ownerOf = () => { try { return localStorage.getItem(OWNER_KEY) } catch { return null } }
+const setOwner = (id) => { try { if (id) localStorage.setItem(OWNER_KEY, String(id)); else localStorage.removeItem(OWNER_KEY) } catch { /* private window */ } }
+
+// On signing out: this device stops getting that person's alerts. Never takes
+// more than a couple of seconds, and never fails the sign-out.
+export async function dropPushOnSignOut(userId) {
+  try {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return
+    await Promise.race([
+      (async () => {
+        const reg = await navigator.serviceWorker.getRegistration()
+        const sub = await reg?.pushManager?.getSubscription()
+        if (!sub) return
+        const endpoint = sub.endpoint
+        await sub.unsubscribe().catch(() => {})
+        if (userId) await restDeleteSubscription(userId, endpoint).catch(() => {})
+      })(),
+      new Promise((resolve) => setTimeout(resolve, 2000)),
+    ])
+  } catch { /* signing out goes ahead */ } finally {
+    setOwner(null)
+  }
+}
+
 function urlBase64ToUint8Array(base64String) {
   const cleaned = base64String.trim().replace(/\s/g, '')
   const padding = '='.repeat((4 - (cleaned.length % 4)) % 4)
@@ -64,10 +102,8 @@ export function usePushNotifications() {
     if (!isSupported) return
     setPermission(Notification.permission)
 
-    const VAPID_PUBLIC_KEY = 'BBLs33t6ED59L7rMEJqQ_NgAkEBmo6V8n7K7PPguDD4WvVSI1Zj2HFhLgK1mybMHzZtB6gkaSRGaergqRX-r0Zw'
-
     // Convert a subscription's applicationServerKey (ArrayBuffer) to base64url
-    // so we can compare it against the current VAPID public key string.
+    // so we can compare it against the server's current public key.
     const subKeyToBase64Url = (sub) => {
       try {
         const buf = sub.options?.applicationServerKey
@@ -81,12 +117,21 @@ export function usePushNotifications() {
 
     navigator.serviceWorker.ready.then(async (reg) => {
       let sub = await reg.pushManager.getSubscription()
+      // Someone else's (or nobody's on record, from before 1.9.0 or a sign-out
+      // that couldn't finish): not this person's alerts to adopt. They turn
+      // alerts on themselves in Settings if they want them here.
+      const mine = !!user && ownerOf() === String(user.id)
+      if (!mine) { setIsSubscribed(false); return }
+
+      // Offline, or an older server: leave everything as it is.
+      let publicKey
+      try { publicKey = await fetchPushKey() } catch { setIsSubscribed(!!sub); return }
 
       // If the existing subscription was made with a stale VAPID key, nuke it
       // so we can re-subscribe with the current one.
       if (sub) {
         const subKey = subKeyToBase64Url(sub)
-        if (subKey && subKey !== VAPID_PUBLIC_KEY) {
+        if (subKey && subKey !== publicKey) {
           console.warn('[Push] VAPID key mismatch — unsubscribing and re-subscribing')
           const oldEndpoint = sub.endpoint
           try { await sub.unsubscribe() } catch {}
@@ -101,7 +146,7 @@ export function usePushNotifications() {
         try {
           sub = await reg.pushManager.subscribe({
             userVisibleOnly: true,
-            applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
+            applicationServerKey: urlBase64ToUint8Array(publicKey),
           })
           console.log('[Push] auto-resubscribed')
         } catch (err) {
@@ -136,16 +181,24 @@ export function usePushNotifications() {
 
       const reg = await navigator.serviceWorker.ready
       console.log('[Push] Service worker ready')
-      const vapidPublicKey = 'BBLs33t6ED59L7rMEJqQ_NgAkEBmo6V8n7K7PPguDD4WvVSI1Zj2HFhLgK1mybMHzZtB6gkaSRGaergqRX-r0Zw'
+      const publicKey = await fetchPushKey()
+
+      // One made with another key would block this one: let it go first.
+      const old = await reg.pushManager.getSubscription()
+      if (old) {
+        await old.unsubscribe().catch(() => {})
+        await restDeleteSubscription(user.id, old.endpoint).catch(() => {})
+      }
 
       const sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
       })
       console.log('[Push] Browser subscription created')
 
       const subJson = sub.toJSON()
       try {
+        setOwner(user.id)
         await restUpsertSubscription({
           user_id: user.id,
           endpoint: subJson.endpoint,
@@ -177,6 +230,7 @@ export function usePushNotifications() {
         await sub.unsubscribe()
         await restDeleteSubscription(user.id, endpoint).catch((err) => console.warn('DB delete failed:', err))
       }
+      setOwner(null)
       setIsSubscribed(false)
       return true
     } catch (err) {

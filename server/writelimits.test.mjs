@@ -100,6 +100,9 @@ test('which requests are recorded', () => {
   assert.equal(audited('functions', 'POST', 'admin-delete-user', {}), true)
   assert.equal(audited('functions', 'POST', 'suggestion-plan', { action: 'approve' }), true)
   assert.equal(audited('functions', 'POST', 'suggestion-plan', { action: 'me' }), false)
+  assert.equal(audited('functions', 'POST', 'typing', { to: 'u-2' }), false, 'typing in Messages stores nothing')
+  assert.equal(audited('functions', 'POST', 'notify', {}), true)
+  assert.equal(audited('rest', 'POST', 'typing', {}), true, 'only the function of that name')
 })
 
 test('--since: 2d, 12h, 30m or a date', () => {

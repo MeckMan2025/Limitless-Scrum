@@ -6,9 +6,11 @@ import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { channelName } from '../lib/realtimeChannel'
 import { notify } from '../lib/notify'
+import { useToast } from '../components/ToastProvider'
 
 export function usePendingRequests({ type, boardId } = {}) {
   const { username, user } = useUser()
+  const { addToast } = useToast()
   const [requests, setRequests] = useState([])
 
   useEffect(() => {
@@ -78,6 +80,7 @@ export function usePendingRequests({ type, boardId } = {}) {
           due_date: d.dueDate || '',
           status: d.status || 'todo',
           skills: d.skills || [],
+          guides: d.guides || [],
           created_at: todayKey(),
         }
         await fetch(`${supabaseUrl}/rest/v1/tasks`, {
@@ -93,9 +96,16 @@ export function usePendingRequests({ type, boardId } = {}) {
           added_by: request.requested_by,
           event_type: d.event_type || 'other',
         }
-        await fetch(`${supabaseUrl}/rest/v1/calendar_events`, {
+        const res = await fetch(`${supabaseUrl}/rest/v1/calendar_events`, {
           method: 'POST', headers, body: JSON.stringify(event),
         })
+        // Refused (an Admin took adding events off this lead's positions, say):
+        // the event isn't there, so the request stays pending for someone who can.
+        if (!res.ok) {
+          const why = await res.json().then(b => b?.message, () => null)
+          addToast(`Not approved: ${why || `the server said ${res.status}`}. The request is still pending.`, 'error', 8000)
+          return
+        }
       } else if (request.type === 'board') {
         const board = {
           id: String(Date.now()),
@@ -127,10 +137,17 @@ export function usePendingRequests({ type, boardId } = {}) {
             const currentTags = profiles[0]?.function_tags || []
             const newRole = request.data?.role
             if (newRole && !currentTags.includes(newRole)) {
-              await fetch(`${supabaseUrl}/rest/v1/profiles?id=eq.${targetUserId}`, {
+              const res = await fetch(`${supabaseUrl}/rest/v1/profiles?id=eq.${targetUserId}`, {
                 method: 'PATCH', headers,
                 body: JSON.stringify({ function_tags: [...currentTags, newRole] }),
               })
+              // Refused (a protected position, say): they didn't get the role,
+              // so the request stays pending for someone who can give it.
+              if (!res.ok) {
+                const why = await res.json().then(b => b?.message, () => null)
+                addToast(`Not approved: ${why || `the server said ${res.status}`}. The request is still pending.`, 'error', 8000)
+                return
+              }
             }
           }
         }
@@ -155,7 +172,7 @@ export function usePendingRequests({ type, boardId } = {}) {
     } catch (err) {
       console.error('Error approving request:', err)
     }
-  }, [username])
+  }, [username, addToast])
 
   const handleDeny = useCallback(async (request, reason = '') => {
     const supabaseUrl = import.meta.env.VITE_SUPABASE_URL

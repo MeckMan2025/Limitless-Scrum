@@ -21,6 +21,8 @@ export default function BadgeScanInput({ onScanned, sticky = false, large = fals
   const [recent, setRecent] = useState([])
   const inputRef = useRef(null)
   const clearTimer = useRef(null)
+  const queue = useRef([])
+  const saving = useRef(false)
 
   const focus = () => inputRef.current?.focus({ preventScroll: true })
 
@@ -35,13 +37,8 @@ export default function BadgeScanInput({ onScanned, sticky = false, large = fals
 
   useEffect(() => () => clearTimeout(clearTimer.current), [])
 
-  const submit = async () => {
-    const badge = value.trim()
-    setValue('')
-    if (!badge || busy) return
-    setBusy(true)
+  const save = async (badge) => {
     const r = await recordBadgeScan(badge, { username, teamNumber: myTeamNumber })
-    setBusy(false)
     setResult(r)
     if (r.ok) {
       setRecent(prev => [{ key: Date.now(), name: r.name, code: r.code, already: !!r.already }, ...prev].slice(0, 10))
@@ -50,6 +47,26 @@ export default function BadgeScanInput({ onScanned, sticky = false, large = fals
     clearTimeout(clearTimer.current)
     clearTimer.current = setTimeout(() => setResult(null), large ? 4000 : 6000)
     focus()
+  }
+
+  // A line of people scans faster than the server answers, most of all on the
+  // first scan of the day, which also starts the session. So scans wait their
+  // turn and are saved one at a time, in order. The refs are what this reads:
+  // state would be a render behind a scan that arrives during a save.
+  const submit = async () => {
+    const badge = value.trim()
+    setValue('')
+    if (!badge) return
+    queue.current.push(badge)
+    if (saving.current) return
+    saving.current = true
+    setBusy(true)
+    try {
+      while (queue.current.length > 0) await save(queue.current.shift())
+    } finally {
+      saving.current = false
+      setBusy(false)
+    }
   }
 
   const tone = !result ? null

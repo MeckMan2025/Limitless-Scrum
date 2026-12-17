@@ -2,6 +2,7 @@ import { teamDoc } from './teamDoc'
 import { HOME_TEAM_NUMBER } from '../data/team'
 import { ROLE_DESC } from '../data/orgRoles'
 import { ROLE_GUIDE } from '../data/roleGuide'
+import { ownPositionDesc } from './orgChart'
 
 // The team's own wording for its roles (Settings › Role descriptions), over
 // the built-in defaults (orgRoles.js ROLE_DESC, roleGuide.js ROLE_GUIDE).
@@ -13,7 +14,8 @@ import { ROLE_GUIDE } from '../data/roleGuide'
 // sources } }, any of them left out meaning "the default"; saving null for a
 // role puts it all back.
 //
-//   roleDesc(tag)            the short description: the team's, or the default
+//   roleDesc(tag)            the short description: the team's, or the default;
+//                            a position an Admin added has its own (orgChart.js)
 //   roleGuide()              ROLE_GUIDE with the team's wording laid over it
 //   useRoleDescriptions()    in a screen: re-renders when the team's copy
 //                            changes; returns { overrides, save, reset }
@@ -32,6 +34,8 @@ const filled = (v) => (Array.isArray(v) ? v.length > 0 : typeof v === 'string' &
 const over = () => docFor().get()
 
 export const roleDesc = (tag) => {
+  const own = ownPositionDesc(tag)
+  if (own !== undefined) return own
   const d = over()[tag]?.desc
   return filled(d) ? d : ROLE_DESC[tag]
 }

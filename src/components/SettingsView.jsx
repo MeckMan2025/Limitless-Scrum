@@ -1,23 +1,33 @@
 import { useState, useEffect, useRef } from 'react'
-import { restHeaders } from '../lib/restHeaders'
+import { restHeaders, jsonHeaders } from '../lib/restHeaders'
 import { Settings, Bell, Lock, LayoutGrid, SunMoon, Sun, Moon, Monitor, Pencil, ListOrdered, ArrowUp, ArrowDown } from 'lucide-react'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { usePushNotifications } from '../hooks/usePushNotifications'
 import PasswordInput from './PasswordInput'
+import SettingsSection from './SettingsSection'
 import { FEATURES, useFeatures, setFeature, useFeaturesStatus } from '../lib/features'
 import { usePermissions } from '../hooks/usePermissions'
 import { THEME_CHOICES, useTheme, setThemeChoice } from '../lib/theme'
-import { requestHomeEdit } from '../lib/homeScreen'
+import { requestHomeEdit, useHomeScreen, LEADERBOARD_SIZES, leaderboardSize, setLeaderboardSize } from '../lib/homeScreen'
+import BoardsSettings from './BoardsSettings'
 import RoleDescriptionsEditor from './RoleDescriptionsEditor'
-import { NAV_ITEMS, useNavPositions, isCustomOrder, arrange, saveNavOrder, resetNavOrder } from '../lib/navOrder'
+import MessageGroupsEditor from './MessageGroupsEditor'
+import OrgChartEditor from './OrgChartEditor'
+import PositionPermissionsEditor from './PositionPermissionsEditor'
+import AppVisits from './AppVisits'
+import { isHomeTeamNumber } from '../data/team'
+import { NAV_ITEMS, NAV_FOOT_ITEMS, useNavPositions, hasPlaces, arrange, saveNavOrder, resetNavOrder } from '../lib/navOrder'
 
-export default function SettingsView({ onTabChange }) {
+export default function SettingsView({ onTabChange, onAddBoard }) {
   const { user } = useUser()
   const features = useFeatures()
   // The switches are the whole team's, so leads flip them: ours, not a
   // visiting team's login (the server refuses those too: server/teamDocs.js).
-  const { canEditTeamSettings: canSwitch, canEditRoleDescriptions } = usePermissions()
+  const { canEditTeamSettings: canSwitch, canEditRoleDescriptions, canEditMessageGroups, canEditOrgChart, canEditPermissions, canViewAppVisits, myTeamNumber } = usePermissions()
+  // A switch that does nothing for a visiting team isn't shown to one.
+  const visiting = !!myTeamNumber && !isHomeTeamNumber(myTeamNumber)
+  const switches = FEATURES.filter(f => !(f.homeOnly && visiting))
   // Not until the switches have come from the server on this computer: until
   // then they show this device's guess, which may be all off.
   const { loaded: featuresLoaded, error: featuresError, retry: retryFeatures } = useFeaturesStatus()
@@ -26,11 +36,14 @@ export default function SettingsView({ onTabChange }) {
   // local build, so it isn't offered on the deployed site.
   const navPositions = useNavPositions()
   const navIds = arrange(NAV_ITEMS.filter((i) => i.id !== 'role-spec' || import.meta.env.DEV).map((i) => i.id), navPositions)
-  const navLabel = Object.fromEntries(NAV_ITEMS.map((i) => [i.id, i.label]))
+  // The lower part is its own list (Unfinished Tabs, like RoleSpec, only on
+  // a local build); each list saves only its own places.
+  const navFootIds = arrange(NAV_FOOT_ITEMS.filter((i) => i.id !== 'unfinished-tabs' || import.meta.env.DEV).map((i) => i.id), navPositions)
+  const navLabel = Object.fromEntries([...NAV_ITEMS, ...NAV_FOOT_ITEMS].map((i) => [i.id, i.label]))
   const [navError, setNavError] = useState('')
-  const moveNav = (from, to) => {
-    if (to < 0 || to >= navIds.length) return
-    const next = [...navIds]
+  const moveNav = (ids, from, to) => {
+    if (to < 0 || to >= ids.length) return
+    const next = [...ids]
     const [id] = next.splice(from, 1)
     next.splice(to, 0, id)
     setNavError('')
@@ -40,15 +53,43 @@ export default function SettingsView({ onTabChange }) {
     setNavError('')
     resetNavOrder().catch((e) => setNavError(e?.message || 'Could not reset the menu order. Try again.'))
   }
+  // How many people the home page's app check leaderboard lists.
+  const { checkLeaderboardSize } = useHomeScreen()
+  const [sizeError, setSizeError] = useState('')
+  const changeSize = (size) => {
+    setSizeError('')
+    setLeaderboardSize(size).catch((e) => setSizeError(e?.message || 'Could not save the leaderboard size. Try again.'))
+  }
+  // The switch being saved: it shows as flipped at once, but App checks must
+  // wait for the server, which refuses the numbers while its copy is off.
+  const [savingSwitch, setSavingSwitch] = useState('')
   const flip = (key) => {
     setSwitchError('')
-    setFeature(key, !features[key])?.catch?.((e) => setSwitchError(e?.message || 'Could not save that switch. Try again.'))
+    setSavingSwitch(key)
+    Promise.resolve(setFeature(key, !features[key]))
+      .catch((e) => setSwitchError(e?.message || 'Could not save that switch. Try again.'))
+      .finally(() => setSavingSwitch((k) => (k === key ? '' : k)))
   }
   const { isSupported: pushSupported, isSubscribed: pushSubscribed, permission: pushPermission, subscribe: pushSubscribe, unsubscribe: pushUnsubscribe } = usePushNotifications()
   const { choice: themeChoice } = useTheme()
   const [notifPrefs, setNotifPrefs] = useState({ enabled: true, calendar: true, chat: true })
   const [pushBusy, setPushBusy] = useState(false)
   const [pushError, setPushError] = useState('')
+  const [pushTestNote, setPushTestNote] = useState('')
+
+  // Sends an alert to this person's own devices, to see that they arrive.
+  const sendPushTest = async () => {
+    setPushTestNote('Sending...')
+    try {
+      const res = await fetch(`${supabaseUrl}/functions/v1/push-test`, { method: 'POST', headers: jsonHeaders(), body: '{}' })
+      const out = await res.json().catch(() => ({}))
+      if (!res.ok) setPushTestNote(out.error || 'The test could not be sent.')
+      else if (out.sent) setPushTestNote(`Sent to ${out.sent} device${out.sent === 1 ? '' : 's'}. It can take a few seconds to show up.`)
+      else setPushTestNote('No device could be reached. Turn notifications off and on again here, then retry.')
+    } catch {
+      setPushTestNote('The test could not be sent. Check your connection.')
+    }
+  }
   const notifPrefsLoaded = useRef(false)
 
   const [newPassword, setNewPassword] = useState('')
@@ -99,11 +140,7 @@ export default function SettingsView({ onTabChange }) {
       </h2>
 
       {/* ─── Appearance ─── */}
-      <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-        <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
-          <SunMoon size={16} className="text-brand-blue-ink" />
-          Appearance
-        </h3>
+      <SettingsSection icon={SunMoon} title="Appearance">
         <p className="text-xs text-gray-600 mb-3">Dark or light, for the whole app on this device.</p>
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Theme">
           {THEME_CHOICES.map(({ key, label }) => {
@@ -125,15 +162,11 @@ export default function SettingsView({ onTabChange }) {
             )
           })}
         </div>
-      </section>
+      </SettingsSection>
 
       {/* ─── Home screen ─── The edit button used to sit on Home's own top bar. */}
       {canSwitch && features.home && (
-        <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-          <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
-            <Pencil size={16} className="text-brand-blue-ink" />
-            Home screen
-          </h3>
+        <SettingsSection icon={Pencil} title="Home screen">
           <p className="text-xs text-gray-600 mb-3">Choose the background and which parts of the home page show. This changes it for everyone on the team.</p>
           <button
             onClick={() => { requestHomeEdit(); onTabChange?.('home') }}
@@ -141,49 +174,67 @@ export default function SettingsView({ onTabChange }) {
           >
             Edit home screen
           </button>
-        </section>
+          {features.checkLeaderboard && features.appVisits && !visiting && (
+            <div className="mt-4">
+              <label className="flex flex-wrap items-center gap-2 text-sm font-medium text-gray-700">
+                People on the leaderboard
+                <select
+                  value={leaderboardSize(checkLeaderboardSize)}
+                  onChange={(e) => changeSize(Number(e.target.value))}
+                  className="px-2 py-1 rounded-lg border border-gray-300 text-sm text-gray-800 bg-white"
+                >
+                  {LEADERBOARD_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </label>
+              {sizeError && <p className="text-xs text-red-600 mt-2" role="alert">{sizeError}</p>}
+            </div>
+          )}
+        </SettingsSection>
       )}
+
+      {/* ─── Boards: add one, or ask for one; hidden for guests ─── */}
+      <BoardsSettings onAddBoard={onAddBoard} />
 
       {/* ─── Menu order ─── The left menu, for everyone on the team (S5). */}
       {canSwitch && (
-        <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-          <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
-            <ListOrdered size={16} className="text-brand-blue-ink" />
-            Menu order
-          </h3>
-          <p className="text-xs text-gray-600 mb-3">The order of the menu down the left side. This changes it for everyone on the team. Items someone can't use stay hidden for them.</p>
-          <ol className="space-y-1" aria-label="Menu order">
-            {navIds.map((id, i) => (
-              <li key={id} className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-gray-50">
-                <span className="w-5 text-xs text-gray-500 tabular-nums">{i + 1}</span>
-                <span className="flex-1 text-sm text-gray-700">{navLabel[id]}</span>
-                <button onClick={() => moveNav(i, i - 1)} disabled={i === 0} aria-label={`Move ${navLabel[id]} up`}
-                  className="p-1 rounded text-gray-600 hover:bg-gray-200 disabled:opacity-30 disabled:hover:bg-transparent">
-                  <ArrowUp size={14} />
-                </button>
-                <button onClick={() => moveNav(i, i + 1)} disabled={i === navIds.length - 1} aria-label={`Move ${navLabel[id]} down`}
-                  className="p-1 rounded text-gray-600 hover:bg-gray-200 disabled:opacity-30 disabled:hover:bg-transparent">
-                  <ArrowDown size={14} />
-                </button>
-              </li>
-            ))}
-          </ol>
+        <SettingsSection icon={ListOrdered} title="Menu order">
+          <p className="text-xs text-gray-600 mb-3">The order of the menu down the left side, its upper and its lower part. This changes it for everyone on the team. Items someone can't use stay hidden for them, and Log out always stays at the bottom.</p>
+          {[
+            { ids: navIds, label: 'Menu order' },
+            { ids: navFootIds, label: 'Lower part of the menu', heading: true },
+          ].map(({ ids, label, heading }) => (
+            <div key={label}>
+              {heading && <h4 className="text-xs font-semibold text-gray-600 mt-4 mb-2">{label}</h4>}
+              <ol className="space-y-1" aria-label={label}>
+                {ids.map((id, i) => (
+                  <li key={id} className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-gray-50">
+                    <span className="w-5 text-xs text-gray-500 tabular-nums">{i + 1}</span>
+                    <span className="flex-1 text-sm text-gray-700">{navLabel[id]}</span>
+                    <button onClick={() => moveNav(ids, i, i - 1)} disabled={i === 0} aria-label={`Move ${navLabel[id]} up`}
+                      className="p-1 rounded text-gray-600 hover:bg-gray-200 disabled:opacity-30 disabled:hover:bg-transparent">
+                      <ArrowUp size={14} />
+                    </button>
+                    <button onClick={() => moveNav(ids, i, i + 1)} disabled={i === ids.length - 1} aria-label={`Move ${navLabel[id]} down`}
+                      className="p-1 rounded text-gray-600 hover:bg-gray-200 disabled:opacity-30 disabled:hover:bg-transparent">
+                      <ArrowDown size={14} />
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ))}
           {navError && <p className="text-xs text-red-600 mt-2" role="alert">{navError}</p>}
-          {isCustomOrder(navPositions) && (
+          {(hasPlaces(navPositions, NAV_ITEMS) || hasPlaces(navPositions, NAV_FOOT_ITEMS)) && (
             <button onClick={resetNav} className="mt-3 text-xs font-semibold text-brand-blue-ink hover:underline">
               Back to the usual order
             </button>
           )}
-        </section>
+        </SettingsSection>
       )}
 
       {/* ─── Features ─── */}
       {/* The Scrum boards are the app; everything else is switched on here. */}
-      <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-        <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
-          <LayoutGrid size={16} className="text-brand-blue-ink" />
-          Features
-        </h3>
+      <SettingsSection icon={LayoutGrid} title="Features">
         <p className="text-xs text-gray-600 mb-3">
           {canSwitch
             ? 'Switch on the parts of the app the team uses. This changes the app for everyone on every computer; anything off disappears from the menu.'
@@ -200,7 +251,7 @@ export default function SettingsView({ onTabChange }) {
         )}
         {switchError && <p className="text-xs text-red-600 mb-2" role="alert">{switchError}</p>}
         <div className="divide-y divide-gray-100">
-          {FEATURES.map(f => (
+          {switches.map(f => (
             <div key={f.key} className="flex items-center justify-between gap-4 py-2.5">
               <div className="min-w-0">
                 <p className="text-sm font-medium text-gray-700">{f.label}</p>
@@ -223,14 +274,10 @@ export default function SettingsView({ onTabChange }) {
             </div>
           ))}
         </div>
-      </section>
+      </SettingsSection>
 
       {/* ─── Push Notifications ─── */}
-      <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-        <h3 className="font-semibold text-gray-700 mb-3 flex items-center gap-2">
-          <Bell size={16} className="text-brand-blue-ink" />
-          Push Notifications
-        </h3>
+      <SettingsSection icon={Bell} title="Push Notifications">
         {!pushSupported ? (
           <p className="text-sm text-gray-600">Push notifications are not supported in this browser.</p>
         ) : (
@@ -290,6 +337,17 @@ export default function SettingsView({ onTabChange }) {
 
             {pushSubscribed && (
               <>
+                <div>
+                  <button
+                    type="button"
+                    onClick={sendPushTest}
+                    disabled={pushTestNote === 'Sending...'}
+                    className="px-3 py-1.5 rounded-lg border border-gray-200 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                  >
+                    Send a test notification
+                  </button>
+                  {pushTestNote && <p role="status" className="text-xs text-gray-600 mt-1">{pushTestNote}</p>}
+                </div>
                 <div className="flex items-center justify-between pl-4 border-l-2 border-gray-100">
                   <p className="text-sm text-gray-600">Calendar events</p>
                   <button
@@ -308,18 +366,14 @@ export default function SettingsView({ onTabChange }) {
             )}
           </div>
         )}
-      </section>
+      </SettingsSection>
 
       {/* ─── Daily Pulse — local-only for now, so the switch is hidden on the
            deployed site rather than offering to toggle something that isn't
            there. The stored preference is left alone and works again if the
            feature comes back. ─── */}
       {import.meta.env.DEV && (
-      <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
-        <h3 className="font-semibold text-gray-700 mb-1 flex items-center gap-2">
-          <Bell size={16} className="text-brand-yellow-dark" />
-          Daily Team Pulse
-        </h3>
+      <SettingsSection icon={Bell} iconClass="text-brand-yellow-dark" title="Daily Team Pulse">
         <p className="text-xs text-gray-600 mb-3">A quick 15-second check-in once a day. Your responses are anonymous to leaders.</p>
         <div className="flex items-center justify-between">
           <p className="text-sm font-medium text-gray-700">Show daily pulse popup</p>
@@ -334,18 +388,26 @@ export default function SettingsView({ onTabChange }) {
             }`} />
           </button>
         </div>
-      </section>
+      </SettingsSection>
       )}
 
-      {/* ─── Role descriptions: this team's leads and admins (server/teamDocs.js) ─── */}
+      {/* ─── Role descriptions: this team's leads, unless an Admin changed it (server/teamDocs.js) ─── */}
       {canEditRoleDescriptions && <RoleDescriptionsEditor />}
 
+      {/* ─── Org chart: Admins only (server/teamDocs.js) ─── */}
+      {canEditOrgChart && <OrgChartEditor />}
+
+      {/* ─── Position permissions: our own Admins only (server/teamDocs.js) ─── */}
+      {canEditPermissions && <PositionPermissionsEditor />}
+
+      {/* ─── Message groups: Admins, and any position they ticked (server/teamDocs.js) ─── */}
+      {features.messages && canEditMessageGroups && <MessageGroupsEditor />}
+
+      {/* ─── App checks: our Admins only (server/appVisits.js) ─── */}
+      {features.appVisits && savingSwitch !== 'appVisits' && canViewAppVisits && <AppVisits />}
+
       {/* ─── Change Password ─── */}
-      <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 mb-6">
-        <h3 className="font-semibold text-gray-700 mb-3 flex items-center gap-2">
-          <Lock size={16} className="text-brand-blue-ink" />
-          Change Password
-        </h3>
+      <SettingsSection icon={Lock} title="Change Password">
         <form onSubmit={async (e) => {
           e.preventDefault()
           setPwError('')
@@ -390,7 +452,7 @@ export default function SettingsView({ onTabChange }) {
             {pwSubmitting ? 'Updating...' : 'Update Password'}
           </button>
         </form>
-      </section>
+      </SettingsSection>
     </div>
   )
 }

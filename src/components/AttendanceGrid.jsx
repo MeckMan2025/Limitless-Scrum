@@ -3,7 +3,9 @@ import { Download } from 'lucide-react'
 import { lazyHeadersWith } from '../lib/restHeaders'
 import { stampTeam } from '../lib/teamScope'
 import { genId, todayStr } from '../lib/attendanceSession'
-import { RECORDERS_TEXT } from '../lib/attendanceRoles'
+import { recordersText } from '../lib/attendanceRoles'
+import { positionsWith } from '../lib/permissionRules'
+import { useSavedPermissions } from '../lib/positionPermissions'
 import { buildGrid, gridCsv, patchForCode, CODES, CODE_LABELS, SUBTEAMS, DEFAULT_LATE_MIN } from '../lib/attendanceGrid'
 
 const REST_URL = import.meta.env.VITE_SUPABASE_URL
@@ -28,6 +30,7 @@ export default function AttendanceGrid({
   sessions, records, profiles, setRecords,
   username, myTeamNumber, viewAll, canRecord, onOpenPerson,
 }) {
+  const recorders = recordersText(positionsWith('attendance', useSavedPermissions()))
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [subteam, setSubteam] = useState('all')
@@ -152,7 +155,7 @@ export default function AttendanceGrid({
           <p className="text-[11px] text-gray-400">
             {canRecord
               ? 'Click a cell, or use the arrow keys and type P, A, L or E.'
-              : `View only. ${RECORDERS_TEXT[0].toUpperCase()}${RECORDERS_TEXT.slice(1)} take attendance.`}
+              : `View only. ${recorders[0].toUpperCase()}${recorders.slice(1)} take attendance.`}
           </p>
         </div>
         <label className="text-[11px] text-gray-500 flex flex-col">From

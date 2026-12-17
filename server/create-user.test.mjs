@@ -75,6 +75,27 @@ test('"Create account" from an invitation gives its roles and access', async () 
   assert.deepEqual(both.function_tags, ['CAD'], 'never a role tag')
 })
 
+// Positions the team's Admins protected (orgPositions.js protectedRefusal).
+test('an account with a protected position is made only by those who may give it', async () => {
+  await person('admin', 'admin@example.org', 'Co-Founder', 'Ada Admin', ['Co-Founder'])
+  await person('cobiz', 'cobiz@example.org', 'Co-Business Lead', 'Cobi Colead', ['Co-Business Lead'])
+  const protect = (change) => h.rest(P.admin.token, 'POST', '/scouting_schedule', {
+    body: { id: 'org_chart', data: { protected: change } }, headers: { Prefer: 'resolution=merge-duplicates, return=representation' },
+  })
+  assert.equal((await create(P.cobiz, 'p0@example.org', 'Safety Captain')).status, 200, 'not protected yet')
+  assert.equal((await protect({ 'Safety Captain': true, Finance: true })).status, 201)
+
+  const r = await create(P.cobiz, 'p1@example.org', 'CAD, Safety Captain')
+  assert.equal(r.status, 403, JSON.stringify(r.body))
+  assert.match(r.body.error, /Safety Captain is a protected position/)
+  assert.equal(await exists('p1@example.org'), false, 'no account')
+  assert.equal((await create(P.cobiz, 'p1@example.org', 'CAD')).status, 200, 'without it')
+  assert.equal((await create(P.cobiz, 'p2@example.org', 'Finance')).status, 200, "above their own department's")
+  assert.equal((await create(P.pm, 'p3@example.org', 'Safety Captain')).status, 200, 'a Project Manager is above it')
+  assert.equal((await create(P.admin, 'p4@example.org', 'Safety Captain')).status, 200, 'an Admin always')
+  assert.equal((await protect({ 'Safety Captain': null, Finance: null })).status, 201)
+})
+
 // cli.js create-user (the first account, and any made from the server's
 // shell) reads roles with the same accountRoles.
 test('cli create-user gives roles the same way', async () => {

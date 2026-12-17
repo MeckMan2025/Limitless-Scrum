@@ -1,14 +1,16 @@
 import { useEffect, useState, useCallback } from 'react'
-import { BarChart3, Plus, X, Lock, Unlock, Trash2, Check, Pencil, EyeOff } from 'lucide-react'
+import { BarChart3, Plus, X, Lock, Unlock, Trash2, Check, Pencil, Eye, EyeOff } from 'lucide-react'
 import { supabase } from '../supabase'
-import { restHeaders } from '../lib/restHeaders'
+import { restHeaders, jsonHeaders } from '../lib/restHeaders'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { channelName } from '../lib/realtimeChannel'
 
 // Polls on the home screen. A poll is tracked (under each option are the names
-// of who picked it) or anonymous (counts only; the server never sends names),
-// chosen when it's made. Leads (account admins) add polls; the poster or a lead
+// of who picked it) or anonymous (counts only), chosen when it's made. On an
+// anonymous poll stamped leads_see_voters, Admins and Team Leads can press See
+// who voted, and the poll tells everyone so; older ones have no stamp and stay
+// secret from everyone. Leads (account admins) add polls; the poster or a lead
 // edits, closes and deletes them. Everyone else taps an option to vote, taps
 // another to change it, or taps theirs again to take it back. The server
 // decides who may do what (server/pollRules.js) and only ever shows this
@@ -19,6 +21,8 @@ const rest = (path, init = {}) => fetch(`${url}/rest/v1/${path}`, {
   ...init,
   headers: restHeaders({ 'Content-Type': 'application/json', ...(init.headers || {}) }),
 })
+// What an anonymous poll tells its voters when Admins and Team Leads can look.
+const LEADS_CAN_LOOK = 'Anonymous to the team: only Admins and Team Leads can see who voted for what.'
 const isOpen = (p) => !p.closed && !(p.closes_at && Date.parse(p.closes_at) <= Date.now())
 const whenText = (iso) => new Date(iso).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
@@ -107,7 +111,7 @@ function PollForm({ poll, votes = [], onDone }) {
         </label>
       </div>
       {poll
-        ? <p className="text-xs text-gray-700">{poll.anonymous ? 'Anonymous: only the counts are shown.' : 'Tracked: everyone sees who voted for what.'} This can't change after posting.</p>
+        ? <p className="text-xs text-gray-700">{poll.anonymous ? (poll.leads_see_voters ? LEADS_CAN_LOOK : 'Anonymous: only the counts are shown.') :'Tracked: everyone sees who voted for what.'} This can't change after posting.</p>
         : (
           <fieldset className="text-xs text-gray-700">
             <legend className="font-medium mb-1">Who voted</legend>
@@ -117,8 +121,8 @@ function PollForm({ poll, votes = [], onDone }) {
                 Tracked: names are shown
               </label>
               <label className="flex items-center gap-1.5">
-                <input type="radio" name="poll-kind" checked={anonymous} onChange={() => setAnonymous(true)} />
-                Anonymous: counts only
+                <input type="radio" name="poll-kind" checked={anonymous} onChange={() => setAnonymous(true)} className="shrink-0" />
+                Anonymous: the team sees counts only; Admins and Team Leads can see who voted
               </label>
             </div>
           </fieldset>
@@ -140,7 +144,7 @@ function PollForm({ poll, votes = [], onDone }) {
   )
 }
 
-function Poll({ poll, votes, me, canVote, isAdmin, onChanged }) {
+function Poll({ poll, votes, me, canVote, isAdmin, canSeeVoters, onChanged }) {
   const open = isOpen(poll)
   const canEdit = isAdmin || (!!me && poll.created_by_id === me)
   const [editing, setEditing] = useState(false)
@@ -167,6 +171,25 @@ function Poll({ poll, votes, me, canVote, isAdmin, onChanged }) {
   const setClosed = (closed) => act(() => rest(`polls?id=eq.${poll.id}`, { method: 'PATCH', body: JSON.stringify(closed ? { closed: true } : { closed: false, closes_at: null }) }))
   const remove = () => act(() => rest(`polls?id=eq.${poll.id}`, { method: 'DELETE' }))
   const [confirmDelete, setConfirmDelete] = useState(false)
+
+  // Who voted on an anonymous poll: asked for only when the button is pressed,
+  // and forgotten when hidden, so showing it again loads it fresh.
+  const leadsCanLook = !!poll.anonymous && poll.leads_see_voters === true
+  const mayLook = leadsCanLook && canSeeVoters
+  const [voters, setVoters] = useState(null)
+  const [votersBusy, setVotersBusy] = useState(false)
+  const [votersError, setVotersError] = useState('')
+  const toggleVoters = async () => {
+    if (votersBusy) return
+    setVotersError('')
+    if (voters) return setVoters(null)
+    setVotersBusy(true)
+    const res = await fetch(`${url}/functions/v1/poll-voters`, { method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ poll_id: poll.id }) }).catch(() => null)
+    const body = await res?.json().catch(() => null)
+    setVotersBusy(false)
+    if (res?.ok && Array.isArray(body?.voters)) setVoters(body.voters)
+    else setVotersError(body?.error || 'Could not load who voted. Try again.')
+  }
 
   if (editing) {
     return (
@@ -195,6 +218,7 @@ function Poll({ poll, votes, me, canVote, isAdmin, onChanged }) {
           const who = votes.filter(v => v.option === option)
           const pct = total ? Math.round((who.length / total) * 100) : 0
           const picked = mine?.option === option
+          const named = mayLook && voters ? voters.filter(v => v.option === option) : []
           const tappable = open && canVote && !busy
           return (
             <li key={option}>
@@ -211,12 +235,26 @@ function Poll({ poll, votes, me, canVote, isAdmin, onChanged }) {
               {!poll.anonymous && who.length > 0 && (
                 <p className="mt-0.5 px-1 text-xs text-gray-700 break-words">{who.map(v => v.voter_name).sort().join(', ')}</p>
               )}
+              {named.length > 0 && (
+                <p className="mt-0.5 px-1 text-xs text-gray-700 break-words">{named.map(v => v.name).join(', ')}</p>
+              )}
             </li>
           )
         })}
       </ul>
-      {open && canVote && <p className="mt-2 text-[11px] text-gray-600">{mine ? 'Tap another answer to change your vote, or yours to take it back.' : poll.anonymous ? 'Tap an answer to vote. Anonymous: nobody sees who voted for what, only the counts.' : 'Tap an answer to vote. Everyone sees who voted for what.'}</p>}
+      {open && canVote && <p className="mt-2 text-[11px] text-gray-600">{mine ? 'Tap another answer to change your vote, or yours to take it back.' : leadsCanLook ? 'Tap an answer to vote.' : poll.anonymous ? 'Tap an answer to vote. Anonymous: nobody sees who voted for what, only the counts.' : 'Tap an answer to vote. Everyone sees who voted for what.'}</p>}
       {open && !canVote && <p className="mt-2 text-[11px] text-gray-600">Guests and team logins can see polls but not vote.</p>}
+      {leadsCanLook && <p className="mt-1 text-[11px] text-gray-600">{LEADS_CAN_LOOK}</p>}
+      {mayLook && (
+        <div className="mt-2">
+          <button type="button" onClick={toggleVoters} disabled={votersBusy}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-gray-700 border border-gray-300 hover:bg-gray-100">
+            {voters ? <EyeOff size={12} aria-hidden="true" /> : <Eye size={12} aria-hidden="true" />} {votersBusy ? 'Loading…' : voters ? 'Hide voters' : 'See who voted'}
+          </button>
+          {voters?.length === 0 && <p className="mt-1 text-xs text-gray-700" role="status">Nobody has voted yet.</p>}
+          {votersError && <p className="mt-1 text-xs text-red-700" role="alert">{votersError}</p>}
+        </div>
+      )}
       {error && <p className="mt-1 text-xs text-red-700">{error}</p>}
       {notice && <p className="mt-1 text-xs text-gray-700" role="status">{notice}</p>}
       {canEdit && (
@@ -239,12 +277,12 @@ function Poll({ poll, votes, me, canVote, isAdmin, onChanged }) {
 
 export default function PollsCard() {
   const { user, isTeam } = useUser()
-  const { isGuest, canAdminAccounts } = usePermissions()
+  const { isGuest, canManagePolls: isAdmin, canSeePollVoters } = usePermissions()
   const { polls, votes, loaded, reload } = usePolls()
   const [adding, setAdding] = useState(false)
-  const isAdmin = !!canAdminAccounts && !isTeam
   const canVote = !isGuest && !isTeam
-  // Everyone sees the open polls; leads also see closed ones, to reopen or delete.
+  // Everyone sees the open polls; whoever manages them also sees closed ones,
+  // to reopen or delete.
   const shown = polls.filter(p => isOpen(p) || isAdmin || p.created_by_id === user?.id)
   if (!loaded || (!shown.length && !isAdmin)) return null
 
@@ -264,7 +302,7 @@ export default function PollsCard() {
         {adding && <PollForm onDone={(saved) => { setAdding(false); if (saved) reload() }} />}
         {shown.length === 0 && !adding && <p className="text-sm text-gray-600">No polls yet. Ask the team something with New poll.</p>}
         {shown.map(p => (
-          <Poll key={p.id} poll={p} votes={votes.filter(v => v.poll_id === p.id)} me={user?.id} canVote={canVote} isAdmin={isAdmin} onChanged={reload} />
+          <Poll key={p.id} poll={p} votes={votes.filter(v => v.poll_id === p.id)} me={user?.id} canVote={canVote} isAdmin={isAdmin} canSeeVoters={canSeePollVoters} onChanged={reload} />
         ))}
       </div>
     </section>

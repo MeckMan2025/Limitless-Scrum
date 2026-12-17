@@ -3,7 +3,7 @@ import { onlyMyTeam, stampStored, teamScope } from '../lib/teamScope'
 import { restHeaders, AUTH_STORAGE_KEY } from '../lib/restHeaders'
 import { inviteRoles as rolesInInvite, accountRoles } from '../lib/inviteRoles'
 import { notifyRequestReviewers } from '../utils/requestRouting'
-import { Pencil, UserPlus, Trash2, Upload, Shield, Users, KeyRound, Info, X, Plus, Send, ChevronRight, GraduationCap } from 'lucide-react'
+import { Pencil, UserPlus, Trash2, Upload, Shield, Users, KeyRound, Info, X, Plus, Send, ChevronRight, GraduationCap, Search } from 'lucide-react'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import PasswordInput from './PasswordInput'
@@ -13,13 +13,11 @@ import NotificationBell from './NotificationBell'
 import { getSideStyle } from '../utils/sideColors'
 import { PICKER_ROLES, ROLE_PICKER_GROUPS, roleLabel } from '../data/orgRoles'
 import { roleDesc, roleGuide, useRoleDescriptions } from '../lib/roleDescriptions'
+import { useOrgChart } from '../lib/orgChart'
+import { ownPositions, ownPickerGroups, protectedTags } from '../lib/orgChartRules'
+import { mayChangeProtected, protectedMessage } from '../lib/protectedPositions'
 import { SENIOR_TAGS } from '../hooks/usePermissions'
 import { channelName } from '../lib/realtimeChannel'
-
-// Every role, its group and its description come from the one catalog the
-// Org Chart uses (data/orgRoles.js). Values are stored tags; show roleLabel().
-const ALL_ROLES = PICKER_ROLES
-const ROLE_GROUPS = ROLE_PICKER_GROUPS
 
 // Permanent accounts that NO ONE can delete (protected in the UI + delete guard).
 // everythingthatsscrum@gmail.com is the team's permanent Co-Founder account ("ETS").
@@ -77,8 +75,19 @@ const inviteName = (email) => {
 
 function UserManagement({ onViewProfile }) {
   useRoleDescriptions() // re-draw when the team rewords a role
-  const { user, username } = useUser()
-  const { canManageUsers, canAdminAccounts, canChangeRoles, canRequestRoles, hasLeadTag, canManageOwnTeam, myTeamNumber, isSeniorLead } = usePermissions()
+  // Every role, its group and its description come from the one catalog the
+  // Org Chart uses (data/orgRoles.js), then the positions the team's Admins
+  // added (Settings › Org chart). Values are stored tags; show roleLabel().
+  const { saved: orgChart } = useOrgChart()
+  const allRoles = [...PICKER_ROLES, ...ownPositions(orgChart).map(p => p.tag)]
+  const roleGroups = [...ROLE_PICKER_GROUPS, ...ownPickerGroups(orgChart)]
+  const { user, username, role: accountRole, functionTags } = useUser()
+  const { canManageUsers, canAdminAccounts, canChangeRoles, canRequestRoles, hasLeadTag, canManageOwnTeam, isSisterCoach, myTeamNumber, isSeniorLead } = usePermissions()
+  // Positions the team's Admins protected that this person may not give
+  // (server/orgPositions.js). A visiting team's main account runs its own
+  // roster without this limit.
+  const protectedList = protectedTags(orgChart)
+  const protectedFromMe = (r) => !isSisterCoach && protectedList.includes(r) && !mayChangeProtected({ tags: functionTags, fullLead: accountRole === 'lead' }, r)
   const SCOPE = teamScope(myTeamNumber)
   const [whitelistedEmails, setWhitelistedEmails] = useState([])
   const [registeredMembers, setRegisteredMembers] = useState([])
@@ -100,6 +109,7 @@ function UserManagement({ onViewProfile }) {
   const onMyTeam = (p) => teamOf(p) === String(myTeamNumber || HOME_TEAM_NUMBER)
   const visibleMembers = registeredMembers.filter(onMyTeam)
   const [activeSection, setActiveSection] = useState('radmems') // 'radmems' | 'mentors' | 'teamro'
+  const [peopleSearch, setPeopleSearch] = useState('') // shared by the Members and Mentors tabs
   // Direct "Add Member" (no whitelist) — creates the account and sets roles at once
   const [showAddMember, setShowAddMember] = useState(false)
   const [addEmail, setAddEmail] = useState('')
@@ -984,6 +994,14 @@ function UserManagement({ onViewProfile }) {
     }
   }
 
+  // Greyed out in Add Member, with the reason. A protected position that an
+  // invitation already filled in can still be taken off.
+  const addRoleLocked = (role) => {
+    if (protectedFromMe(role)) return addRoles.includes(role) ? '' : protectedMessage([role])
+    return SENIOR_TAGS.includes(role) && !isSeniorLead ? 'Only an Admin, Mentor, Coach or Team Lead can give this role' : ''
+  }
+  const addRolesRefused = addRoles.filter(protectedFromMe)
+
   const toggleAddRole = (role) => {
     setAddRoles(prev => prev.includes(role) ? prev.filter(r => r !== role) : [...prev, role])
   }
@@ -994,6 +1012,7 @@ function UserManagement({ onViewProfile }) {
     setAddError(''); setAddSuccess('')
     if (!addEmail.trim() || !addName.trim()) { setAddError('Email and name are required'); return }
     if (addPassword.length < 6) { setAddError('Password must be at least 6 characters'); return }
+    if (addRolesRefused.length) return // the form says why
     setAddSubmitting(true)
     try {
       const headers = await getAuthHeaders()
@@ -1036,22 +1055,35 @@ function UserManagement({ onViewProfile }) {
       if (addRoles.length > 0) { patch.function_tags = addRoles; patch.authority_tier = tier }
       if (canManageOwnTeam && myTeamNumber) patch.team_number = String(myTeamNumber)
       // Best effort: the account exists either way, and a missing address on
-      // the profile is cosmetic. It must not undo a successful creation.
-      await fetch(`${supabaseUrl}/rest/v1/profiles?id=eq.${data.userId}`, {
-        method: 'PATCH',
-        headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-        body: JSON.stringify(patch),
-      }).catch(err => console.error('Could not set profile email/team:', err))
+      // the profile is cosmetic. It must not undo a successful creation. Roles
+      // that didn't save are not cosmetic, so the form says so below.
+      let patchError = ''
+      try {
+        const patchRes = await fetch(`${supabaseUrl}/rest/v1/profiles?id=eq.${data.userId}`, {
+          method: 'PATCH',
+          headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+          body: JSON.stringify(patch),
+        })
+        if (!patchRes.ok) {
+          const why = await patchRes.json().then(b => b?.message, () => '')
+          patchError = why || `the server said ${patchRes.status}`
+        }
+      } catch (err) { patchError = err.message || 'could not reach the server' }
+      if (patchError) console.error('Could not set profile email/team/roles:', patchError)
+      const rolesFailed = !!patchError && addRoles.length > 0
+      // Without them, they have what the new account started with.
+      const savedRoles = rolesFailed ? accountRoles(tier === 'guest' ? 'guest' : 'member').tags : addRoles
       setRegisteredMembers(prev => [{
         id: data.userId,
         display_name: addName.trim(),
         team_number: canManageOwnTeam && myTeamNumber ? String(myTeamNumber) : null,
-        function_tags: addRoles,
+        function_tags: savedRoles,
         authority_tier: tier,
         avatar_url: '',
         created_at: new Date().toISOString(),
       }, ...prev])
       setAddSuccess(`Added ${addName.trim()}. Tell them their temporary password to log in.`)
+      if (rolesFailed) setAddError(`${addName.trim()}'s account was made, but their roles weren't saved: ${patchError}. Open their profile to give them roles.`)
       setAddEmail(''); setAddName(''); setAddPassword(''); setAddRoles([]); setAddTier('teammate')
     } catch (err) {
       setAddError(err.message)
@@ -1455,7 +1487,7 @@ function UserManagement({ onViewProfile }) {
                       <div>
                         <label className="block text-xs font-medium text-gray-500 mb-1.5">Roles (decides their side &amp; access)</label>
                         <div className="space-y-2.5">
-                          {ROLE_GROUPS.map(group => (
+                          {roleGroups.map(group => (
                             <div key={group.label}>
                               <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-1">{group.label}</p>
                               <div className="flex flex-wrap gap-1.5">
@@ -1464,8 +1496,8 @@ function UserManagement({ onViewProfile }) {
                                     key={role}
                                     type="button"
                                     onClick={() => toggleAddRole(role)}
-                                    disabled={SENIOR_TAGS.includes(role) && !isSeniorLead}
-                                    title={SENIOR_TAGS.includes(role) && !isSeniorLead ? 'Only an Admin, Mentor, Coach or Team Lead can give this role' : undefined}
+                                    disabled={!!addRoleLocked(role)}
+                                    title={addRoleLocked(role) || undefined}
                                     className={`text-xs px-2.5 py-1 rounded-full font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${addRoles.includes(role) ? getTagColor(role) : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}
                                   >
                                     {roleLabel(role)}
@@ -1475,11 +1507,20 @@ function UserManagement({ onViewProfile }) {
                             </div>
                           ))}
                         </div>
+                        {/* In words too: a phone never shows a title. */}
+                        {allRoles.some(protectedFromMe) && (
+                          <p className="text-xs text-gray-600 mt-2">Protected positions are greyed out: only Admins, people who hold the position and people above it can give it.</p>
+                        )}
                       </div>
-                      {addError && <p className="text-sm text-red-500">{addError}</p>}
+                      {addRolesRefused.length > 0 && (
+                        <p className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-800" role="alert">
+                          {protectedMessage(addRolesRefused)}. Tap {addRolesRefused.map(roleLabel).join(', ')} above to take {addRolesRefused.length === 1 ? 'it' : 'them'} off and make the account without {addRolesRefused.length === 1 ? 'it' : 'them'}, or ask someone who can give {addRolesRefused.length === 1 ? 'it' : 'them'} to make the account.
+                        </p>
+                      )}
+                      {addError &&<p className="text-sm text-red-500">{addError}</p>}
                       <div className="flex gap-2">
                         <button type="button" onClick={() => { setShowAddMember(false); setAddError(''); setAddEmail(''); setAddName(''); setAddPassword(''); setAddRoles([]) }} className="flex-1 px-3 py-2 text-sm border rounded-lg hover:bg-gray-50">Cancel</button>
-                        <button type="submit" disabled={addSubmitting} className="flex-1 px-3 py-2 text-sm bg-brand-yellow hover:bg-brand-yellow-dark disabled:opacity-50 rounded-lg font-medium text-gray-700">{addSubmitting ? 'Adding...' : 'Add Member'}</button>
+                        <button type="submit" disabled={addSubmitting || addRolesRefused.length > 0} className="flex-1 px-3 py-2 text-sm bg-brand-yellow hover:bg-brand-yellow-dark disabled:opacity-50 rounded-lg font-medium text-gray-700">{addSubmitting ? 'Adding...' : 'Add Member'}</button>
                       </div>
                     </form>
                   )}
@@ -1632,13 +1673,43 @@ function UserManagement({ onViewProfile }) {
 
                   // Mentors and coaches have their own tab, so each list shows
                   // only its own people.
-                  const shown = combined.filter(r => isAdultRow(r) === (activeSection === 'mentors'))
+                  const onMentors = activeSection === 'mentors'
+                  // The search looks at the name and email the card shows.
+                  const search = norm(peopleSearch)
+                  const matches = (row) => !search || nameOf(row).includes(search) ||
+                    norm(row.__invite ? row.email : emailFor(row)).includes(search)
+                  const found = combined.filter(matches)
+                  const shown = found.filter(r => isAdultRow(r) === onMentors)
+                  // Matches in the other tab, so looking for a mentor under
+                  // Members isn't a dead end. Only for people who have the tabs.
+                  const elsewhere = search && (canManageUsers || canManageOwnTeam) ? found.length - shown.length : 0
 
                   return (
                     <>
+                      <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-gray-300 bg-white">
+                        <Search size={14} className="text-gray-500 shrink-0" />
+                        <input
+                          value={peopleSearch}
+                          onChange={(e) => setPeopleSearch(e.target.value)}
+                          placeholder="Search by name or email"
+                          aria-label="Search by name or email"
+                          className="flex-1 min-w-0 bg-transparent outline-none text-sm text-gray-700"
+                        />
+                        {peopleSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setPeopleSearch('')}
+                            aria-label="Clear search"
+                            title="Clear search"
+                            className="p-1 -my-1 rounded hover:bg-gray-100 shrink-0"
+                          >
+                            <X size={14} className="text-gray-500" />
+                          </button>
+                        )}
+                      </div>
                       {shown.length === 0 ? (
                         <p className="text-center text-gray-400 mt-10">
-                          {activeSection === 'mentors' ? 'No mentors or coaches yet.' : 'No members yet.'}
+                          {search ? 'Nobody here matches that search.' : onMentors ? 'No mentors or coaches yet.' : 'No members yet.'}
                         </p>
                       ) : shown.map(row => (row.__invite
                         ? renderMember(
@@ -1646,6 +1717,15 @@ function UserManagement({ onViewProfile }) {
                             row
                           )
                         : renderMember(row)))}
+                      {elsewhere > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveSection(onMentors ? 'radmems' : 'mentors')}
+                          className="w-full px-3 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 transition-colors text-sm font-medium text-gray-700"
+                        >
+                          {elsewhere} {elsewhere === 1 ? 'match' : 'matches'} in {onMentors ? 'Members' : 'Mentors'}
+                        </button>
+                      )}
                     </>
                   )
                 })()
@@ -1661,7 +1741,7 @@ function UserManagement({ onViewProfile }) {
         if (!member) return null
         const isCofounder = (member.function_tags || []).includes('Co-Founder')
         const memberRoles = member.function_tags || []
-        const available = ALL_ROLES.filter(r => !memberRoles.includes(r) && !(isCofounder && r === 'Co-Founder'))
+        const available = allRoles.filter(r => !memberRoles.includes(r) && !(isCofounder && r === 'Co-Founder'))
         return (
           <div className="fixed inset-0 bg-black/40 flex items-end sm:items-center justify-center z-50" onClick={() => setRolePickerOpen(null)}>
             <div className="bg-white rounded-t-xl sm:rounded-xl shadow-xl w-full sm:w-80 max-h-[60vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
@@ -1675,7 +1755,7 @@ function UserManagement({ onViewProfile }) {
                 <p className="text-sm text-gray-400 px-4 py-6 text-center">All roles assigned</p>
               ) : (
                 <div className="py-1">
-                  {ROLE_GROUPS.map(group => {
+                  {roleGroups.map(group => {
                     const roles = group.roles.filter(r => available.includes(r))
                     if (roles.length === 0) return null
                     return (
@@ -1714,12 +1794,12 @@ function UserManagement({ onViewProfile }) {
               </button>
             </div>
             {(() => {
-              const available = ALL_ROLES.filter(r => !myRoles.includes(r))
+              const available = allRoles.filter(r => !myRoles.includes(r))
               return available.length === 0 ? (
                 <p className="text-sm text-gray-400 px-4 py-6 text-center">You have all available roles</p>
               ) : (
                 <div className="py-1">
-                  {ROLE_GROUPS.map(group => {
+                  {roleGroups.map(group => {
                     const roles = group.roles.filter(r => available.includes(r))
                     if (roles.length === 0) return null
                     return (

@@ -1,34 +1,39 @@
-import { useState, useEffect } from 'react'
-import { restHeaders } from '../lib/restHeaders'
-import { ScrollText, Plus, FolderKanban, ClipboardList, ChevronRight, ChevronsRight, ChevronsLeft, LineChart, CalendarCheck, Settings, User, LogOut, GitBranch, Calendar, Shield, Home, Gamepad2, MessageCircle, Lightbulb, UserCog, LayoutGrid, Construction, Sparkles } from 'lucide-react'
+import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { ScrollText,FolderKanban, ClipboardList, ChevronRight, ChevronsRight, ChevronsLeft, LineChart, CalendarCheck, Settings, User, LogOut, GitBranch, Calendar, Shield, Home, Gamepad2, MessageCircle, Lightbulb, UserCog, LayoutGrid, Construction, Sparkles, Briefcase } from 'lucide-react'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
-import { useToast } from './ToastProvider'
 import { useFeatures } from '../lib/features'
 import { ChangelogModal } from './ChangelogPopup'
 import { LATEST_VERSION } from '../data/changelog'
-import { NAV_ITEMS, useNavPositions, isCustomOrder, arrange } from '../lib/navOrder'
+import { NAV_ITEMS, NAV_FOOT_ITEMS, useNavPositions, hasPlaces, arrange } from '../lib/navOrder'
 import { useMessages } from '../contexts/MessagesContext'
-import { notifyRequestReviewers } from '../utils/requestRouting'
 
 // The navigation: a rail of icons down the left edge that is always there.
 //
 // Pointing at it with a mouse widens it over the page to show each icon's
-// name (and the list of boards); moving away narrows it again. On a touch
-// screen, where there is no pointing, the arrows at the top do the same. There
-// is no menu button: every page keeps a 56px column free for the rail (the
-// spacer below), so nothing on a page sits under it.
+// name; moving away narrows it again. On a touch screen, where there is no
+// pointing, the arrows at the top do the same. There is no menu button: every
+// page keeps a 56px column free for the rail (the spacer below), so nothing on
+// a page sits under it.
+//
+// Widening it also lists the boards, if all of them fit without scrolling. If
+// not, the list starts closed and pressing Boards opens it.
+//
+// On a short screen the Boards icon stays in view: Online Now is hidden unless
+// there is room to spare, then the icons at the foot move closer together, and
+// then the foot scrolls.
 //
 // What's New, Profile, Settings, the Org Chart, User Management, Suggestions and Log out
 // used to be behind a three-dot menu. They are icons at the foot of the rail.
 
-const SYSTEM_TYPES = ['home', 'boards', 'ai-manual', 'frc-scouting', 'messages', 'tasks', 'org-chart', 'suggestions', 'calendar', 'attendance', 'logs', 'user-management', 'special-controls']
+const SYSTEM_TYPES = ['home', 'boards', 'ai-manual', 'frc-scouting', 'messages', 'office', 'tasks', 'org-chart', 'suggestions', 'calendar', 'attendance', 'logs', 'user-management', 'special-controls']
 // Every page that is not a board, so the Boards icon lights up only on boards.
-const NOT_BOARDS = ['home', 'boards', 'ai-manual', 'frc-scouting', 'messages', 'tasks', 'org-chart', 'suggestions', 'calendar', 'timeline', 'attendance', 'user-management', 'profile', 'settings', 'requests', 'special-controls', 'chat-all', 'chat-alliances', 'chat-leagues', 'role-spec', 'unfinished-tabs', 'log-reach', 'portfolio', 'budget-tracker', 'fundraising', 'financial-history', 'expense-requests', 'comms-announcements', 'content-studio', 'website-manager', 'marketing', 'hw-design', 'hw-fabrication', 'hw-assembly', 'hw-electrical', 'testing', 'design-matrix', 'sw-design', 'sw-programming', 'sw-io', 'bug-tracker']
+const NOT_BOARDS = ['home', 'boards', 'ai-manual', 'frc-scouting', 'messages', 'office', 'tasks', 'org-chart', 'suggestions', 'calendar', 'timeline', 'attendance', 'user-management', 'profile', 'settings', 'requests', 'special-controls', 'chat-all', 'chat-alliances', 'chat-leagues', 'role-spec', 'unfinished-tabs', 'log-reach', 'portfolio', 'budget-tracker', 'fundraising', 'financial-history', 'expense-requests', 'comms-announcements', 'content-studio', 'website-manager', 'marketing', 'hw-design', 'hw-fabrication', 'hw-assembly', 'hw-electrical', 'testing', 'design-matrix', 'sw-design', 'sw-programming', 'sw-io', 'bug-tracker']
 
 // One row of the rail: the icon is always in the same place, in the 56px
 // that shows when narrow; the name and anything after it show when wide.
-function Item({ wide, icon: Icon, label, active, onClick, badge, iconClass = 'text-brand-blue-ink', trailing, danger }) {
+// `compact` is the shorter row the foot uses when Boards needs the space.
+function Item({ wide, icon: Icon, label, active, onClick, badge, iconClass = 'text-brand-blue-ink', trailing, danger, compact }) {
   return (
     <button
       type="button"
@@ -36,7 +41,7 @@ function Item({ wide, icon: Icon, label, active, onClick, badge, iconClass = 'te
       title={wide ? undefined : label}
       aria-label={label}
       aria-current={active ? 'page' : undefined}
-      className={`relative w-full h-10 flex items-center rounded-lg transition-colors text-left ${
+      className={`relative w-full ${compact ? 'h-8' : 'h-10'} flex items-center rounded-lg transition-colors text-left ${
         active ? 'bg-brand-yellow text-gray-800' : danger ? 'text-gray-600 hover:bg-red-50' : 'text-gray-600 hover:bg-brand-blue/30'
       }`}
     >
@@ -74,24 +79,41 @@ function SubItem({ label, active, onClick }) {
 
 const Rule = () => <hr className="my-1.5 border-gray-200" />
 
+// How tall the foot of the rail is with this many rows: h-10 rows, or h-8 when
+// compact, 0.125rem apart (space-y-0.5), inside py-2 and a 1px border. Worked
+// out, not measured, so the answer is the same whichever way it is showing now.
+function footHeight(rows, compact) {
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+  return Math.ceil((rows * (compact ? 2 : 2.5) + (rows - 1) * 0.125 + 1) * rem + 1)
+}
 
-function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAccount }) {
-  const { logout, username, user } = useUser()
-  const { canManageOwnTeam, teamFullAccess, isGuest, canEditContent, canRequestContent, isCofounder, canViewSpecialControls } = usePermissions()
-  const { addToast } = useToast()
+function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
+  const { logout } = useUser()
+  const { canManageOwnTeam, teamFullAccess, isGuest, isCofounder, canViewSpecialControls } = usePermissions()
   // Optional features switched off in Settings have no icon here.
   const feat = useFeatures()
   const navPositions = useNavPositions()
   const { unreadTotal } = useMessages()
   const extraNav = ['home', 'attendance', 'frcScouting', 'calendar', 'logs', 'specialControls'].some(k => feat[k])
-  const [newTabName, setNewTabName] = useState('')
-  const [isAdding, setIsAdding] = useState(false)
   const [showChangelog, setShowChangelog] = useState(false)
   // Wide when the mouse is over it, or when the arrows opened it (touch).
   const [hovered, setHovered] = useState(false)
   const [pinned, setPinned] = useState(false)
   const wide = hovered || pinned
   const [boardsOpen, setBoardsOpen] = useState(false)
+  // True while the list of boards is open only to see whether it fits.
+  const [checkingFit, setCheckingFit] = useState(false)
+  const asideRef = useRef(null)
+  const navRef = useRef(null)
+  // Around the Boards button only, not the list under it.
+  const boardsRef = useRef(null)
+  const onlineRef = useRef(null)
+  const footRef = useRef(null)
+  // What fits (measure, below): whether Online Now shows, whether the foot's
+  // rows are the shorter ones, and the foot's height when it has to scroll.
+  const [onlineFits, setOnlineFits] = useState(false)
+  const [footCompact, setFootCompact] = useState(false)
+  const [footLimit, setFootLimit] = useState(null)
   const [logsOpen, setLogsOpen] = useState(false)
   // Nav mode: 'role' = just your role/division tabs, 'general' = the general app, 'all' = everything.
   const [navModeRaw, setNavMode] = useState(() => localStorage.getItem('scrum-nav-mode') || 'all')
@@ -103,8 +125,6 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
     if (!wide) {
       setBoardsOpen(false)
       setLogsOpen(false)
-      setIsAdding(false)
-      setNewTabName('')
     }
   }, [wide])
 
@@ -116,44 +136,88 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
     setHovered(false)
   }
 
-  const handleAddTab = (e) => {
-    e.preventDefault()
-    if (!newTabName.trim()) return
-    onAddTab(newTabName.trim())
-    setNewTabName('')
-    setIsAdding(false)
-  }
-
-  const handleRequestBoard = async (e) => {
-    e.preventDefault()
-    if (!newTabName.trim()) return
-    const request = {
-      id: String(Date.now()) + Math.random().toString(36).slice(2),
-      type: 'board',
-      data: { name: newTabName.trim() },
-      requested_by: username,
-      requested_by_user_id: user?.id,
-      status: 'pending',
-    }
-    setNewTabName('')
-    setIsAdding(false)
-    addToast('Board request submitted for approval', 'success')
-    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
-    fetch(`${supabaseUrl}/rest/v1/requests`, {
-      method: 'POST',
-      headers: {
-        ...restHeaders(),
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(request),
-    }).catch(err => console.error('Failed to request board:', err))
-    notifyRequestReviewers(request)
-  }
-
   const boardTabs = tabs.filter(t => !SYSTEM_TYPES.includes(t.type))
   const isBoardActive = !NOT_BOARDS.includes(activeTab) && !activeTab.startsWith('logs')
   const isLogsActive = activeTab === 'logs-outreach' || activeTab === 'logs-expenses'
   const member = !isGuest && (!isTeamAccount || teamFullAccess)
+
+  // Just widened: open the boards to measure them. Already open means the
+  // narrow Boards icon was pressed, and that opens the list, fit or not. Only
+  // `wide` is watched, so a list closed by hand stays closed until next time.
+  useLayoutEffect(() => {
+    if (wide && !boardsOpen && boardTabs.length > 0) {
+      setBoardsOpen(true)
+      setCheckingFit(true)
+    }
+  }, [wide])
+
+  // How the height is shared out. Nothing here depends on what was decided last
+  // time (a shrunk foot, a hidden Online Now), so the rail can't flicker between
+  // two answers. It reads only refs, so the ResizeObserver can keep using it.
+  const measure = () => {
+    const aside = asideRef.current
+    const nav = navRef.current
+    const foot = footRef.current
+    if (!aside || !nav || !foot) return null
+    const top = nav.getBoundingClientRect().top
+    // From the top of the main part to the bottom of the foot. The foot ends
+    // where the rail does; the rail's own edge is used because a foot too tall
+    // for the screen would run past it.
+    const space = Math.round(
+      aside.getBoundingClientRect().bottom - parseFloat(getComputedStyle(aside).paddingBottom) - top
+    )
+    // Where something in the main part ends, however far it is scrolled.
+    const endOf = (el) => (el ? el.getBoundingClientRect().bottom - top + nav.scrollTop : 0)
+    const boardsEnd = Math.round(endOf(boardsRef.current))
+    // Not scrollHeight, which is never less than the height showing.
+    const content = Math.round(endOf(nav.lastElementChild) + parseFloat(getComputedStyle(nav).paddingBottom))
+
+    const rows = foot.children.length
+    let footH = footHeight(rows, false)
+    let compact = false
+    let limit = null
+    if (boardsEnd + footH > space) {
+      compact = true
+      footH = footHeight(rows, true)
+      if (boardsEnd + footH > space) {
+        // Only what is left below Boards, but always two rows.
+        footH = Math.max(footHeight(2, true), space - boardsEnd)
+        limit = footH
+      }
+    }
+    return { content, aboveFoot: space - footH, compact, limit }
+  }
+
+  // Close them again if the menu would have to scroll. Online Now is not
+  // counted: the boards come first, and it gives up its place. Both are layout
+  // effects, which run before the screen is painted, so a list that is too long
+  // never flashes.
+  useLayoutEffect(() => {
+    if (!checkingFit) return
+    const room = measure()
+    if (room && room.content > room.aboveFoot) setBoardsOpen(false)
+    setCheckingFit(false)
+  }, [checkingFit])
+
+  // Fit the foot and Online Now to the height there is. After every render,
+  // because nearly anything can change it: a list opened, someone coming
+  // online, an icon switched off. Setting the same values again does nothing.
+  const fit = () => {
+    const room = measure()
+    if (!room) return
+    setFootCompact(room.compact)
+    setFootLimit(room.limit)
+    const online = onlineRef.current
+    setOnlineFits(!!online && room.content + online.offsetHeight <= room.aboveFoot)
+  }
+  useLayoutEffect(fit)
+
+  // And when the window is resized or the screen turned, which renders nothing.
+  useEffect(() => {
+    const observer = new ResizeObserver(() => fit())
+    observer.observe(asideRef.current)
+    return () => observer.disconnect()
+  }, [])
 
   return (
     <>
@@ -164,6 +228,7 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
       {pinned && <div className="fixed inset-0 bg-black/30 z-30" onClick={() => setPinned(false)} />}
 
       <aside
+        ref={asideRef}
         onPointerEnter={(e) => { if (e.pointerType === 'mouse') setHovered(true) }}
         onPointerLeave={(e) => { if (e.pointerType === 'mouse') setHovered(false) }}
         className={`fixed top-0 left-0 h-full z-40 flex flex-col bg-white border-r border-gray-200 transition-[width] duration-200 overflow-hidden ${
@@ -172,7 +237,7 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
         style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
         aria-label="Navigation"
       >
-        <div className="px-2 pt-2 pb-1">
+        <div className="shrink-0 px-2 pt-2 pb-1">
           <button
             type="button"
             onClick={() => setPinned(p => !p)}
@@ -188,7 +253,7 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
           </button>
         </div>
 
-        <nav className="nav-rail-scroll px-2 pb-2 flex-1 overflow-y-auto overflow-x-hidden space-y-0.5">
+        <nav ref={navRef} className="nav-rail-scroll px-2 pb-2 flex-1 overflow-y-auto overflow-x-hidden space-y-0.5">
           {/* Role / Gen / All — filters which nav sections show below.
               Local-only while the role experiences are unfinished. */}
           {import.meta.env.DEV && wide && extraNav && (!isTeamAccount || teamFullAccess) && (
@@ -234,6 +299,11 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
               messages: !inRole && feat.messages && !isGuest && !isTeamAccount && (
                 <Item wide={wide} icon={MessageCircle} label="Messages" active={activeTab === 'messages'} onClick={() => go('messages')} badge={unreadTotal} />
               ),
+              // Office: shared photos and documents (server/officeRules.js).
+              // Not for guests or team logins, as Messages.
+              office: !inRole && feat.office && !isGuest && !isTeamAccount && (
+                <Item wide={wide} icon={Briefcase} label="Office" active={activeTab === 'office'} onClick={() => go('office')} />
+              ),
               // Scouting: the FRC Scouting app. Ours only: a visiting team's
               // scouts have their own, and the access rule refuses it anyway.
               scouting: !inRole && feat.frcScouting && member && (
@@ -263,63 +333,27 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
                 )}
               </>
               ),
-              // Boards: the list opens under the icon when the rail is wide.
+              // Boards: the list is under the icon when the rail is wide, open
+              // from the start if it all fits (the layout effects above);
+              // pressing Boards opens or closes it. Its text must not wrap: it
+              // is measured while the rail is still widening.
               boards: !inRole && (
                 <>
-            <Item
-                  wide={wide}
-              icon={FolderKanban}
-              label="Boards"
-              active={isBoardActive}
-              onClick={() => { if (wide) setBoardsOpen(o => !o); else { setPinned(true); setBoardsOpen(true) } }}
-              trailing={<ChevronRight size={14} className={`mr-2 shrink-0 transition-transform ${boardsOpen ? 'rotate-90' : ''}`} />}
-            />
+            <div ref={boardsRef}>
+              <Item
+                wide={wide}
+                icon={FolderKanban}
+                label="Boards"
+                active={isBoardActive}
+                onClick={() => { if (wide) setBoardsOpen(o => !o); else { setPinned(true); setBoardsOpen(true) } }}
+                trailing={<ChevronRight size={14} className={`mr-2 shrink-0 transition-transform ${boardsOpen ? 'rotate-90' : ''}`} />}
+              />
+            </div>
             {wide && boardsOpen && (
               <div className="ml-4 space-y-1">
                 {boardTabs.map((tab) => (
                   <SubItem key={tab.id} label={tab.name} active={activeTab === tab.id} onClick={() => go(tab.id)} />
                 ))}
-
-                {/* Add/Request Board — hidden for guests */}
-                {(canEditContent || canRequestContent) && (
-                  <div className="pt-1">
-                    {isAdding ? (
-                      <form onSubmit={canEditContent ? handleAddTab : handleRequestBoard} className="space-y-2 px-2">
-                        <input
-                          type="text"
-                          value={newTabName}
-                          onChange={(e) => setNewTabName(e.target.value)}
-                          placeholder="Board name"
-                          className="w-full px-3 py-1.5 border border-gray-300 bg-white text-gray-800 rounded-lg text-sm focus:ring-2 focus:ring-brand-blue-ink focus:border-transparent"
-                          autoFocus
-                        />
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => { setIsAdding(false); setNewTabName('') }}
-                            className="flex-1 px-3 py-1 text-xs text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="submit"
-                            className="flex-1 px-3 py-1 text-xs text-brand-black bg-brand-yellow hover:bg-brand-yellow-dark rounded-lg"
-                          >
-                            {canEditContent ? 'Create' : 'Request'}
-                          </button>
-                        </div>
-                      </form>
-                    ) : (
-                      <button
-                        onClick={() => { setIsAdding(true); setPinned(true) }}
-                        className="w-full flex items-center justify-center gap-1 px-3 py-1.5 bg-brand-blue/30 hover:bg-brand-blue/50 rounded-lg transition-colors text-gray-800 font-medium text-sm"
-                      >
-                        <Plus size={14} />
-                        {canEditContent ? 'Add Board' : 'Request Board'}
-                      </button>
-                    )}
-                  </div>
-                )}
               </div>
             )}
                 </>
@@ -332,7 +366,9 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
             }
             // The usual look's dividers: above Boards, and above Special Controls.
             const ruleBefore = { boards: feat.home || extraNav || feat.messages, 'special-controls': true }
-            const custom = isCustomOrder(navPositions)
+            // Only this part's places count: reordering the lower part
+            // leaves this one looking as usual.
+            const custom = hasPlaces(navPositions, NAV_ITEMS)
             return arrange(NAV_ITEMS.map((i) => i.id), navPositions)
               .filter((id) => entries[id])
               .map((id) => (
@@ -344,10 +380,21 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
           })()}
         </nav>
 
-        {/* Online Now: names need the room, so only when wide. */}
+        {/* Online Now: names need the room, so only when wide, and only if
+            everything above fits without scrolling. When it doesn't, it is
+            still here to be measured, but out of the layout and unseen. The
+            heading neither wraps nor overflows (which would add a sideways
+            scrollbar) while the rail widens: either would change its height
+            just as it is measured. */}
         {wide && feat.onlineNow && onlineUsers && onlineUsers.length > 0 && (
-          <div className="px-4 py-3 border-t border-gray-200 max-h-40 overflow-y-auto">
-            <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Online Now</h3>
+          <div
+            ref={onlineRef}
+            aria-hidden={onlineFits ? undefined : true}
+            className={`shrink-0 px-4 py-3 border-t border-gray-200 max-h-40 overflow-y-auto ${
+              onlineFits ? '' : 'absolute inset-x-0 top-0 invisible pointer-events-none'
+            }`}
+          >
+            <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2 whitespace-nowrap overflow-hidden">Online Now</h3>
             <div className="space-y-1.5">
               {onlineUsers.map((u) => (
                 <div key={u.username} className="flex items-center gap-2 text-sm text-gray-600">
@@ -359,33 +406,57 @@ function Sidebar({ tabs, activeTab, onTabChange, onAddTab, onlineUsers, isTeamAc
           </div>
         )}
 
-        {/* You and the app: what the three-dot menu used to hold. */}
-        <div className="px-2 py-2 border-t border-gray-200 space-y-0.5">
-          {feat.orgChart && member && (
-            <Item wide={wide} icon={GitBranch} label="Org Chart" active={activeTab === 'org-chart'} onClick={() => go('org-chart')} />
-          )}
-          {/* A visiting team's controller gets it too, scoped to their own
-              roster — that is what the account is for. */}
-          {!isGuest && ((!isTeamAccount || teamFullAccess) || canManageOwnTeam) && (
-            <Item wide={wide} icon={Shield} label="User Management" iconClass="text-brand-gold-ink" active={activeTab === 'user-management'} onClick={() => go('user-management')} />
-          )}
-          {feat.suggestions && (
-            <Item wide={wide} icon={Lightbulb} label="Suggestions" iconClass="text-brand-silver-dark" active={activeTab === 'suggestions'} onClick={() => go('suggestions')} />
-          )}
-          {/* Local-only, like RoleSpec and Team Pulse — half-built pages
-              shouldn't be one tap away on the deployed site. */}
-          {feat.specialControls && isCofounder && import.meta.env.DEV && (
-            <Item wide={wide} icon={Construction} label="Unfinished Tabs" iconClass="text-gray-600" active={activeTab === 'unfinished-tabs'} onClick={() => go('unfinished-tabs')} />
-          )}
-          {/* Every What's New entry; the popup shows each version only once. */}
-          <Item
-            wide={wide} icon={Sparkles} label="What's New" iconClass="text-brand-silver-dark"
-            trailing={<span className="text-[10px] text-gray-400 pr-2">v{LATEST_VERSION}</span>}
-            onClick={() => { setShowChangelog(true); setPinned(false); setHovered(false) }}
-          />
-          <Item wide={wide} icon={User} label="Profile" active={activeTab === 'profile'} onClick={() => go('profile')} />
-          <Item wide={wide} icon={Settings} label="Settings" iconClass="text-brand-silver-dark" active={activeTab === 'settings'} onClick={() => go('settings')} />
-          <Item wide={wide} icon={LogOut} label="Log out" danger onClick={() => logout()} />
+        {/* You and the app: what the three-dot menu used to hold. In the
+            order the team's admins chose for this part (navOrder.js); Log
+            out is always last, so it is always in the same place. Its rows get
+            shorter, and then it scrolls, when Boards would not fit otherwise;
+            the same narrow or wide, so the icons don't jump. One child per
+            row: measure counts them, and footHeight knows this spacing. */}
+        <div
+          ref={footRef}
+          className={`shrink-0 px-2 py-2 border-t border-gray-200 space-y-0.5 ${
+            footLimit === null ? '' : 'nav-rail-scroll overflow-y-auto overflow-x-hidden'
+          }`}
+          style={footLimit === null ? undefined : { height: footLimit }}
+        >
+          {(() => {
+            const entries = {
+              'org-chart': feat.orgChart && member && (
+                <Item compact={footCompact} wide={wide} icon={GitBranch} label="Org Chart" active={activeTab === 'org-chart'} onClick={() => go('org-chart')} />
+              ),
+              // A visiting team's controller gets it too, scoped to their own
+              // roster — that is what the account is for.
+              'user-management': !isGuest && ((!isTeamAccount || teamFullAccess) || canManageOwnTeam) && (
+                <Item compact={footCompact} wide={wide} icon={Shield} label="User Management" iconClass="text-brand-gold-ink" active={activeTab === 'user-management'} onClick={() => go('user-management')} />
+              ),
+              suggestions: feat.suggestions && (
+                <Item compact={footCompact} wide={wide} icon={Lightbulb} label="Suggestions" iconClass="text-brand-silver-dark" active={activeTab === 'suggestions'} onClick={() => go('suggestions')} />
+              ),
+              // Local-only, like RoleSpec and Team Pulse — half-built pages
+              // shouldn't be one tap away on the deployed site.
+              'unfinished-tabs': feat.specialControls && isCofounder && import.meta.env.DEV && (
+                <Item compact={footCompact} wide={wide} icon={Construction} label="Unfinished Tabs" iconClass="text-gray-600" active={activeTab === 'unfinished-tabs'} onClick={() => go('unfinished-tabs')} />
+              ),
+              // Every What's New entry; the popup shows each version only once.
+              'whats-new': (
+                <Item
+                  compact={footCompact} wide={wide} icon={Sparkles} label="What's New" iconClass="text-brand-silver-dark"
+                  trailing={<span className="text-[10px] text-gray-400 pr-2">v{LATEST_VERSION}</span>}
+                  onClick={() => { setShowChangelog(true); setPinned(false); setHovered(false) }}
+                />
+              ),
+              profile: (
+                <Item compact={footCompact} wide={wide} icon={User}label="Profile" active={activeTab === 'profile'} onClick={() => go('profile')} />
+              ),
+              settings: (
+                <Item compact={footCompact} wide={wide} icon={Settings} label="Settings" iconClass="text-brand-silver-dark" active={activeTab === 'settings'} onClick={() => go('settings')} />
+              ),
+            }
+            return arrange(NAV_FOOT_ITEMS.map((i) => i.id), navPositions)
+              .filter((id) => entries[id])
+              .map((id) => <div key={id}>{entries[id]}</div>)
+          })()}
+          <Item compact={footCompact} wide={wide} icon={LogOut} label="Log out" danger onClick={() => logout()} />
         </div>
       </aside>
       {showChangelog && <ChangelogModal onClose={() => setShowChangelog(false)} />}

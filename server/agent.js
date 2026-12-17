@@ -9,8 +9,12 @@
 //   GET  /suggestions/<id>              one suggestion, the same fields
 //   GET  /plans[?status=a,b]            the plans (planRules.js)
 //   POST /plans/<suggestion id>         move a plan along, only the agent's own steps (planRules.js)
+//   GET  /releases[?status=a,b]         the releases approvers grouped plans into, with their plans
+//   POST /releases/<version>            move a release along, only the agent's own steps (planRules.js)
 //   GET  /approvers                     the plan approvers' emails, for alerts
-//   POST /notify  {emails, title, body} an in-app notification to those accounts
+//   POST /notify  {emails, title, body} an in-app notification to those accounts (at most 10),
+//                                       and a phone alert to the plan approvers among them who
+//                                       turned them on (push.js)
 //
 // Never the author's name: the agent only needs the idea. It cannot read any
 // other table or change anything else, and it can never approve a plan or
@@ -24,7 +28,11 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { publish } from './realtime.js'
-import { agentPlans, boundApproverEmails } from './planRules.js'
+import { agentPlans, agentReleases, boundApproverEmails, approverEntries } from './planRules.js'
+
+// The most accounts one alert goes to (the approvers and the agent's few extra addresses).
+const MAX_NOTIFY = 10
+import { sendPush } from './push.js'
 
 const META = 'agent_key_sha256'
 const sha256 = (s) => createHash('sha256').update(String(s)).digest()
@@ -85,6 +93,7 @@ export async function handleAgent(method, path, query, body, req) {
   }
 
   if (path === '/plans' || path.startsWith('/plans/')) return agentPlans(method, path, query, body)
+  if (path === '/releases' || path.startsWith('/releases/')) return agentReleases(method, path, query, body)
 
   if (method === 'GET' && path === '/approvers') return json(200, await boundApproverEmails())
 
@@ -93,6 +102,7 @@ export async function handleAgent(method, path, query, body, req) {
     const title = String(body?.title || '').slice(0, 120)
     const text = String(body?.body || '').slice(0, 400)
     if (!emails.length || !title) return json(400, { error: 'emails and title are required' })
+    if (emails.length > MAX_NOTIFY) return json(400, { error: `At most ${MAX_NOTIFY} accounts at once` })
     const { rows: users } = await pool.query('select id from auth_users where lower(email) = any($1)', [emails])
     const changes = []
     await transaction(async (db) => {
@@ -107,7 +117,11 @@ export async function handleAgent(method, path, query, body, req) {
       }
     })
     publish(changes)
-    return json(200, { notified: users.length })
+    // A phone alert looks like the app itself speaking, and the agent reads text any
+    // teammate wrote: only the plan approvers ever get one from here (1.9.0).
+    const approverIds = new Set((await approverEntries()).filter((e) => e.id).map((e) => e.id))
+    const pushed = await sendPush(users.map((u) => String(u.id)).filter((id) => approverIds.has(id)), { title, body: text })
+    return json(200, { notified: users.length, pushed })
   }
 
   return json(404, { error: 'Not found' })

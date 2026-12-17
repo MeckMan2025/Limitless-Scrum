@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { ExternalLink, ClipboardList, Loader2 } from 'lucide-react'
+import { useUser } from '../contexts/UserContext'
+import { fillScouterName } from '../lib/scoutingName'
 
 // The team's FRC Scouting app, shown as it is.
 //
@@ -10,12 +12,17 @@ import { ExternalLink, ClipboardList, Loader2 } from 'lucide-react'
 // this app's own address, so it is ours rather than someone else's page and
 // needs no sandbox. It does need the camera, to read other phones' QR codes.
 //
-// Its data is not in this app's database and does not follow a Scrum sign-in:
-// each phone keeps its own, as it always has.
+// The scouter's name is filled in from the Scrum sign-in when none is saved yet
+// (lib/scoutingName.js). Its entries are still not in this app's database and
+// do not follow a sign-in: each phone keeps its own, as it always has.
 const SCOUTING_URL = `${import.meta.env.BASE_URL}scouting/FRC-Scouting.html`
 
 export default function ScoutingTab() {
+  const { username } = useUser()
   const [loading, setLoading] = useState(true)
+  // In an initializer, not an effect: the scouting app reads the name as it
+  // starts, so it has to be saved before the frame below exists.
+  useState(() => fillScouterName(username))
 
   return (
     <div className="flex-1 flex flex-col min-h-0 p-2 sm:p-4 gap-2">

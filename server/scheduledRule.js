@@ -14,6 +14,7 @@ import { pool, readTable } from './db.js'
 import { parsePrefer } from './restWrite.js'
 import { authorizeAdmin, teamKey } from './functions.js'
 import { canAddEvents } from './notify.js'
+import { callerScope } from './teamScope.js'
 
 export const SCHEDULED = 'scheduled_notifications'
 const deny = (message) => ({ status: 403, body: { code: '42501', message, details: null, hint: null }, headers: {} })
@@ -37,13 +38,14 @@ export async function guardScheduled(method, query, body, req, claims) {
     if (!me) return deny('Make your profile first')
     const team = teamKey(me.team_number)
     const lead = !!(await authorizeAdmin(claims))
+    const mayAdd = canAddEvents(me, (await callerScope(claims))?.permissions)
     const events = await readTable(pool, 'calendar_events')
     const pending = (await readTable(pool, SCHEDULED)).filter((x) => x.status === 'pending')
     const asked = new Set()
     for (const r of rows) {
       const ev = events.find((e) => String(e.id) === String(r.event_id))
       if (!ev || teamKey(ev.owner_team ?? ev.team_number) !== team) return deny("That isn't your team's event")
-      if (!lead && !(String(ev.added_by_user_id) === String(claims.sub) && canAddEvents(me))) return deny('Only whoever added the event, or a lead, sets its reminder')
+      if (!lead && !(String(ev.added_by_user_id) === String(claims.sub) && mayAdd)) return deny('Only whoever added the event, or a lead, sets its reminder')
       if (asked.has(String(ev.id)) || pending.some((x) => String(x.event_id) === String(ev.id))) return deny('That event already has a reminder waiting')
       asked.add(String(ev.id))
       if (Number.isNaN(Date.parse(r.send_at))) return deny('When should it be sent? (send_at)')

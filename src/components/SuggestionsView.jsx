@@ -8,7 +8,7 @@ import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { notify } from '../lib/notify'
 import NotificationBell from './NotificationBell'
-import { usePlans, PlanBadge, PlansPanel } from './SuggestionPlans'
+import { usePlans, PlanBadge, PlanActivity, PlansPanel } from './SuggestionPlans'
 import { channelName } from '../lib/realtimeChannel'
 import { suggestionsText, byPriority } from '../lib/suggestionCopy'
 
@@ -92,6 +92,16 @@ const STATUS_STYLES = {
   denied: 'bg-red-100 text-red-600',
 }
 
+// The suggestion agent looks for newly approved ideas every 10 minutes and
+// plans them by itself. Only an idea still without a plan an hour after its
+// approval (or with no approval time saved) may need an approver to ask.
+const PLAN_WAIT_MS = 60 * 60 * 1000
+
+function planIsComing(s) {
+  const decided = s.decided_at ? new Date(s.decided_at).getTime() : NaN
+  return Date.now() - decided < PLAN_WAIT_MS // false when the time is missing or invalid
+}
+
 // A reviewer's reply, under the idea. The server stamps who wrote it and when.
 function ReplyBubble({ s, formatDate }) {
   if (!s.reply) return null
@@ -107,6 +117,24 @@ function ReplyBubble({ s, formatDate }) {
   )
 }
 
+// A half-written suggestion, kept on this device until it is sent, cleared or
+// the person logs out (which empties localStorage). Keyed by account id so one
+// person's text never shows to another on a shared computer.
+const draftKey = (userId) => `scrum-suggestion-draft-${userId}`
+
+function readDraft(userId) {
+  if (!userId) return ''
+  try { return localStorage.getItem(draftKey(userId)) || '' } catch { return '' }
+}
+
+function saveDraft(userId, text) {
+  if (!userId) return
+  try {
+    if (text) localStorage.setItem(draftKey(userId), text)
+    else localStorage.removeItem(draftKey(userId))
+  } catch { /* storage full or blocked: the box still works, it just isn't kept */ }
+}
+
 function SuggestionsView() {
   const { username, user } = useUser()
   const { canReviewSuggestions, canSubmitSuggestions, myTeamNumber} = usePermissions()
@@ -115,12 +143,19 @@ function SuggestionsView() {
   const [newSuggestion, setNewSuggestion] = useState('')
   const [submitError, setSubmitError] = useState('')
 
+  // Bring back what this person had typed. The account can arrive after the
+  // page opens, so anything already in the box wins over the saved copy.
+  useEffect(() => {
+    const saved = readDraft(user?.id)
+    if (saved) setNewSuggestion(prev => prev || saved)
+  }, [user?.id])
+
   const isReviewer = canReviewSuggestions
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
   const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
   const headers = restHeaders()
   // Claude's plans for approved ideas, and whether this person approves them.
-  const { plans, canApprove, act } = usePlans(!!username)
+  const { plans, releases, canApprove, act, dismissed, dismissedLoaded, dismissing, dismissLive } = usePlans(!!username, user?.id)
   const [planError, setPlanError] = useState('')
 
   // Load suggestions
@@ -198,6 +233,7 @@ function SuggestionsView() {
 
     setSuggestions(prev => [suggestion, ...prev])
     setNewSuggestion('')
+    saveDraft(user?.id, '')
 
     try {
       const { error } = await supabase
@@ -231,7 +267,10 @@ function SuggestionsView() {
     if (!suggestion) return
     setSubmitError('')
     const change = priority !== undefined ? { status, priority } : { status }
-    setSuggestions(prev => prev.map(s => s.id === id ? { ...s, ...change } : s))
+    // decided_at is only for the copy on screen, so the card can say right away
+    // that a plan is coming; the server stamps the real one.
+    const decided_at = new Date().toISOString()
+    setSuggestions(prev => prev.map(s => s.id === id ? { ...s, ...change, decided_at } : s))
 
     // Checked: an approval that never saved would never reach the suggestion
     // agent, and used to look approved until the page reloaded.
@@ -340,7 +379,7 @@ function SuggestionsView() {
       </h2>
       <textarea
         value={newSuggestion}
-        onChange={(e) => setNewSuggestion(e.target.value)}
+        onChange={(e) => { setNewSuggestion(e.target.value); saveDraft(user?.id, e.target.value) }}
         placeholder="Type your suggestion here..."
         rows={4}
         className="w-full px-4 py-3 border rounded-xl focus:ring-2 focus:ring-brand-yellow focus:border-transparent resize-none text-sm"
@@ -382,7 +421,8 @@ function SuggestionsView() {
             {loadError && <p className="text-sm text-red-500 text-center">{loadError}</p>}
             <CopySuggestions list={suggestions} />
 
-            <PlansPanel plans={plans} suggestions={suggestions} canApprove={canApprove} act={act} formatDate={formatDate} />
+            <PlansPanel plans={plans} releases={releases} suggestions={suggestions} canApprove={canApprove} act={act} formatDate={formatDate}
+              dismissed={dismissed} dismissedLoaded={dismissedLoaded} dismissing={dismissing} dismissLive={dismissLive} />
 
             {[
               // Anything not yet decided counts as pending. Dismissing an idea
@@ -449,9 +489,11 @@ function SuggestionsView() {
                             <PlanBadge plan={plans[s.id]} />
                             <span className="text-[11px] text-gray-400">{plans[s.id].title ? `Plan: ${plans[s.id].title}` : 'Details under Plans and releases'}</span>
                           </div>
+                        ) : planIsComing(s) ? (
+                          <p className="mt-2 text-[11px] text-gray-400">Claude will write a plan automatically, usually starting within 10 minutes. No need to ask.</p>
                         ) : (
                           <div className="mt-2 flex items-center gap-2 flex-wrap">
-                            <p className="text-[11px] text-gray-400">Claude writes a plan for approved ideas; it shows up under Plans and releases.</p>
+                            <p className="text-[11px] text-gray-400">No plan has started yet.</p>
                             {canApprove && (
                               <button
                                 onClick={async () => { setPlanError(''); const e = await act('request_plan', s.id); if (e) setPlanError(e) }}
@@ -563,6 +605,7 @@ function SuggestionsView() {
                       <span className="text-xs text-gray-400">{s.created_at ? formatDate(s.created_at) : 'Just now'}{s.edited_at ? ' · edited' : ''}</span>
                       <PriorityBadge p={s.priority} />
                     </div>
+                    {s.status === 'approved' && <PlanActivity plan={plans[s.id]} />}
                     <SuggestionText s={s} canEdit={s.status !== 'denied'} onSave={(text) => saveFields(s.id, { text })} />
                     <ReplyBubble s={s} formatDate={formatDate} />
                   </div>

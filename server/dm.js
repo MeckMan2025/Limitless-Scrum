@@ -40,6 +40,10 @@
 //            messages are deleted.
 //   live     a group's changes go only to its members who haven't left.
 //
+// "Typing…" (functions.js 'typing'): only the people in an existing
+// conversation are told, and only by someone who is in it (typingAudience).
+// Nothing about it is stored.
+//
 // A refused write is answered the way PostgREST would: 400 23514 for input
 // that breaks a rule of the table, 403 42501 for a write you are not allowed.
 //
@@ -123,6 +127,58 @@ export async function visibleRows(db, claims) {
     [DM_TABLE, id],
   )
   return rows.map((r) => fromStore(r.data)).filter((r) => !hiddenFor(r).includes(id))
+}
+
+// Who to tell that the caller is typing to `to`: a person's id, or 'g:' plus
+// the conversation id for a group, as the app names conversations. Nobody
+// unless the caller is in that conversation now, so a signal can't reach (or
+// come from) anyone outside it.
+// How often one person's typing is passed on (1.9.0): the app sends at most
+// one every few seconds; more than this is dropped before any database work.
+export const TYPING_GAP_MS = 250
+export const TYPING_PER_MINUTE = 60
+const typedAt = new Map() // sender id -> { last: Map(to -> ms), times: [ms] }
+export function typingAllowed(claims, to, now = Date.now()) {
+  const id = me(claims)
+  const t = typedAt.get(id) || { last: new Map(), times: [] }
+  t.times = t.times.filter((x) => now - x < 60_000)
+  const key = String(to)
+  if (now - (t.last.get(key) || 0) < TYPING_GAP_MS || t.times.length >= TYPING_PER_MINUTE) { typedAt.set(id, t); return false }
+  t.last.set(key, now)
+  if (t.last.size > 200) t.last = new Map([...t.last].slice(-100))
+  t.times.push(now)
+  typedAt.set(id, t)
+  return true
+}
+
+export async function typingAudience(db, claims, to) {
+  const id = me(claims)
+  if (!id || typeof to !== 'string' || !to || to === id) return []
+  // Only someone who could send a message there may say they're typing one:
+  // not a guest or a team login, and one to one only on the same team (checkSend, newMessage).
+  const teamLogin = /^team\d+@teams\.radical$/i.test(String(claims?.email || ''))
+  const profiles = await readTable(db, 'profiles')
+  const profileOf = (pid) => profiles.find((p) => String(p.id) === pid)
+  if (teamLogin || !canReceive(profileOf(id))) return []
+  if (!to.startsWith('g:') && teamKey(profileOf(to)?.team_number) !== teamKey(profileOf(id)?.team_number)) return []
+  if (to.startsWith('g:')) {
+    // Any one message will do: they all carry the members and who has left.
+    const { rows } = await db.query(
+      `select data from rows where tbl = $1 and data->>'conversation_id' = $2 limit 1`,
+      [DM_TABLE, to.slice(2)],
+    )
+    const row = rows.length ? fromStore(rows[0].data) : null
+    if (!isGroup(row) || !canSee(claims, row)) return []
+    return row.members.map(String).filter((m) => m !== id && !hiddenFor(row).includes(m))
+  }
+  // One-to-one: a message between the two that neither has hidden.
+  const { rowCount } = await db.query(
+    `select 1 from rows where tbl = $1
+       and ((data->>'sender_id' = $2 and data->>'recipient_id' = $3) or (data->>'sender_id' = $3 and data->>'recipient_id' = $2))
+       and not (coalesce(data->'hidden_for', '[]'::jsonb) ?| array[$2, $3]::text[]) limit 1`,
+    [DM_TABLE, id, to],
+  )
+  return rowCount ? [to] : []
 }
 
 // Refuse what a write can never do on this table, before any row is touched.

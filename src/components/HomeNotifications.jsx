@@ -11,7 +11,8 @@ import { channelName } from '../lib/realtimeChannel'
 // stayed hidden until you opened it. This card spells out each unread one
 // (what, the detail, when) with a button to mark it read, and is not drawn at
 // all when there is nothing unread. The bell is still there, with the whole
-// history.
+// history. Marking one read here clears it from the inbox, the bell included,
+// so a notification dealt with on the home page is not waiting there again.
 
 const url = import.meta.env.VITE_SUPABASE_URL
 const SHOWN = 5
@@ -41,15 +42,13 @@ export default function HomeNotifications() {
     return () => { supabase.removeChannel(ch) }
   }, [me, load])
 
-  const patch = (query) => ensureUserToken().then(() => fetch(`${url}/rest/v1/notifications?${query}`, {
-    method: 'PATCH',
-    headers: restHeaders({ 'Content-Type': 'application/json', Prefer: 'return=minimal' }),
-    body: JSON.stringify({ read: true }),
-  })).catch(() => {}).finally(load)
-
+  // Read here means dealt with: it is deleted, not just marked read, so the
+  // bell (which keeps read ones as history) drops it too.
   const markRead = (id) => {
     setItems(prev => prev.filter(n => n.id !== id))
-    patch(`id=eq.${encodeURIComponent(id)}`)
+    ensureUserToken().then(() => fetch(`${url}/rest/v1/notifications?id=eq.${encodeURIComponent(id)}`, {
+      method: 'DELETE', headers: restHeaders(),
+    })).catch(() => {}).finally(load)
   }
   // Clear, as in the bell: these leave the inbox for good, not just marked read.
   const clearAll = () => {
@@ -84,7 +83,7 @@ export default function HomeNotifications() {
               {n.body && <p className="text-sm text-gray-600 break-words">{n.body}</p>}
               <p className="text-xs text-gray-500 mt-0.5">{whenText(n.created_at)}</p>
             </div>
-            <button type="button" onClick={() => markRead(n.id)} title="Mark read" aria-label={`Mark read: ${n.title || 'notification'}`}
+            <button type="button" onClick={() => markRead(n.id)} title="Mark read and clear" aria-label={`Mark read and clear: ${n.title || 'notification'}`}
               className="shrink-0 p-1.5 rounded-lg text-gray-500 hover:text-green-700 hover:bg-green-50">
               <Check size={16} />
             </button>

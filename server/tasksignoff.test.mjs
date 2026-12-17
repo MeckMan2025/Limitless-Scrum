@@ -5,8 +5,9 @@
 
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+import pg from 'pg'
 import { start } from './test-harness.mjs'
-import { departmentsOf, signoffState, LEAD_TAGS, ANY_LEAD } from '../src/lib/taskSignoff.js'
+import { departmentsOf, signoffState, signoffSummary, LEAD_TAGS, ANY_LEAD } from '../src/lib/taskSignoff.js'
 
 let h
 const P = {}
@@ -37,6 +38,8 @@ before(async () => {
   await make('both', 'Bo Both', ['Co-Business Lead', 'Technical Lead'])
   await make('cof', 'Cy Founder', ['Co-Founder'])
   await make('pm', 'Pam Manager', ['Project Manager'])
+  await make('copm', 'Cam Comanager', ['Co-Project Manager'])
+  await make('pmbl', 'Pat Twohats', ['Project Manager', 'Business Lead'])
   await make('mem', 'Ann Member', ['Programming'])
   await make('lou', 'Lou Lead', ['CAD'])
   // Another team's Business Lead: their team is set the way User Management does it.
@@ -276,6 +279,97 @@ test('only a lead reopens a completed task or undoes its sign-offs (Andrew, 1.8.
   // Unsigned at 100%: a member may still move it back.
   const u = await add({ sides: ['business'] })
   assert.equal((await patch('mem', u.id, { status: '75' })).status, 200)
+})
+
+test('the Project Manager signs for the missing leads once another lead has signed (1.8.8)', async () => {
+  const t = await add({})
+  const early = await markDone('pm', t.id)
+  assert.equal(early.status, 403, 'nobody has signed yet')
+  assert.match(early.body.message, /another lead must sign/i)
+  assert.deepEqual((await row(t.id)).done_signoffs, {})
+  const first = (await markDone('bl', t.id)).body[0]
+  assert.equal(first.done_signoffs.business.by_id, P.bl.id, 'a sign-off keeps who made it')
+  assert.equal(first.done_signoffs.business.as, undefined)
+  const r = await markDone('pm', t.id)
+  assert.equal(r.status, 200)
+  const done = r.body[0]
+  assert.equal(done.status, 'completed')
+  assert.equal(done.done_signoffs.business.by, 'Bea Business', 'the first sign-off is left alone')
+  const { by, by_id, as } = done.done_signoffs.hardware
+  assert.deepEqual({ by, by_id, as }, { by: 'Pam Manager', by_id: P.pm.id, as: 'Project Manager' })
+  assert.equal(signoffSummary(done), 'Business ✓ Bea · Technical ✓ Pam (Project Manager)')
+  // Three departments: one sign-off is enough for them to cover the other two.
+  const three = await add({ sides: ['business', 'hardware', 'software'] })
+  assert.equal((await markDone('cpl', three.id)).status, 200)
+  const all = (await markDone('pm', three.id)).body[0]
+  assert.equal(all.status, 'completed')
+  assert.equal(all.done_signoffs.business.as, 'Project Manager')
+  assert.equal(all.done_signoffs.hardware.as, 'Project Manager')
+})
+
+test("a Project Manager's own sign-off is not the other lead's (1.8.8)", async () => {
+  const t = await add({ sides: ['business', 'hardware', 'software'] })
+  const own = (await markDone('pmbl', t.id)).body[0]
+  assert.equal(own.status, 'done', 'signed as Business Lead only')
+  assert.deepEqual(Object.keys(own.done_signoffs), ['business'])
+  assert.equal(own.done_signoffs.business.as, undefined)
+  const again = await markDone('pmbl', t.id)
+  assert.equal(again.status, 403, 'alone, they go no further')
+  assert.match(again.body.message, /another lead must sign/i)
+  assert.equal((await markDone('tl', t.id)).status, 200)
+  const r = (await markDone('pmbl', t.id)).body[0]
+  assert.equal(r.status, 'completed', 'a different person has signed')
+  assert.equal(r.done_signoffs.software.as, 'Project Manager')
+  // Another lead first: one press signs their own department and the missing one.
+  const u = await add({ sides: ['business', 'hardware', 'software'] })
+  assert.equal((await markDone('tl', u.id)).status, 200)
+  const both = (await markDone('pmbl', u.id)).body[0]
+  assert.equal(both.status, 'completed')
+  assert.equal(both.done_signoffs.business.as, undefined, 'their own department')
+  assert.equal(both.done_signoffs.software.as, 'Project Manager')
+})
+
+test('nobody else stands in, and a single department still needs its own lead (1.8.8)', async () => {
+  const t = await add({})
+  assert.equal((await markDone('bl', t.id)).status, 200)
+  for (const who of ['copm', 'cof', 'mem']) assert.equal((await markDone(who, t.id)).status, 403, who)
+  assert.equal((await row(t.id)).status, 'done')
+  const one = await add({ sides: ['hardware'] })
+  const r = await markDone('pm', one.id)
+  assert.equal(r.status, 403)
+  assert.match(r.body.message, /Only the Technical lead or co-lead/)
+  assert.equal((await markDone('tl', one.id)).body[0].status, 'completed')
+})
+
+test('older sign-offs, saved without an id, are told apart by name (1.8.8)', async () => {
+  const own = await add({}), other = await add({})
+  assert.equal((await markDone('pmbl', own.id)).status, 200)
+  assert.equal((await markDone('bl', other.id)).status, 200)
+  // As they were saved before 1.8.8.
+  const db = new pg.Client({ host: h.env.PGHOST, port: Number(h.env.PGPORT), user: h.env.PGUSER, database: h.env.PGDATABASE })
+  await db.connect()
+  try {
+    for (const t of [own, other]) {
+      await db.query(`update scrum.rows set data = data #- '{done_signoffs,business,by_id}' where tbl = 'tasks' and id = $1`, [t.id])
+    }
+  } finally { await db.end() }
+  assert.equal((await row(own.id)).done_signoffs.business.by_id, undefined)
+  assert.equal((await markDone('pmbl', own.id)).status, 403, 'their own, by name')
+  assert.equal((await markDone('pmbl', other.id)).body[0].status, 'completed', "someone else's, by name")
+})
+
+test('the app offers a stand-in only when the server allows it (1.8.8)', () => {
+  const me = { id: 'pam', name: 'Pam Manager' }
+  const task = (doneSignoffs, sides = ['business', 'hardware']) => ({ status: 'done', sides, doneSignoffs })
+  const signed = { business: { by: 'Bea Business', by_id: 'bea' } }
+  const standIn = (t, tags = ['Project Manager'], who = me) => signoffState(t, tags, who).standIn
+  assert.deepEqual(standIn(task({})), [])
+  assert.deepEqual(standIn(task(signed)), ['hardware'])
+  assert.deepEqual(signoffState(task(signed), ['Project Manager'], me).mine, [], 'kept apart from their own')
+  assert.deepEqual(standIn(task(signed), ['Co-Project Manager']), [])
+  assert.deepEqual(standIn(task({ business: { by: 'Old Name', by_id: 'pam' } })), [], 'the id decides, not the name')
+  assert.deepEqual(standIn(task({ business: { by: 'Pam Manager', by_id: 'pam2' } })), ['hardware'], 'a namesake is someone else')
+  assert.deepEqual(standIn(task({ business: {} })), [], 'nobody can tell who signed')
 })
 
 test('Presentation is part of Business: its Lead signs Business, its co-lead signs nothing (Andrew, 1.8.0)', () => {

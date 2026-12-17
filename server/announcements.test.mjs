@@ -70,6 +70,23 @@ test('a lead deletes one, and must say which', async () => {
   assert.equal((await h.rest(P.member.token, 'GET', `${T}?id=eq.${a.id}`)).body.length, 0)
 })
 
+test('an Admin can change which positions manage announcements (Settings › Position permissions)', async () => {
+  const permit = async (data) => assert.equal((await h.rest(P.boss.token, 'POST', '/scouting_schedule', {
+    body: { id: 'position_permissions', data }, headers: { Prefer: 'resolution=merge-duplicates, return=representation' },
+  })).status, 201)
+  await permit({ Programming: { announcements: true }, 'Project Manager': { announcements: false } })
+  const made = await h.rest(P.member.token, 'POST', T, { body: { body: 'From a ticked position' } })
+  assert.equal(made.status, 201, JSON.stringify(made.body))
+  const at = `${T}?id=eq.${made.body[0].id}`
+  assert.equal((await h.rest(P.lead.token, 'POST', T, { body: { body: 'From an unticked one' } })).status, 403)
+  assert.equal((await h.rest(P.lead.token, 'PATCH', at, { body: { body: 'Changed' } })).status, 403)
+  assert.equal((await h.rest(P.lead.token, 'DELETE', at)).status, 403)
+  assert.equal((await h.rest(P.member.token, 'PATCH', at, { body: { body: 'Edited' } })).status, 200)
+  assert.equal((await h.rest(P.member.token, 'DELETE', at)).body.length, 1)
+  await permit({ Programming: null, 'Project Manager': null })
+  assert.equal((await h.rest(P.member.token, 'POST', T, { body: { body: 'Not any more' } })).status, 403)
+})
+
 test('signed out, nothing', async () => {
   assert.equal((await h.api('GET', `/rest/v1${T}`)).status, 401)
 })

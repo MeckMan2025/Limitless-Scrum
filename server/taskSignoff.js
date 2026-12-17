@@ -9,8 +9,11 @@
 // - only the task's own team signs: a lead of another team (owner_team; null
 //   is the home team) is refused;
 // - the caller signs every department still waiting that they may sign for,
-//   stamped { by: their profile name, at: now } into done_signoffs; if they may
-//   sign none, it's refused;
+//   stamped { by: their profile name, by_id: their account id, at: now } into
+//   done_signoffs; if they may sign none, it's refused;
+// - a Project Manager also signs for the departments whose leads are missing,
+//   stamped as: 'Project Manager' too, but only when someone else's sign-off
+//   was already saved before this press: never one person alone;
 // - when every department has signed, the task becomes 'completed' with
 //   completed_at now; until then it stays at 100%, waiting.
 //
@@ -38,7 +41,7 @@
 import { writeNotifications } from './notify.js'
 import { pool, readTable } from './db.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
-import { departmentsOf, departmentLabel, signerTags, canSign, sameDepartments, normalSide, isDepartmentSide } from '../src/lib/taskSignoff.js'
+import { departmentsOf, departmentLabel, signerTags, signoffState, STAND_IN_TAG, sameDepartments, normalSide, isDepartmentSide } from '../src/lib/taskSignoff.js'
 import { LEAD_TAGS } from '../src/lib/leadTags.js'
 
 const COMPLETED = 'completed', DONE = 'done'
@@ -121,14 +124,18 @@ export function stampTask(row, old, who, now) {
     if (!who.signable) throw refusal(400, 'Mark one task done at a time, with Mark Done')
     if (wasStatus !== DONE) throw refusal(409, 'Move the task to 100% before marking it done')
     if (!sameDepartments(out, old)) throw refusal(409, 'Save the change to its sides first, then mark it done')
-    const depts = departmentsOf(out)
-    const mine = depts.filter((d) => !out.done_signoffs[d] && canSign(who.tags, d))
-    if (!mine.length) {
-      const waiting = depts.filter((d) => !out.done_signoffs[d])
+    // Worked out before anything is stamped below, so this press's own
+    // sign-off can't be the one that lets a Project Manager stand in.
+    const { depts, waiting, mine, standIn } = signoffState(out, who.tags, who)
+    if (!mine.length && !standIn.length) {
+      if (waiting.length && depts.length > 1 && who.tags.includes(STAND_IN_TAG)) {
+        throw refusal(403, 'Another lead must sign this task off first; then the Project Manager can sign for the rest')
+      }
       const names = waiting.map((d) => (d === 'lead' ? 'a lead' : `the ${departmentLabel(d)} lead or co-lead`)).join(' and ')
       throw refusal(403, waiting.length ? `Only ${names} can mark this task done` : 'Already signed off')
     }
-    for (const d of mine) out.done_signoffs[d] = { by: who.name, at: now }
+    for (const d of mine) out.done_signoffs[d] = { by: who.name, by_id: who.id, at: now }
+    for (const d of standIn) out.done_signoffs[d] = { by: who.name, by_id: who.id, at: now, as: STAND_IN_TAG }
     if (depts.every((d) => out.done_signoffs[d])) {
       out.status = COMPLETED
       out.completed_at = now

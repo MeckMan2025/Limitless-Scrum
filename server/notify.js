@@ -20,6 +20,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { LEAD_TAGS } from '../src/lib/leadTags.js'
+import { hasPermission } from '../src/lib/permissionRules.js'
 import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { publish } from './realtime.js'
 import { authorizeAdmin, teamKey, isTeamLogin } from './functions.js'
@@ -65,6 +66,13 @@ const byNames = (all, team, names) => {
 // ---- stage 2: suggestions, requests, announcements ----------------------------
 
 const clip = (t, n) => { const s = String(t ?? '').trim(); return s.length > n ? `${s.slice(0, n)}…` : s }
+// An announcement without its **bold** and _italic_ markers, bullets as "• ",
+// so the bell doesn't show raw asterisks. The same rule as plainAnnouncement
+// in src/lib/announcementText.js (an "_" only counts at a word's edge).
+const plainAnnouncement = (t) => String(t ?? '')
+  .replace(/\*\*(?=[^\s*])([^\n]*?[^\s*])\*\*/g, '$1')
+  .replace(/(?<![\p{L}\p{N}_])_(?=[^\s_])([^\n]*?[^\s_])_(?![\p{L}\p{N}_])/gu, '$1')
+  .replace(/^- /gm, '• ')
 const hasTag = (p, tags) => tagsOf(p).some((t) => tags.includes(t))
 const onTeam = (all, team) => all.filter((p) => teamKey(p.team_number) === team)
 const byId = (all, id) => all.find((p) => String(p.id) === String(id))
@@ -83,7 +91,8 @@ const authorOf = (all, s) => byId(all, s.author_id || s.user_id)
 
 // Requests: who reviews which kind. Any lead: the app's own list (leadTags.js).
 // Who may put events on the calendar (usePermissions canAddEventsFromTags).
-export const canAddEvents = (p) => hasTag(p, ['Co-Founder', ...LEAD_TAGS, 'Outreach', 'Finance'])
+// saved: what our Admins changed (teamScope.js callerScope's permissions).
+export const canAddEvents = (p, saved) => hasPermission(tagsOf(p), 'calendarEvents', saved)
 const FULL_LEADS = ['Co-Founder', 'Mentor', 'Coach', 'Team Lead', 'Project Manager']
 const reviews = (type, p) => (type === 'expense'
   ? hasTag(p, ['Finance', 'Business Lead', ...FULL_LEADS])
@@ -236,7 +245,7 @@ const STAGE2 = {
     const everyone = a.audience?.everyone || !roles.length
     return {
       notes: onTeam(all, who.team).filter((p) => everyone || hasTag(p, roles)).map((p) => ({
-        to: p, type: 'announcement', title: `Announcement from ${a.created_by || 'a lead'}`, body: clip(a.body, 140), key: `announcement:${a.id}`,
+        to: p, type: 'announcement', title: `Announcement from ${a.created_by || 'a lead'}`, body: clip(plainAnnouncement(a.body), 140), key: `announcement:${a.id}`,
       })),
       who,
     }

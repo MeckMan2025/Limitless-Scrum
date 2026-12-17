@@ -39,6 +39,8 @@ export function noteChanges(changes) {
 
 // Is this API request one to record? kind: 'rest', 'functions', 'agent', 'storage'.
 export function audited(kind, method, name, body) {
+  // "Typing…" comes every few seconds while someone writes, and stores nothing.
+  if (kind === 'functions' && name === 'typing') return false
   if (kind === 'functions') return !(name === 'suggestion-plan' && READ_ONLY_ACTIONS.has(String(body?.action ?? '')))
   return WRITES.has(method)
 }

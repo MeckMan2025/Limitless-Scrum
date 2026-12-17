@@ -538,6 +538,64 @@ class InstallPs1(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
 
+class Releases(unittest.TestCase):
+    """Since 1.9.0: plans built on branches of their own, put together into one release."""
+
+    def test_branch_names_are_safe_refs(self):
+        self.assertEqual(agent.branch_of("abc-123"), "suggestion/abc-123")
+        self.assertEqual(agent.branch_of("../x y;rm -rf"), "suggestion/x-y-rm--rf")
+        self.assertEqual(agent.branch_of("a..b.lock"), "suggestion/a-b-lock")
+        self.assertEqual(agent.branch_of("..."), "suggestion/plan")
+
+    def test_release_entry_is_data_not_code(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "src", "data"))
+            path = os.path.join(d, "src", "data", "changelog.js")
+            with open(path, "w") as f:
+                f.write("// head\nexport const CHANGELOG = [\n  { version: '1.0.0', date: '2026-01-01', items: ['x'] },\n]\n"
+                        "export const compareVersions = () => 0\n")
+            with mock.patch.object(agent, "CLONE", d):
+                agent.add_release_entry("1.9.1", ["✨ One", "it's \"quoted\" `${process.exit(1)}`', }]; evil()//"])
+            out = subprocess.run(["node", "--input-type=module", "-e",
+                                  f"import({json.dumps(path)}).then(m => console.log(JSON.stringify(m.CHANGELOG)))"],
+                                 capture_output=True, text=True, check=True).stdout
+            entries = json.loads(out)
+            self.assertEqual(entries[0]["version"], "1.9.1")
+            self.assertEqual(entries[0]["items"][1], "it's \"quoted\" `${process.exit(1)}`', }]; evil()//")
+            self.assertEqual(entries[1]["version"], "1.0.0")
+
+    def test_release_entry_refuses_an_unusual_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "src", "data"))
+            with open(os.path.join(d, "src", "data", "changelog.js"), "w") as f:
+                f.write("export const CHANGELOG = [{ version: '1.0.0' }]\n")
+            with mock.patch.object(agent, "CLONE", d), self.assertRaises(RuntimeError):
+                agent.add_release_entry("1.9.1", ["x"])
+
+    def test_a_plan_in_a_release_is_built_on_its_branch_not_previewed(self):
+        """Through the real claude() command, so the platform port's signature is covered too."""
+        moves, remote, ran = [], [], []
+        def run(cmd, **kw):
+            ran.append(kw)
+            return json.dumps({"result": "done"})
+        with mock.patch.object(agent, "sync_clone"), mock.patch.object(agent, "git", return_value="abc\n"), \
+                mock.patch.object(agent, "read_bytes", return_value=b""), \
+                mock.patch.object(agent, "PROMPTS", os.path.join(os.path.dirname(os.path.abspath(agent.__file__)), "prompts")), \
+                mock.patch.object(agent, "run", side_effect=run), \
+                mock.patch.object(agent, "refuse_protected", return_value=["src/x.js"]), \
+                mock.patch.object(agent, "check"), mock.patch.object(agent, "alert"), mock.patch.object(agent, "log"), \
+                mock.patch.object(agent, "git_remote", side_effect=lambda args, *a, **kw: remote.append(args)), \
+                mock.patch.object(agent, "release") as rel, mock.patch.object(agent, "bump_site") as bump, \
+                mock.patch.object(agent, "move", side_effect=lambda sid, status, **kw: moves.append((status, kw))):
+            agent.build({}, {"id": "s1", "release": "1.9.5", "approved_plan": {"title": "T"}})
+        self.assertEqual([m[0] for m in moves], ["building", "built"], moves)
+        self.assertEqual(moves[-1][1]["branch"], "suggestion/s1")
+        self.assertEqual(remote[-1][-1], "HEAD:refs/heads/suggestion/s1")
+        self.assertIn("inp", ran[0])
+        rel.assert_not_called()
+        bump.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
 

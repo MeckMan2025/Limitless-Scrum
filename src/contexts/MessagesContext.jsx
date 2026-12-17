@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../supabase'
 import { restHeaders } from '../lib/restHeaders'
-import { storedTeamScope } from '../lib/teamScope'
+import { storedTeamScope, rowIsMine } from '../lib/teamScope'
+import { canReceive, peopleNeedReload } from '../lib/messagePeople'
 import { useUser } from './UserContext'
 import { useFeatures } from '../lib/features'
 import { useToast } from '../components/ToastProvider'
@@ -18,6 +19,8 @@ import { channelName } from '../lib/realtimeChannel'
 //   - loads again whenever that socket (re)subscribes, the page comes back
 //     into view, or the network comes back, so nothing sent while the laptop
 //     slept or the signal dropped goes missing;
+//   - keeps the list of teammates current the same way, so the message groups
+//     follow people's positions (lib/messagePeople.js says which changes count);
 //   - sends optimistically: your message shows at once, under an id chosen
 //     here that the server keeps, and is marked if it fails;
 //   - a message to several people starts a group conversation (sendGroup):
@@ -26,17 +29,18 @@ import { channelName } from '../lib/realtimeChannel'
 //     hides those messages from you and leaves the other person's copy alone.
 //     For a group that is leaving it: you stop getting its messages too;
 //   - toasts "New message from <name>" (never the text) unless you are
-//     already looking at that thread, at most once every 20 seconds per sender.
-
-// Guests and team (shared) logins have no Messages tab, so they are not
-// offered as recipients. The server refuses them too (server/dm.js canReceive).
-const canReceive = (p) => {
-  const tags = Array.isArray(p.function_tags) ? p.function_tags : []
-  return p.authority_tier !== 'guest' && !tags.includes('Guest') && !tags.includes('Team')
-}
+//     already looking at that thread, at most once every 20 seconds per sender;
+//   - says who is typing in each conversation (typing), and tells the others
+//     when you are (noteTyping). The server decides who hears it
+//     (server/dm.js), and never gets the text.
 
 export const MAX_BODY = 2000
 const TOAST_GAP_MS = 20000
+// While you type, the others are told this often; each signal shows this long.
+const TYPING_GAP_MS = 3000
+const TYPING_SHOWN_MS = 6000
+// Several profile changes close together make one reload of the people.
+const PEOPLE_RELOAD_MS = 500
 const LOAD_LIMIT = 2000
 
 const url = import.meta.env.VITE_SUPABASE_URL
@@ -46,9 +50,10 @@ const rest = (path, init = {}) => fetch(`${url}/rest/v1/${path}`, {
 })
 
 const MessagesContext = createContext({
-  enabled: false, messages: [], people: [], conversations: [], unreadTotal: 0,
+  enabled: false, messages: [], people: [], allPeople: [], conversations: [], unreadTotal: 0,
   personById: () => null, send: async () => {}, sendGroup: async () => null, retry: () => {}, markRead: () => {},
-  deleteConversation: async () => true, setActiveThread: () => {},
+  deleteConversation: async () => true, setActiveThread: () => {}, refreshPeople: async () => {},
+  typing: {}, noteTyping: () => {},
 })
 
 const byTime = (a, b) => String(a.created_at).localeCompare(String(b.created_at))
@@ -80,8 +85,15 @@ export function MessagesProvider({ children }) {
   const [people, setPeople] = useState([]) // teammates: { id, display_name, avatar_url }
   const activeRef = useRef(null) // the other person's id, while their thread is on screen
   const lastToast = useRef({}) // sender id -> ms
+  const [typing, setTyping] = useState({}) // conversation key -> ids of who is typing there
+  const typingTimers = useRef({}) // 'key|id' -> the timer that takes them off again
+  const typingSent = useRef({}) // conversation key -> ms we last said we are typing
   const peopleRef = useRef([])
   peopleRef.current = people
+  // Loading the people: which load is the newest, whether it is still on its
+  // way, the live changes that came meanwhile, and the timer for the next one.
+  const peopleLoad = useRef({ turn: 0, busy: false, held: [], timer: null })
+  const loadPeopleRef = useRef(null)
   // The messages as of the last render, for the live handler and the
   // read-marking to look at without waiting for React.
   const byIdRef = useRef({})
@@ -112,26 +124,52 @@ export function MessagesProvider({ children }) {
     } catch { /* offline: the next reconnect loads again */ }
   }, [enabled])
 
+  // A live change to somebody's profile: load the people again, shortly, if it
+  // changes who is listed or what is shown of them.
+  const onProfileChange = useCallback((payload) => {
+    const l = peopleLoad.current
+    // The answer on its way may be from before this change, and the list here
+    // is about to be replaced: look at it again once that answer is in.
+    if (l.busy) { l.held.push(payload); return }
+    if (l.timer) return
+    if (!peopleNeedReload(peopleRef.current, payload, me, rowIsMine(payload.new))) return
+    l.timer = setTimeout(() => { l.timer = null; loadPeopleRef.current?.() }, PEOPLE_RELOAD_MS)
+  }, [me])
+
   const loadPeople = useCallback(async () => {
     if (!enabled) return
+    const l = peopleLoad.current
+    const turn = ++l.turn
+    l.busy = true
     try {
       const res = await rest(`profiles?${storedTeamScope()}&select=id,display_name,avatar_url,authority_tier,function_tags`)
       if (!res.ok) return
       const rows = await res.json()
-      setPeople(rows.filter(p => p.id && p.display_name && canReceive(p)).map(p => ({ ...p, function_tags: Array.isArray(p.function_tags) ? p.function_tags : [] })).sort((a, b) => a.display_name.localeCompare(b.display_name)))
-    } catch { /* ignore */ }
-  }, [enabled])
+      // A newer load has started (or we signed out): its answer is the one to use.
+      if (turn !== l.turn) return
+      const next = rows.filter(p => p.id && p.display_name && canReceive(p)).map(p => ({ ...p, function_tags: Array.isArray(p.function_tags) ? p.function_tags : [] })).sort((a, b) => a.display_name.localeCompare(b.display_name))
+      peopleRef.current = next // for the held changes below, before React renders
+      setPeople(next)
+    } catch { /* offline: keep the list we have */ } finally {
+      if (turn === l.turn) {
+        l.busy = false
+        l.held.splice(0).forEach(onProfileChange)
+      }
+    }
+  }, [enabled, onProfileChange])
+  loadPeopleRef.current = loadPeople
 
   useEffect(() => {
     if (!enabled) { setById({}); setPeople([]); return }
     load(); loadPeople()
-    const onVisible = () => { if (document.visibilityState === 'visible') load() }
+    const onVisible = () => { if (document.visibilityState === 'visible') { load(); loadPeople() } }
+    const onOnline = () => { load(); loadPeople() }
     document.addEventListener('visibilitychange', onVisible)
-    window.addEventListener('online', load)
+    window.addEventListener('online', onOnline)
     window.addEventListener('focus', load)
     return () => {
       document.removeEventListener('visibilitychange', onVisible)
-      window.removeEventListener('online', load)
+      window.removeEventListener('online', onOnline)
       window.removeEventListener('focus', load)
     }
   }, [enabled, load, loadPeople])
@@ -151,6 +189,38 @@ export function MessagesProvider({ children }) {
     addToast(m.conversation_id ? `💬 New group message from ${name}` : `💬 New message from ${name}`, 'info', 5000)
   }, [me, addToast])
 
+  const stopTyping = useCallback((key, who) => {
+    const id = `${key}|${who}`
+    clearTimeout(typingTimers.current[id])
+    delete typingTimers.current[id]
+    setTyping(prev => {
+      if (!prev[key]?.includes(who)) return prev
+      const next = { ...prev, [key]: prev[key].filter(x => x !== who) }
+      if (!next[key].length) delete next[key]
+      return next
+    })
+  }, [])
+
+  // Someone is typing to us: shown until their message comes, or they have
+  // been quiet for a few seconds.
+  const onTyping = useCallback(({ payload }) => {
+    const key = String(payload?.conversation ?? '')
+    const who = String(payload?.from ?? '')
+    if (!key || !who || who === me) return
+    const id = `${key}|${who}`
+    clearTimeout(typingTimers.current[id])
+    typingTimers.current[id] = setTimeout(() => stopTyping(key, who), TYPING_SHOWN_MS)
+    setTyping(prev => (prev[key]?.includes(who) ? prev : { ...prev, [key]: [...(prev[key] || []), who] }))
+  }, [me, stopTyping])
+
+  // Signed out, or someone else signed in: nobody is typing to them yet.
+  useEffect(() => () => {
+    Object.values(typingTimers.current).forEach(clearTimeout)
+    typingTimers.current = {}
+    typingSent.current = {}
+    setTyping({})
+  }, [enabled, me])
+
   useEffect(() => {
     if (!enabled) return
     const channel = supabase
@@ -165,12 +235,31 @@ export function MessagesProvider({ children }) {
         if (!m?.id) return
         const fresh = payload.eventType === 'INSERT' && !byIdRef.current[m.id]
         setById(prev => ({ ...prev, [m.id]: m }))
+        if (payload.eventType === 'INSERT') stopTyping(keyOf(m, me), String(m.sender_id))
         if (fresh) toastFor(m)
       })
+      .on('broadcast', { event: 'typing' }, onTyping)
       // Every (re)subscribe: after a dropped socket, a sleep or a new token.
       .subscribe((status) => { if (status === 'SUBSCRIBED') load() })
     return () => { supabase.removeChannel(channel) }
-  }, [enabled, me, load, toastFor])
+  }, [enabled, me, load, toastFor, stopTyping, onTyping])
+
+  // Teammates, on a channel of their own.
+  useEffect(() => {
+    if (!enabled) return
+    const l = peopleLoad.current
+    const channel = supabase
+      .channel(channelName(`message-people-${me}`))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, onProfileChange)
+      // Every (re)subscribe: whatever changed while we weren't listening.
+      .subscribe((status) => { if (status === 'SUBSCRIBED') loadPeople() })
+    return () => {
+      supabase.removeChannel(channel)
+      clearTimeout(l.timer)
+      // A new turn, so an answer still on its way is dropped.
+      Object.assign(l, { turn: l.turn + 1, busy: false, held: [], timer: null })
+    }
+  }, [enabled, me, loadPeople, onProfileChange])
 
   // ---- writing ----------------------------------------------------------------------
 
@@ -196,10 +285,25 @@ export function MessagesProvider({ children }) {
     }
   }, [])
 
+  // I'm typing to `other` (a person's id, or a group's key). Called on every
+  // keystroke; the server hears of it at most once every few seconds.
+  const noteTyping = useCallback((other) => {
+    if (!enabled || !other) return
+    const key = String(other)
+    const now = Date.now()
+    if (now - (typingSent.current[key] || 0) < TYPING_GAP_MS) return
+    typingSent.current[key] = now
+    fetch(`${url}/functions/v1/typing`, {
+      method: 'POST', headers: restHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ to: key }),
+    }).catch(() => {}) // lost: the line just doesn't show
+  }, [enabled])
+
   // To a conversation: a person's id, or a group's key.
   const send = useCallback(async (to, text) => {
     const body = String(text || '').trim()
     if (!enabled || !to || !body || body.length > MAX_BODY) return
+    // The message takes "typing…" away for the others, so typing again says so at once.
+    delete typingSent.current[String(to)]
     const base = { id: crypto.randomUUID(), sender_id: me, body, created_at: new Date().toISOString(), read_at: null, pending: true }
     let m
     if (isGroupKey(to)) {
@@ -317,10 +421,13 @@ export function MessagesProvider({ children }) {
     const conversations = Object.values(convs).sort((a, b) => byTime(b.last, a.last))
     const unreadTotal = conversations.reduce((n, c) => n + c.unread, 0)
     return {
-      enabled, me, messages, people: people.filter(p => String(p.id) !== me), conversations, unreadTotal,
-      personById, send, sendGroup, retry, markRead, deleteConversation, setActiveThread,
+      // people: who you can write to. allPeople: you too, for the message
+      // groups (MessageGroupsEditor), which an Admin can put themselves in.
+      enabled, me, messages, people: people.filter(p => String(p.id) !== me), allPeople: people, conversations, unreadTotal,
+      personById, send, sendGroup, retry, markRead, deleteConversation, setActiveThread, refreshPeople: loadPeople,
+      typing, noteTyping,
     }
-  }, [byId, people, enabled, me, send, sendGroup, retry, markRead, deleteConversation, setActiveThread])
+  }, [byId, people, enabled, me, send, sendGroup, retry, markRead, deleteConversation, setActiveThread, loadPeople, typing, noteTyping])
 
   return <MessagesContext.Provider value={value}>{children}</MessagesContext.Provider>
 }

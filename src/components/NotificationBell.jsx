@@ -115,6 +115,17 @@ export default function NotificationBell() {
       }, (payload) => {
         setNotifications(prev => prev.map(n => n.id === payload.new.id ? payload.new : n))
       })
+      // Cleared elsewhere (the home card, one or all, or another device): drop
+      // it here too instead of showing it until the next reload.
+      .on('postgres_changes', {
+        event: 'DELETE',
+        schema: 'public',
+        table: 'notifications',
+        filter: `user_id=eq.${user.id}`,
+      }, (payload) => {
+        const id = payload.old?.id
+        if (id) setNotifications(prev => prev.filter(n => n.id !== id))
+      })
       .subscribe()
 
     return () => supabase.removeChannel(channel)

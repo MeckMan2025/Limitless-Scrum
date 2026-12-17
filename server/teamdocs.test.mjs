@@ -7,6 +7,10 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { start } from './test-harness.mjs'
 import { mergePatch, diffPatch } from '../src/lib/mergePatch.js'
+import { buildGroups, nameTaken, savePatch, removePatch, resetPatch } from '../src/lib/messageGroupRules.js'
+import { peopleNeedReload } from '../src/lib/messagePeople.js'
+import { PICKER_ROLES } from '../src/data/orgRoles.js'
+import { addPositionPatch, groupPatch, removeGroupPatch, orderPatch, protectPatch } from '../src/lib/orgChartRules.js'
 
 let captain, h, lead, pm, member, visitor, finance, cad, mfg, guest, cf2
 const ON = ['home', 'calendar', 'attendance', 'onlineNow']
@@ -364,4 +368,373 @@ test("the menu order: a lead sets it for everyone; only places for menu items", 
   // Back to the usual order: every place removed.
   assert.equal((await set(lead, { positions: { calendar: null, home: null, boards: null, messages: null } })).status, 201)
   assert.deepEqual((await read('nav_order')).positions ?? {}, {})
+})
+
+// ---- message groups ---------------------------------------------------------
+
+// Who can receive messages, as MessagesContext has them.
+const PEOPLE = [
+  { id: 'a', display_name: 'Ana', function_tags: ['CAD', 'Wiring'] },
+  { id: 'b', display_name: 'Ben', function_tags: ['CAD'] },
+  { id: 'c', display_name: 'Cy', function_tags: ['Finance', 'Guest', 'Team'] },
+  { id: 'd', display_name: 'Di', function_tags: [] },
+]
+const TRAVEL = 'group:0b8e8a52-5a0e-4a53-9d0c-2f1f7d1c9a10'
+const brief = (groups) => groups.map((g) => [g.id, g.name, g.members.map((p) => p.id).join('')])
+// Only the groups with somebody in them.
+const filled = (groups) => brief(groups).filter(([, , who]) => who)
+const POSITIONS = PICKER_ROLES.filter((t) => t !== 'Guest').map((t) => `role:${t}`).sort()
+
+test('message groups: with nothing saved, they are every position, the empty ones last', () => {
+  const held = [['role:CAD', 'CAD', 'ab'], ['role:Wiring', 'Electrical', 'a'], ['role:Finance', 'Finance', 'c']]
+  for (const nothing of [{}, undefined, null, [], 'x']) {
+    const groups = brief(buildGroups(nothing, PEOPLE))
+    assert.deepEqual(groups.slice(0, held.length), held)
+    assert.ok(groups.slice(held.length).every(([, , who]) => who === ''), 'the rest are empty')
+    assert.deepEqual(groups.map(([id]) => id).sort(), POSITIONS, 'each position once, no Guest or Team')
+  }
+  const nobody = buildGroups({}, [])
+  assert.deepEqual(nobody.map((g) => g.id).sort(), POSITIONS, 'with no people loaded')
+  assert.ok(nobody.every((g) => g.members.length === 0))
+})
+
+test('message groups: a held position outside the role picker has a group too', () => {
+  const people = [...PEOPLE, { id: 'e', display_name: 'Ed', function_tags: ['Travel Lead'] }]
+  assert.deepEqual(brief(buildGroups({}, people)).find(([id]) => id === 'role:Travel Lead'), ['role:Travel Lead', 'Travel Lead', 'e'])
+  assert.ok(!buildGroups({}, PEOPLE).some((g) => g.id === 'role:Travel Lead'), 'only while somebody holds it')
+})
+
+test('message groups: an empty one can be deleted and reset, and fills when someone takes the position', () => {
+  const driver = (saved, people = PEOPLE) => brief(buildGroups(saved, people)).find(([id]) => id === 'role:Driver')
+  const taken = PEOPLE.map((p) => (p.id === 'd' ? { ...p, function_tags: ['Driver'] } : p))
+  assert.deepEqual(driver({}), ['role:Driver', 'Driver', ''])
+  assert.deepEqual(driver({}, taken), ['role:Driver', 'Driver', 'd'])
+  // Renamed ahead of time: the name is waiting for them.
+  assert.deepEqual(driver(savePatch('role:Driver', { name: 'Drivers', roles: ['Driver'], people: [] }), taken), ['role:Driver', 'Drivers', 'd'])
+  const deleted = mergePatch({}, removePatch('role:Driver'))
+  assert.equal(driver(deleted), undefined)
+  assert.equal(driver(deleted, taken), undefined, 'stays deleted once somebody holds it')
+  assert.equal(buildGroups(deleted, PEOPLE, { includeDeleted: true }).find((g) => g.id === 'role:Driver').deleted, true)
+  assert.deepEqual(driver(mergePatch(deleted, resetPatch('role:Driver'))), ['role:Driver', 'Driver', ''])
+})
+
+test('message groups: rename, mix, delete and reset', () => {
+  let saved = mergePatch({}, savePatch('role:CAD', { name: ' Designers ', roles: ['CAD'], people: [] }))
+  assert.deepEqual(brief(buildGroups(saved, PEOPLE))[0], ['role:CAD', 'Designers', 'ab'])
+  // Positions and people together, each person once; someone who has left counts for nothing.
+  saved = mergePatch(saved, savePatch(TRAVEL, { name: 'Travel', roles: ['CAD', 'Finance'], people: ['a', 'd', 'left-the-team'] }))
+  assert.deepEqual(brief(buildGroups(saved, PEOPLE))[0], [TRAVEL, 'Travel', 'abcd'])
+  assert.ok(buildGroups(saved, PEOPLE)[0].people.includes('left-the-team'), 'kept for the form')
+  // A name in use, whatever its capitals; not a group's own.
+  assert.equal(nameTaken(buildGroups(saved, PEOPLE), ' travel', 'role:CAD'), true)
+  assert.equal(nameTaken(buildGroups(saved, PEOPLE), 'TRAVEL', TRAVEL), false)
+  // A deleted position's group is gone for everyone, and offered back in Settings.
+  saved = mergePatch(saved, removePatch('role:CAD'))
+  assert.deepEqual(saved['role:CAD'], { deleted: true })
+  assert.ok(!buildGroups(saved, PEOPLE).some((g) => g.id === 'role:CAD'))
+  assert.equal(buildGroups(saved, PEOPLE, { includeDeleted: true }).find((g) => g.id === 'role:CAD').deleted, true)
+  // Saving it again brings it back; so does a reset, as the default.
+  assert.equal(mergePatch(saved, savePatch('role:CAD', { name: 'CAD', roles: ['CAD'], people: [] }))['role:CAD'].deleted, undefined)
+  saved = mergePatch(saved, resetPatch('role:CAD'))
+  assert.deepEqual(brief(buildGroups(saved, PEOPLE)).find(([id]) => id === 'role:CAD'), ['role:CAD', 'CAD', 'ab'])
+  saved = mergePatch(saved, removePatch(TRAVEL))
+  assert.deepEqual(saved, {}, 'nothing left over')
+})
+
+test('message groups: an edited group whose position nobody holds still shows, and bad entries break nothing', () => {
+  const g = buildGroups(savePatch('role:Media', { name: 'Photos', roles: ['Media'], people: [] }), PEOPLE).find((x) => x.id === 'role:Media')
+  assert.deepEqual([g.name, g.members], ['Photos', []])
+  const bad = {
+    'role:CAD': { name: 5, roles: 'CAD', people: { a: 1 } }, 'role:Wiring': 'x', 'role:Guest': { name: 'Guests', roles: ['Guest'] },
+    'role:': { name: 'x' }, other: { name: 'x' }, [TRAVEL]: { roles: ['Guest', 'Team', 7, null], people: [null, 3, 'd'] },
+  }
+  const groups = buildGroups(bad, PEOPLE)
+  assert.deepEqual(filled(groups), [
+    ['role:Wiring', 'Electrical', 'a'], ['role:Finance', 'Finance', 'c'], [TRAVEL, 'Unnamed group', 'd'],
+  ])
+  assert.deepEqual(brief(groups).find(([id]) => id === 'role:CAD'), ['role:CAD', 'CAD', ''])
+  assert.deepEqual(groups.map((x) => x.id).sort(), [...POSITIONS, TRAVEL].sort(), 'no group from a bad id')
+})
+
+test("message groups: a person moves between groups when their positions change", () => {
+  const now = PEOPLE.map((p) => (p.id === 'b' ? { ...p, function_tags: ['Finance'] } : p))
+  const saved = savePatch(TRAVEL, { name: 'Travel', roles: ['CAD'], people: ['d'] })
+  const members = (people) => Object.fromEntries(filled(buildGroups(saved, people)).map(([id, , who]) => [id, who]))
+  assert.deepEqual(members(PEOPLE), { 'role:CAD': 'ab', 'role:Wiring': 'a', 'role:Finance': 'c', [TRAVEL]: 'abd' })
+  assert.deepEqual(members(now), { 'role:CAD': 'a', 'role:Wiring': 'a', 'role:Finance': 'bc', [TRAVEL]: 'ad' }, 'picked by name stays')
+})
+
+test('message people: which live profile changes load the list again', () => {
+  const ME = 'a'
+  const list = [
+    { id: 'a', display_name: 'Ana', avatar_url: null, authority_tier: 'teammate', function_tags: ['CAD', 'Wiring'] },
+    { id: 'b', display_name: 'Ben', avatar_url: null, authority_tier: 'teammate', function_tags: ['CAD', 'Media'] },
+  ]
+  // A whole row, as the server sends a teammate's.
+  const row = (extra = {}) => ({ ...list[1], team_number: null, last_seen_at: '2026-12-15T10:00:30Z', updated_at: '2026-12-15T10:00:30Z', ...extra })
+  const update = (r, onTeam = true) => peopleNeedReload(list, { eventType: 'UPDATE', new: r, old: {} }, ME, onTeam)
+  const insert = (r, onTeam = true) => peopleNeedReload(list, { eventType: 'INSERT', new: r, old: {} }, ME, onTeam)
+  const remove = (id) => peopleNeedReload(list, { eventType: 'DELETE', new: {}, old: { id } }, ME, true)
+
+  assert.equal(update(row({ function_tags: ['CAD', 'Media', 'Finance'] })), true, 'position added')
+  assert.equal(update(row({ function_tags: ['CAD'] })), true, 'position removed')
+  assert.equal(update(row({ function_tags: null })), true, 'all positions removed')
+  assert.equal(update(row({ display_name: 'Benny' })), true, 'renamed')
+  assert.equal(update(row({ avatar_url: '/ben.png' })), true, 'new photo')
+  assert.equal(update(row({ authority_tier: 'leader' })), true, 'new tier')
+
+  assert.equal(update(row()), false, 'last seen only')
+  assert.equal(update(row({ function_tags: ['Media', 'CAD'] })), false, 'the same positions in another order')
+
+  // Shortened rows: no positions in them, which is not "no positions".
+  const short = (id, name) => ({ id, display_name: name, team_number: null, avatar_url: null })
+  assert.equal(update(short('a', 'Ana')), false, "the viewer's own")
+  assert.equal(update(short('b', 'Ben')), true, "a listed teammate's")
+  assert.equal(update(short('z', 'Zed')), false, "someone not listed")
+
+  assert.equal(insert(row({ id: 'n', display_name: 'New' })), true, 'new teammate')
+  assert.equal(update(row({ id: 'n', display_name: 'New' })), true, 'a guest made a teammate')
+  assert.equal(insert(row({ id: 'n', display_name: '' })), false, 'no name yet, so not listed')
+  assert.equal(remove('b'), true, 'removed teammate')
+  assert.equal(remove('z'), false, 'someone who was never listed')
+
+  assert.equal(update(row({ authority_tier: 'guest' })), true, 'became a guest')
+  assert.equal(update(row({ function_tags: ['Guest'] })), true, 'became a guest, by tag')
+  assert.equal(update(row({ id: 'g', authority_tier: 'guest' })), false, "a guest's last seen")
+
+  assert.equal(update({ ...short('b', 'Ben'), team_number: '1234' }, false), true, 'moved to another team')
+  assert.equal(update({ ...short('v', 'Vee'), team_number: '1234' }, false), false, "another team's person")
+  assert.equal(insert(row({ id: 'v', team_number: '1234' }), false), false, "another team's new person")
+  assert.equal(peopleNeedReload(list, { eventType: 'UPDATE', new: {}, old: {} }, ME, true), false, 'nothing in it')
+})
+
+const GROUPS = 'message_groups'
+
+test('message groups: only an Admin changes them; everyone on the team reads them', async () => {
+  const travel = savePatch(TRAVEL, { name: 'Travel', roles: ['CAD'], people: [member.id] })
+  assert.equal((await save(lead, travel, GROUPS)).status, 201)
+  const stored = { [TRAVEL]: { name: 'Travel', roles: ['CAD'], people: [member.id] } }
+  assert.deepEqual(await read(GROUPS), stored)
+  for (const [who, name] of [[pm, 'a Project Manager'], [captain, 'a Team Lead'], [member, 'a member'], [guest, 'a guest'], [visitor, "another team's lead"]]) {
+    assert.equal((await save(who, { [TRAVEL]: null }, GROUPS)).status, 403, name)
+    assert.equal((await h.rest(who.token, 'PATCH', `/scouting_schedule?id=eq.${GROUPS}`, { body: { data: { [TRAVEL]: null } } })).status, 403, `${name}: PATCH`)
+  }
+  assert.equal((await save(pm, travel, GROUPS)).body.message, "Your positions don't let you change the message groups")
+  assert.equal((await save(visitor, travel, `${GROUPS}@1234`)).status, 403, 'their own copy needs an Admin of theirs')
+  assert.equal((await save(lead, travel, `${GROUPS}@1234`)).status, 403, 'nor ours')
+  assert.equal((await h.rest(lead.token, 'DELETE', `/scouting_schedule?id=eq.${GROUPS}`)).status, 403)
+  assert.deepEqual(await read(GROUPS), stored, 'unchanged')
+})
+
+test('message groups: edits merge, and null resets', async () => {
+  // Two Admins at once, each their own group.
+  const both = await Promise.all([
+    save(lead, savePatch('role:Assembly/Building', { name: 'Builders', roles: ['Assembly/Building'], people: [] }), GROUPS),
+    save(cf2, removePatch('role:Media'), GROUPS),
+  ])
+  assert.ok(both.every((r) => r.status === 201))
+  let now = await read(GROUPS)
+  assert.equal(now['role:Assembly/Building'].name, 'Builders')
+  assert.deepEqual(now['role:Media'], { deleted: true })
+  assert.equal(now[TRAVEL].name, 'Travel', 'the others stay')
+  assert.equal((await save(cf2, { [TRAVEL]: { name: 'Bus' } }, GROUPS)).status, 201)
+  assert.deepEqual((await read(GROUPS))[TRAVEL], { name: 'Bus', roles: ['CAD'], people: [member.id] })
+  assert.equal((await save(lead, { ...resetPatch('role:Assembly/Building'), ...resetPatch('role:Media') }, GROUPS)).status, 201)
+  now = await read(GROUPS)
+  assert.deepEqual(Object.keys(now), [TRAVEL])
+})
+
+test('message groups: only sensible ids, fields and sizes', async () => {
+  const before = await read(GROUPS)
+  const uuid = (n) => `group:00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+  const bad = [
+    { CAD: { name: 'x' } }, { 'role:': { name: 'x' } }, { [`role:${'x'.repeat(61)}`]: { name: 'x' } }, { 'group:1': { name: 'x' } },
+    { [TRAVEL]: 'x' }, { [TRAVEL]: { owner: 'me' } }, { [TRAVEL]: { name: '  ' } }, { [TRAVEL]: { name: 'x'.repeat(61) } }, { [TRAVEL]: { name: 5 } },
+    { [TRAVEL]: { roles: 'CAD' } }, { [TRAVEL]: { roles: [1] } }, { [TRAVEL]: { roles: Array(61).fill('CAD') } }, { [TRAVEL]: { roles: { $add: ['CAD'] } } },
+    { [TRAVEL]: { people: Array(201).fill('a') } }, { [TRAVEL]: { people: [{ id: 'a' }] } }, { [TRAVEL]: { deleted: false } },
+    Object.fromEntries(Array.from({ length: 101 }, (_, i) => [uuid(i), { name: `g${i}` }])),
+  ]
+  for (const change of bad) assert.equal((await save(lead, change, GROUPS)).status, 400, JSON.stringify(change).slice(0, 80))
+  // Each within its limits, but more than the whole document may hold.
+  const people = Array.from({ length: 200 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`)
+  const big = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [uuid(i), { name: `g${i}`, roles: [], people }]))
+  assert.equal((await save(lead, big, GROUPS)).status, 413)
+  assert.deepEqual(await read(GROUPS), before, 'nothing bad stored')
+})
+
+// ---- the Org Chart ----------------------------------------------------------
+
+const ORG = 'org_chart'
+const gid = (n) => `group:00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+
+test('the Org Chart: only an Admin of that team changes it; everyone on the team reads it', async () => {
+  const change = { ...groupPatch(gid(1), { name: 'Travel', color: 'teal', parent: '' }), ...addPositionPatch('Travel Lead', { desc: 'Buses.', group: gid(1) }) }
+  assert.equal((await save(lead, change, ORG)).status, 201)
+  const stored = { groups: { [gid(1)]: { name: 'Travel', color: 'teal' } }, positions: { 'Travel Lead': { desc: 'Buses.' } }, placed: { 'Travel Lead': gid(1) } }
+  assert.deepEqual(await read(ORG), stored)
+  for (const [who, name] of [[pm, 'a Project Manager'], [captain, 'a Team Lead'], [member, 'a member'], [guest, 'a guest'], [visitor, "another team's lead"]]) {
+    assert.equal((await save(who, { order: { safety: 0 } }, ORG)).status, 403, name)
+    assert.equal((await h.rest(who.token, 'PATCH', `/scouting_schedule?id=eq.${ORG}`, { body: { data: { order: { safety: 0 } } } })).status, 403, `${name}: PATCH`)
+  }
+  assert.equal((await save(pm, change, ORG)).body.message, 'Only an Admin can change the Org Chart')
+  // A visiting team's own copy is its own Admin's.
+  const theirs = await h.signup('vadmin@example.org', 'Co-Founder')
+  assert.equal((await h.rest(theirs.token, 'POST', '/profiles', { body: { id: theirs.id, display_name: 'Vic Admin' } })).status, 201)
+  assert.equal((await h.rest(lead.token, 'PATCH', `/profiles?id=eq.${theirs.id}`, { body: { team_number: '1234' } })).status, 200)
+  assert.equal((await save(theirs, { positions: { Cook: {} } }, `${ORG}@1234`)).status, 201)
+  assert.equal((await save(theirs, { positions: { Cook: {} } }, ORG)).status, 403, 'not ours')
+  assert.equal((await save(lead, { positions: { Cook: {} } }, `${ORG}@1234`)).status, 403, 'nor we theirs')
+  assert.equal((await save(visitor, { positions: { Cook: {} } }, `${ORG}@1234`)).status, 403, 'nor a lead of theirs')
+  assert.equal((await h.rest(lead.token, 'DELETE', `/scouting_schedule?id=eq.${ORG}`)).status, 403)
+  assert.deepEqual(await read(ORG), stored, 'unchanged')
+})
+
+test('the Org Chart: edits merge; null takes one thing away, or the order', async () => {
+  const both = await Promise.all([
+    save(lead, orderPatch(['safety', 'business']), ORG),
+    save(cf2, groupPatch(gid(2), { name: 'Awards', color: 'red', parent: 'business' }), ORG),
+  ])
+  assert.ok(both.every((r) => r.status === 201))
+  assert.equal((await save(cf2, { groups: { [gid(2)]: { color: 'blue' } }, placed: { Finance: gid(2) } }, ORG)).status, 201)
+  let now = await read(ORG)
+  assert.deepEqual(now.groups[gid(2)], { name: 'Awards', color: 'blue', parent: 'business' })
+  assert.deepEqual(now.order, { safety: 0, business: 1 })
+  assert.deepEqual(now.placed, { 'Travel Lead': gid(1), Finance: gid(2) })
+  assert.equal((await save(lead, { order: null, placed: { Finance: null } }, ORG)).status, 201)
+  now = await read(ORG)
+  assert.equal(now.order, undefined)
+  assert.deepEqual(now.placed, { 'Travel Lead': gid(1) })
+  assert.ok(now.positions['Travel Lead'], 'the rest stays')
+})
+
+test('protected positions: only an Admin of that team sets them; each team has its own list', async () => {
+  const marks = async (who, id) => (await h.rest(who.token, 'GET', `/scouting_schedule?id=eq.${encodeURIComponent(id)}&select=data`)).body[0]?.data.protected
+  const before = await read(ORG)
+  assert.equal((await save(lead, protectPatch('Safety Captain', true), ORG)).status, 201)
+  assert.equal((await save(cf2, protectPatch('Travel Lead', true), ORG)).status, 201)
+  assert.deepEqual(await read(ORG), { ...before, protected: { 'Safety Captain': true, 'Travel Lead': true } })
+  for (const [who, name] of [[pm, 'a Project Manager'], [captain, 'a Team Lead'], [member, 'a member'], [guest, 'a guest'], [visitor, "another team's lead"]]) {
+    assert.equal((await save(who, protectPatch('Safety Captain', false), ORG)).status, 403, name)
+    assert.equal((await h.rest(who.token, 'PATCH', `/scouting_schedule?id=eq.${ORG}`, { body: { data: protectPatch('CAD', true) } })).status, 403, `${name}: PATCH`)
+  }
+  // The visiting team's Admin, made in the test above.
+  const r = await h.api('POST', '/auth/v1/token?grant_type=password', { body: { email: 'vadmin@example.org', password: 'test-password-1' } })
+  assert.equal(r.status, 200)
+  const theirs = { token: r.body.access_token }
+  assert.equal((await save(theirs, protectPatch('CAD', true), `${ORG}@1234`)).status, 201)
+  assert.equal((await save(theirs, protectPatch('CAD', true), ORG)).status, 403, 'not ours')
+  assert.equal((await save(lead, protectPatch('CAD', false), `${ORG}@1234`)).status, 403, 'nor we theirs')
+  assert.deepEqual(await marks(theirs, `${ORG}@1234`), { CAD: true })
+  assert.deepEqual(await marks(member, ORG), { 'Safety Captain': true, 'Travel Lead': true })
+
+  for (const bad of [
+    { protected: null }, { protected: ['CAD'] }, { protected: true }, { protected: { CAD: false } }, { protected: { CAD: 'yes' } }, { protected: { CAD: { by: 'me' } } },
+    { protected: { Guest: true } }, { protected: { Team: true } }, { protected: { FullAccess: true } }, { protected: { Admin: true } }, { protected: { cook: true } }, { protected: { 'Food, Drinks': true } },
+  ]) assert.equal((await save(lead, bad, ORG)).status, 400, JSON.stringify(bad))
+  assert.deepEqual(await marks(member, ORG), { 'Safety Captain': true, 'Travel Lead': true }, 'nothing bad stored')
+
+  assert.equal((await save(lead, { protected: { 'Safety Captain': null, 'Travel Lead': null } }, ORG)).status, 201)
+  assert.deepEqual(await marks(member, ORG), {})
+})
+
+test('the Org Chart: only sensible names, colors, places and sizes, one level deep', async () => {
+  const before = await read(ORG)
+  const g = (fields) => ({ groups: { [gid(3)]: { name: 'Hotels', color: 'red', ...fields } } })
+  const many = (n, one) => Object.fromEntries(Array.from({ length: n }, (_, i) => one(i)))
+  const bad = [
+    { owner: 'me' }, { positions: null }, { positions: ['Cook'] }, { groups: null }, { placed: null }, { order: ['business'] },
+    { positions: { cook: {} } }, { positions: { 'Food, Drinks': {} } }, { positions: { ['X'.repeat(41)]: {} } }, { positions: { 'Cook ': {} } },
+    { positions: { Admin: {} } }, { positions: { FullAccess: {} } }, { positions: { FULLACCESS: {} } }, { positions: { Electrical: {} } }, { positions: { 'Team Lead': {} } },
+    { positions: { Cook: 'x' } }, { positions: { Cook: { desc: 5 } } }, { positions: { Cook: { desc: 'x'.repeat(601) } } }, { positions: { Cook: { access: 'all' } } },
+    { groups: { business: { name: 'x' } } }, { groups: { 'group:1': { name: 'x' } } }, g({ name: ' ' }), g({ name: 'x'.repeat(41) }), g({ name: null }), g({ color: 'pink' }), g({ owner: 'me' }),
+    g({ parent: 'presentation' }), g({ parent: 'drive' }), g({ parent: gid(9) }), g({ parent: gid(3) }), g({ parent: gid(2) }),
+    { groups: { [gid(1)]: { parent: 'business' }, [gid(3)]: { name: 'Hotels', color: 'red', parent: gid(1) } } },
+    { placed: { 'Team Lead': 'business' } }, { placed: { 'Presentation Lead': 'business' } }, { placed: { CAD: 'nowhere' } }, { placed: { CAD: 5 } },
+    { order: { business: -1 } }, { order: { business: 1.5 } }, { order: { business: '1' } }, { order: { nowhere: 1 } }, { order: { business: 1000 } },
+    { positions: many(61, (i) => [`Cook ${i}`, {}]) }, { groups: many(31, (i) => [gid(100 + i), { name: `g${i}`, color: 'red' }]) },
+  ]
+  for (const change of bad) assert.equal((await save(lead, change, ORG)).status, 400, JSON.stringify(change).slice(0, 90))
+  const big = { placed: many(2000, (i) => [`${'X'.repeat(35)}${i}`, 'software']) }
+  assert.equal((await save(lead, big, ORG)).status, 413)
+  assert.deepEqual(await read(ORG), before, 'nothing bad stored')
+  // One level is fine, and a group with others inside can't go: they'd be left without one.
+  assert.equal((await save(lead, g({ parent: gid(1) }), ORG)).status, 201)
+  assert.equal((await save(lead, removeGroupPatch(gid(1)), ORG)).status, 400)
+  assert.equal((await save(lead, removeGroupPatch(gid(3)), ORG)).status, 201)
+})
+
+// ---- position permissions (src/lib/permissionRules.js) -------------------------
+
+const PERMS = 'position_permissions'
+
+test('position permissions: only an Admin of our own team writes them; no visiting team has any', async () => {
+  assert.equal((await save(lead, { CAD: { polls: true } }, PERMS)).status, 201)
+  assert.equal((await save(cf2, { CAD: { announcements: true }, 'Travel Lead': { calendarEvents: true } }, PERMS)).status, 201, 'a position the team added too')
+  const stored = { CAD: { polls: true, announcements: true }, 'Travel Lead': { calendarEvents: true } }
+  assert.deepEqual(await read(PERMS), stored, 'changes merge')
+
+  const login = await h.signup('teamlogin@example.org', 'Team')
+  assert.equal((await h.rest(login.token, 'POST', '/profiles', { body: { id: login.id, display_name: 'Team Login' } })).status, 201)
+  // The visiting team's Admin, made in an Org Chart test above.
+  const r = await h.api('POST', '/auth/v1/token?grant_type=password', { body: { email: 'vadmin@example.org', password: 'test-password-1' } })
+  assert.equal(r.status, 200)
+  const theirs = { token: r.body.access_token }
+  const grab = { Programming: { polls: true } }
+  for (const [who, name] of [[pm, 'a Project Manager'], [captain, 'a Team Lead'], [member, 'a member'], [guest, 'a guest'], [login, 'a team login'], [visitor, "another team's lead"], [theirs, "another team's Admin"]]) {
+    assert.equal((await save(who, grab, PERMS)).status, 403, name)
+    assert.equal((await h.rest(who.token, 'PATCH', `/scouting_schedule?id=eq.${PERMS}`, { body: { data: grab } })).status, 403, `${name}: PATCH`)
+  }
+  for (const [who, name] of [[theirs, 'their Admin'], [visitor, 'their lead'], [lead, 'our Admin']]) {
+    assert.equal((await save(who, grab, `${PERMS}@1234`)).status, 403, `a visiting team's copy: ${name}`)
+  }
+  assert.equal((await h.rest(lead.token, 'DELETE', `/scouting_schedule?id=eq.${PERMS}`)).status, 403)
+  assert.deepEqual(await read(PERMS), stored, 'unchanged')
+  assert.equal((await save(lead, { CAD: null, 'Travel Lead': null }, PERMS)).status, 201)
+  assert.deepEqual(await read(PERMS), {}, 'back to the usual')
+})
+
+test('position permissions: only real positions, permissions that can be changed, on or off', async () => {
+  for (const bad of [
+    { CAD: { accounts: true } }, { CAD: { positionPermissions: true } }, { 'Co-Founder': { positionPermissions: false } }, { 'Co-Founder': { orgChart: false } },
+    { CAD: { reviewSuggestions: true } }, { CAD: { pollVoters: true } }, { CAD: { editContent: true } }, { CAD: { accounts: null } }, { CAD: { nonsense: true } },
+    { Guest: { polls: true } }, { Team: { polls: true } }, { FullAccess: { polls: true } }, { cook: { polls: true } }, { 'Food, Drinks': { polls: true } },
+    { CAD: { polls: 'yes' } }, { CAD: { polls: 1 } }, { CAD: { polls: { on: true } } }, { CAD: true }, { CAD: ['polls'] },
+    Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`Cook ${i}`, { polls: true }])),
+  ]) assert.equal((await save(lead, bad, PERMS)).status, 400, JSON.stringify(bad).slice(0, 80))
+  assert.deepEqual(await read(PERMS), {}, 'nothing bad stored')
+  // Each within its limits, but more than the whole document may hold.
+  const all = { announcements: true, polls: true, calendarEvents: true, attendance: true, teamSettings: true, roleDescriptions: true, messageGroups: true }
+  const many = (from, value) => Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`${'X'.repeat(36)}${from + i}`, value]))
+  assert.equal((await save(lead, many(1000, all), PERMS)).status, 201)
+  assert.equal((await save(lead, many(2000, all), PERMS)).status, 413)
+  assert.equal((await save(lead, many(1000, null), PERMS)).status, 201)
+  assert.deepEqual(await read(PERMS), {})
+})
+
+test('position permissions: team settings, role descriptions and message groups follow them', async () => {
+  const cases = [
+    ['teamSettings', 'feature_switches', { calendar: true }],
+    ['teamSettings', 'home_screen', { hidden: { week: true } }],
+    ['teamSettings', 'nav_order', { positions: { home: 1 } }],
+    ['roleDescriptions', HOME_ROLES, { CAD: { desc: 'Draws the robot.' } }],
+    ['messageGroups', GROUPS, resetPatch('role:Media')],
+  ]
+  for (const [key, id, change] of cases) {
+    const usual = key === 'messageGroups' ? lead : pm
+    const usualTag = key === 'messageGroups' ? 'Co-Founder' : 'Project Manager'
+    const what = `${key}: ${id}`
+    assert.equal((await save(cad, change, id)).status, 403, `${what}, before`)
+    assert.equal((await save(usual, change, id)).status, 201, `${what}, the usual people`)
+    assert.equal((await save(lead, { CAD: { [key]: true }, [usualTag]: { [key]: false } }, PERMS)).status, 201)
+    assert.equal((await save(cad, change, id)).status, 201, `${what}, ticked`)
+    assert.equal((await save(usual, change, id)).status, 403, `${what}, unticked`)
+    assert.equal((await save(guest, change, id)).status, 403, `${what}, a guest`)
+    assert.equal((await save(lead, { CAD: null, [usualTag]: null }, PERMS)).status, 201, 'an Admin can always put it back')
+    assert.equal((await save(cad, change, id)).status, 403, `${what}, back to the usual`)
+    assert.equal((await save(usual, change, id)).status, 201, `${what}, the usual people again`)
+  }
+  // A visiting team keeps the usual rules, whatever our Admins changed.
+  assert.equal((await save(lead, { 'Project Manager': { roleDescriptions: false } }, PERMS)).status, 201)
+  assert.equal((await save(visitor, { CAD: { desc: 'Theirs.' } }, VISIT_ROLES)).status, 201)
+  assert.equal((await save(lead, { 'Project Manager': null }, PERMS)).status, 201)
 })

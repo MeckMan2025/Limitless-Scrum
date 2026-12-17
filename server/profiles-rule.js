@@ -16,7 +16,10 @@
 //     own team). Admins may change roles on others and on themselves; handing
 //     out role 'lead' stays with mentors, coaches and co-founders, as in
 //     admin-create-user, and so does giving or taking away the senior tags
-//     (Co-Founder, Mentor, Coach), from anyone including themselves.
+//     (Co-Founder, Mentor, Coach), from anyone including themselves. A
+//     position the team's Admins protected is given or taken away only by
+//     them, its holders and those above it (orgPositions.js), also on your
+//     own profile and when someone changes team.
 //   - Never a change that leaves the team with no account admin at all.
 //   - No deletes through REST: User Management deletes through
 //     /functions/v1/admin-delete-user.
@@ -30,6 +33,7 @@ import { parsePrefer, conflictColumns, upsertTarget, insertClash } from './restW
 import { inviteRoles } from '../src/lib/inviteRoles.js'
 import { newUnknownTags, unknownMessage } from '../src/lib/roleCatalog.js'
 import { ADMIN_TAGS, SENIOR_TAGS, teamKey, isTeamLogin, authorizeAdmin } from './functions.js'
+import { teamPositions, protectedRefusal } from './orgPositions.js'
 
 // Fields that grant power or reach. Must cover everything UserContext.jsx,
 // usePermissions.js and functions.js read to decide what someone may do.
@@ -134,6 +138,24 @@ export async function guardProfiles(method, query, body, req, claims) {
   let who
   const admin = async () => (who === undefined ? (who = await authorizeAdmin(claims)) : who)
   const changed = new Map()
+  // Where each person's team and positions stand after the writes checked so
+  // far: one request can hold several for the same person.
+  const standing = new Map()
+
+  // May an admin give and take the protected positions this write does? Judged
+  // on the admin's own positions as stored before the request (authorizeAdmin
+  // is asked once), so nobody gives themselves the right in the same save.
+  const protectedMay = async (asAdmin, id, row, next) => {
+    if (!('function_tags' in next) && !('team_number' in next)) return null
+    const now = standing.get(id) || { team: teamKey(row?.team_number), tags: tagsOf(row) }
+    const after = {
+      team: 'team_number' in next ? teamKey(next.team_number) : now.team,
+      tags: 'function_tags' in next ? tagsOf(next) : now.tags,
+    }
+    if (id) standing.set(id, after)
+    const why = await protectedRefusal(asAdmin, now, after)
+    return why ? deny(why) : null
+  }
 
   // One write of `next` over `row` (row null: a new profile).
   const check = async (row, next) => {
@@ -153,15 +175,17 @@ export async function guardProfiles(method, query, body, req, claims) {
     } else if (!asAdmin) {
       return deny("You can only change your own profile")
     } else if (touchesPower || id !== me) {
-      const r = adminMay(asAdmin, row, next)
+      const r = adminMay(asAdmin, row, next) || await protectedMay(asAdmin, id, row, next)
       if (r) return r
     }
-    // Only roles from the team's list can be given (roleCatalog.js); ones a
-    // profile already holds stay. After who-may-do-it, so a member still
-    // hears 403. Not at sign-up: those come from the invitation, checked
-    // when it was written.
-    if (!signUp && 'function_tags' in next) {
-      const bad = newUnknownTags(tagsOf(row), tagsOf(next))
+    // Only roles from the team's list can be given (roleCatalog.js), or
+    // positions added by the Admins of the team they are on, or being moved
+    // to (orgPositions.js); ones a profile already holds stay. After
+    // who-may-do-it, so a member still hears 403. Not at sign-up: those come
+    // from the invitation, checked when it was written.
+    if (!signUp && 'function_tags' in next && newUnknownTags(tagsOf(row), tagsOf(next)).length) {
+      const team = teamKey('team_number' in next ? next.team_number : row?.team_number)
+      const bad = newUnknownTags(tagsOf(row), tagsOf(next), await teamPositions(team))
       if (bad.length) return deny(unknownMessage(bad), 400)
     }
     const n = nameAllowed(all, row, next)

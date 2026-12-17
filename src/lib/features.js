@@ -18,6 +18,9 @@ export const FEATURES = [
   { key: 'polls', label: 'Polls', desc: 'Polls on the home page. Leads ask; everyone sees who voted for what.', on: true },
   { key: 'calendar', label: 'Calendar', desc: 'Team calendar and events.', tabs: ['calendar'] },
   { key: 'attendance', label: 'Attendance', desc: 'Check-ins and attendance records.', tabs: ['attendance'] },
+  // Off from the start: it changes how new sessions are counted
+  // (attendanceSession.js), so a lead chooses it.
+  { key: 'badgeCheckIn', label: 'Badge check-in', desc: 'Scan badges to check in. New sessions start with everyone absent until they scan. Needs Attendance on.' },
   { key: 'logs', label: 'Logs', desc: 'Outreach and expense logs.', tabs: ['logs', 'logs-outreach', 'logs-expenses', 'log-reach'] },
   { key: 'specialControls', label: 'Special Controls & role pages', desc: 'Lead controls and the business, comms, hardware and software pages.',
     tabs: ['special-controls', 'unfinished-tabs', 'portfolio', 'budget-tracker', 'fundraising', 'financial-history', 'expense-requests',
@@ -29,6 +32,8 @@ export const FEATURES = [
   { key: 'aiManual', label: 'AI manual', desc: 'Ask questions about the game manual.', tabs: ['ai-manual'] },
   // On from the start, unlike most: messages are no use if nobody has them.
   { key: 'messages', label: 'Messages', desc: 'Direct messages between teammates, live, with an unread count in the sidebar.', tabs: ['messages'], on: true },
+  // On from the start, like Messages: the team's shared photos and documents.
+  { key: 'office', label: 'Office', desc: 'Shared photos and documents. Share each with everyone, certain people or a message group.', tabs: ['office'], on: true },
   { key: 'chat', label: 'Chat', desc: 'Team and alliance chat.', tabs: ['chat-all', 'chat-alliances'] },
   { key: 'orgChart', label: 'Org chart', desc: 'Who does what on the team.', tabs: ['org-chart'] },
   { key: 'suggestions', label: 'Suggestions', desc: 'Ideas for the app.', tabs: ['suggestions'] },
@@ -37,13 +42,19 @@ export const FEATURES = [
   { key: 'popups', label: 'Pop-ups', desc: 'Meeting recaps, the Daily Pulse and rating reminders.' },
   { key: 'onlineNow', label: 'Online now', desc: 'Who else has the app open, at the bottom of the sidebar.' },
   { key: 'intro', label: 'Intro screen', desc: 'The "Tap to enter" screen when the app opens.' },
+  // homeOnly: our own team's. Nobody is counted on a visiting team
+  // (server/appVisits.js), so Settings doesn't offer them the switch.
+  { key: 'appVisits', label: 'App check counts', desc: 'Counts how many times a day each person opens the app. Only Admins see the numbers, unless the App check leaderboard is on.', homeOnly: true },
+  // Off from the start: it shows the team numbers only Admins saw before, so a
+  // lead chooses it.
+  { key: 'checkLeaderboard', label: 'App check leaderboard', desc: 'Shows the team who checked the app most in the last 7 days, with names and counts, on the home page. Needs Home dashboard and App check counts on.', homeOnly: true },
 ]
 
 // Pages every account keeps whatever is switched off: where the switches are,
 // and the account itself.
 const ALWAYS_TABS = ['settings', 'profile', 'user-management']
 
-// Off unless a feature says otherwise: the boards, What's New, Announcements, Polls and Messages start on.
+// Off unless a feature says otherwise: the boards, What's New, Announcements, Polls, Messages and Office start on.
 const DEFAULTS = Object.fromEntries(FEATURES.map(f => [f.key, !!(f.locked || f.on)]))
 const TAB_TO_FEATURE = Object.fromEntries(FEATURES.flatMap(f => (f.tabs || []).map(t => [t, f.key])))
 

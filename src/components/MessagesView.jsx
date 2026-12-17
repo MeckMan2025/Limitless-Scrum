@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, MessageCircle, PenSquare, Send, Search, RotateCw, Trash2, Check, Users } from 'lucide-react'
 import { useMessages, MAX_BODY, MAX_GROUP, isGroupKey } from '../contexts/MessagesContext'
 import { useToast } from './ToastProvider'
-import { roleLabel } from '../data/orgRoles'
+import { buildGroups } from '../lib/messageGroupRules'
+import { useMessageGroups } from '../lib/messageGroups'
 import NotificationBell from './NotificationBell'
 import { usePermissions } from '../hooks/usePermissions'
 import { useUser } from '../contexts/UserContext'
@@ -12,8 +13,9 @@ import { useUser } from '../contexts/UserContext'
 // The messages themselves, and keeping them live, are MessagesContext's.
 //
 // A new message can go to several people at once, picked by name or by
-// position (everyone holding a role): two or more people make a group
-// conversation, one thread they all read and answer. A conversation can be
+// group (a position's holders, or one an Admin made in Settings › Message
+// groups): two or more people make a group conversation, one thread they all
+// read and answer, which keeps its people. A conversation can be
 // deleted for you only; for a group that means leaving it.
 
 function Avatar({ person, size = 'w-9 h-9' }) {
@@ -111,38 +113,49 @@ function ConversationList({ conversations, personById, me, openId, onOpen }) {
   )
 }
 
-// Positions that are account kinds, not jobs: nobody is messaged "as a Guest".
-const NOT_POSITIONS = ['Guest', 'Team']
-
-// Who a new message goes to: any mix of people and positions. A position is
-// everyone who holds that role right now, so the count beside it is how many
-// people it adds.
+// Who a new message goes to: any mix of people and groups. A group is whoever
+// is in it right now (lib/messageGroupRules.js), so the count beside it is how
+// many people it adds.
 function NewMessagePicker({ people, onSent, onOpen, onCancel }) {
-  const { sendGroup } = useMessages()
+  const { me, allPeople, sendGroup, refreshPeople } = useMessages()
+  // Once, on opening: live changes keep the list current from there, except
+  // for your own positions (lib/messagePeople.js).
+  useEffect(() => { refreshPeople() }, [refreshPeople])
+  const { saved } = useMessageGroups()
   const { addToast } = useToast()
   const [q, setQ] = useState('')
   const [pickedPeople, setPickedPeople] = useState(() => new Set())
-  const [pickedRoles, setPickedRoles] = useState(() => new Set())
+  const [pickedGroups, setPickedGroups] = useState(() => new Set())
   const [everyone, setEveryone] = useState(false)
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
 
-  // Every position somebody holds, most-held first.
-  const roles = useMemo(() => {
-    const count = {}
-    for (const p of people) for (const t of p.function_tags || []) if (!NOT_POSITIONS.includes(t)) count[t] = (count[t] || 0) + 1
-    return Object.entries(count).map(([tag, n]) => ({ tag, n, label: roleLabel(tag) })).sort((a, b) => b.n - a.n || a.label.localeCompare(b.label))
-  }, [people])
+  // The groups with somebody to write to, biggest first. `people` leaves you
+  // out, so a group of only you has nobody in it here.
+  const groups = useMemo(() => buildGroups(saved, people).filter(g => g.members.length > 0), [saved, people])
+  // The positions' groups with nobody but you in them, by name: shown so
+  // people can see they exist, never picked. From allPeople, so a position
+  // only you hold is here even if the role picker doesn't have it. None until
+  // the people have loaded, or full groups would look empty for a moment.
+  const emptyGroups = useMemo(() => (allPeople.length === 0 ? [] : buildGroups(saved, allPeople)
+    .filter(g => !g.custom && g.members.every(p => String(p.id) === me))
+    .sort((a, b) => a.name.localeCompare(b.name))), [saved, allPeople, me])
 
   const s = q.trim().toLowerCase()
   const shownPeople = s ? people.filter(p => p.display_name.toLowerCase().includes(s)) : people
-  const shownRoles = s ? roles.filter(r => r.label.toLowerCase().includes(s)) : roles
+  const shownGroups = s ? groups.filter(g => g.name.toLowerCase().includes(s)) : groups
+  const shownEmpty = s ? emptyGroups.filter(g => g.name.toLowerCase().includes(s)) : emptyGroups
 
+  // Everyone in a ticked group.
+  const viaGroups = useMemo(
+    () => new Set(groups.filter(g => pickedGroups.has(g.id)).flatMap(g => g.members.map(p => String(p.id)))),
+    [groups, pickedGroups],
+  )
   // Everyone the message will reach, each person once.
   const recipients = useMemo(() => {
     if (everyone) return people
-    return people.filter(p => pickedPeople.has(String(p.id)) || (p.function_tags || []).some(t => pickedRoles.has(t)))
-  }, [people, everyone, pickedPeople, pickedRoles])
+    return people.filter(p => pickedPeople.has(String(p.id)) || viaGroups.has(String(p.id)))
+  }, [people, everyone, pickedPeople, viaGroups])
 
   const toggle = (set, setter, key) => {
     setter(prev => {
@@ -194,7 +207,7 @@ function NewMessagePicker({ people, onSent, onOpen, onCancel }) {
             autoFocus
             value={q}
             onChange={e => setQ(e.target.value)}
-            placeholder="Find a teammate or a position"
+            placeholder="Find a teammate or a group"
             className="flex-1 bg-transparent outline-none text-sm text-gray-700 placeholder:text-gray-400"
           />
         </div>
@@ -208,24 +221,27 @@ function NewMessagePicker({ people, onSent, onOpen, onCancel }) {
             <span className="text-xs text-gray-600 shrink-0">{people.length}</span>
           </Row>
         )}
-        {shownRoles.length > 0 && <p className={heading}>Positions</p>}
-        {shownRoles.map(r => (
-          <Row key={r.tag} on={everyone || pickedRoles.has(r.tag)} onClick={() => toggle(pickedRoles, setPickedRoles, r.tag)}>
-            <span className="truncate flex-1 text-sm font-semibold text-gray-700">{r.label}</span>
-            <span className="text-xs text-gray-600 shrink-0">{r.n}</span>
+        {shownGroups.length > 0 && <p className={heading}>Groups</p>}
+        {shownGroups.map(g => (
+          <Row key={g.id} on={everyone || pickedGroups.has(g.id)} onClick={() => toggle(pickedGroups, setPickedGroups, g.id)}>
+            <span className="truncate flex-1 text-sm font-semibold text-gray-700">{g.name}</span>
+            <span className="text-xs text-gray-600 shrink-0">{g.members.length}</span>
           </Row>
         ))}
         {shownPeople.length > 0 && <p className={heading}>People</p>}
         {shownPeople.map(p => {
-          const viaRole = everyone || (p.function_tags || []).some(t => pickedRoles.has(t))
+          const viaGroup = everyone || viaGroups.has(String(p.id))
           return (
-            <Row key={p.id} on={viaRole || pickedPeople.has(String(p.id))} onClick={() => toggle(pickedPeople, setPickedPeople, String(p.id))}>
+            <Row key={p.id} on={viaGroup || pickedPeople.has(String(p.id))} onClick={() => toggle(pickedPeople, setPickedPeople, String(p.id))}>
               <Avatar person={p} size="w-8 h-8" />
               <span className="truncate text-sm font-semibold text-gray-700">{p.display_name}</span>
             </Row>
           )
         })}
-        {shownPeople.length === 0 && shownRoles.length === 0 && <p className="p-6 text-center text-sm text-gray-600">Nobody by that name.</p>}
+        {/* Below People, so a long list of them doesn't push teammates down. */}
+        {shownEmpty.length > 0 && <p className={heading}>No one else in these yet</p>}
+        {shownEmpty.map(g => <p key={g.id} className="truncate px-3 py-2 text-sm text-gray-500">{g.name}</p>)}
+        {shownPeople.length === 0 && shownGroups.length === 0 && shownEmpty.length === 0 && <p className="p-6 text-center text-sm text-gray-600">Nobody by that name.</p>}
       </div>
 
       <div className="border-t border-gray-100 p-2.5 space-y-2">
@@ -269,8 +285,28 @@ function NewMessagePicker({ people, onSent, onOpen, onCancel }) {
   )
 }
 
+// "John Doe is typing…", just above the message box. Its space is always
+// there, so nothing jumps as it comes and goes. Long names are cut off, never
+// the "is typing…" after them.
+function TypingLine({ ids, personById }) {
+  const names = ids.map(id => personById(id)?.display_name || 'Someone')
+  const name = 'truncate min-w-0'
+  return (
+    <p className="flex min-w-0 h-4 mb-1 px-1 text-[11px] leading-4 text-gray-600 whitespace-pre" aria-live="polite">
+      {names.length === 1 && <><span className={name}>{names[0]}</span><span className="shrink-0">{' is typing…'}</span></>}
+      {names.length === 2 && (
+        <>
+          <span className={name}>{names[0]}</span><span className="shrink-0">{' and '}</span>
+          <span className={name}>{names[1]}</span><span className="shrink-0">{' are typing…'}</span>
+        </>
+      )}
+      {names.length > 2 && 'Several people are typing…'}
+    </p>
+  )
+}
+
 function Thread({ other, onBack, onDeleted }) {
-  const { messages, me, personById, send, retry, markRead, deleteConversation, setActiveThread } = useMessages()
+  const { messages, me, personById, send, retry, markRead, deleteConversation, setActiveThread, typing, noteTyping } = useMessages()
   const { addToast } = useToast()
   const [confirmDelete, setConfirmDelete] = useState(false)
   const remove = async () => {
@@ -383,11 +419,15 @@ function Thread({ other, onBack, onDeleted }) {
         <div ref={endRef} />
       </div>
 
-      <div className="border-t border-gray-100 p-2.5">
+      <div className="border-t border-gray-100 p-2.5 pt-1.5">
+        <TypingLine ids={typing[other] || []} personById={personById} />
         <div className="flex items-end gap-2">
           <textarea
             value={text}
-            onChange={e => setText(e.target.value)}
+            onChange={e => {
+              setText(e.target.value)
+              if (e.target.value.trim()) noteTyping(other)
+            }}
             onKeyDown={e => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() }
             }}

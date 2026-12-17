@@ -19,7 +19,8 @@ buttons approve a plan or ask for a release to go live.
    is one of: change recommended, no change (with a draft reply to the teammate), needs more
    information (with questions). On its first run the agent leaves every earlier approval alone.
 2. Review, on the Suggestions page under "Plans and releases", by a plan approver:
-     Approve plan       build it (for no change: agree, close, and send Claude's draft reply)
+     Approve plan       build it, in the release the approver picks or types (a version, like
+                        1.9.1); for no change: agree, close, and send Claude's draft reply
      Request changes    say what to change; Claude rewrites the plan
      Reject             drop it
    An approval is for the exact revision on screen; if the plan changed meanwhile it is refused.
@@ -41,6 +42,16 @@ buttons approve a plan or ask for a release to go live.
    .env.local; it can't reach the Keychain's services, so `security` finds nothing; and it
    writes only in the checkout and its own temporary directory. The network stays open (npm ci).
    If sandbox-exec is missing, the agent refuses to build rather than build unsandboxed.
+   RELEASES (since 1.9.0): a plan in a release is built on a branch of its own off main
+   (suggestion/<id>), with the same checks, and only that branch is pushed; Claude doesn't touch
+   What's New. The plan shows "Built". Approvers can move a plan to another release ("Move to
+   release") until its release goes to the preview, and Rebuild a built plan on today's main.
+   When the release has what they want, an approver presses Send to preview. The agent merges
+   every built plan of it onto main, writes the release's What's New entry itself (each plan's
+   approved item, as JSON strings), runs the checks, then pushes, tags the approver's version and
+   does steps 4 and 5 for the release as a whole: Go live is pressed once, on the release, and
+   all its plans go live together. A plan approved with no release (before 1.9.0) still goes the
+   older way, below: a release of its own as soon as it is built.
    Only after all of that passes does the agent use credentials, and only for its own git and gh
    commands (no hooks, no code from the tree): it pushes Limitless-Scrum main, tags it and makes
    the GitHub release itself (what `npm run release` does). The version is the next free patch

@@ -11,6 +11,270 @@
 
 export const CHANGELOG = [
   {
+    version: '1.9.4',
+    date: '2026-12-16',
+    items: [
+      "📝 Tasks can now have a work document for notes and progress. Open a task and press Start a work document: everyone on the task can open and edit it, and people added to the task later get in automatically.",
+    ],
+  },
+  {
+    version: '1.9.3',
+    date: '2026-12-16',
+    items: [
+      "📘 Office documents can now be guides. Open your document, pick a board under \"Guide for\", and everyone on the team can read it from the new Guides button on that board. You can also attach guides to a task, so whoever is on it can see how it's done. Guides don't fill up Shared with me.",
+    ],
+  },
+  {
+    version: '1.9.2',
+    date: '2026-12-15',
+    items: [
+      "🔎 User Management now has a search box. Type part of a name or email to find someone without scrolling through the whole list.",
+    ],
+  },
+  {
+    version: '1.9.1',
+    date: '2026-12-15',
+    items: [
+      "🏆 The home page can now show a leaderboard of who checked Limitless Scrum most in the last 7 days. It starts off: a lead can turn on App check leaderboard in Settings › Features (App check counts must be on too) and choose how many people it lists in Settings › Home screen. When it's on, teammates can see the names and check counts of the people listed.",
+    ],
+  },
+  {
+    version: '1.9.0',
+    date: '2026-12-15',
+    items: [
+      "💼 There's a new Office tab in the menu, for the team's photos and documents. Upload photos with a title and caption, flip through them full size, and download them.",
+      "📝 Office documents work like Google Docs: headings, bold, lists, quotes, links and alignment, saved as you type. When someone else saves, you see their changes straight away. If you were both typing at once, you choose whose version to keep.",
+      "🔒 You choose who sees each photo or document: only you, everyone on the team, certain people, or a group (the same groups as Messages). Documents can also let those people edit. Only the people you choose can open it, the photo files included.",
+      "📦 Plan approvers now group built suggestions into releases. Approve a plan into a release (pick one, or type a new version like 1.9.1). Move a plan to another release until it goes out. Then press Send to preview, and later Go live, once for the whole release.",
+      "🔔 Phone alerts stay with the person who turned them on. Signing out turns them off on that device, and the next person to sign in doesn't get them. Plan approvers who had alerts on: turn them on again once in Settings › Push Notifications.",
+      "🛡️ Safer typing in Messages: only the server can now show \"is typing…\", so nobody can fake it, and someone sending a flood of typing signals is slowed down.",
+    ],
+  },
+  {
+    version: '1.8.32',
+    date: '2026-12-15',
+    items: [
+      "➕ Admins can now add a new role right in Settings › Role descriptions, and edit the description of roles your team added there too. New roles also show up on the Org Chart and can be given to people right away.",
+    ],
+  },
+  {
+    version: '1.8.31',
+    date: '2026-12-15',
+    items: [
+      "📋 Scouting now fills in your name for you. Open the Scouting tab and your Limitless Scrum name is already in the Scouter box. You can still change it, and a name you've already entered stays as it is. Sharing a device? Check the name before you start.",
+    ],
+  },
+  {
+    version: '1.8.30',
+    date: '2026-12-15',
+    items: [
+      "💬 Messages now shows when someone is typing. With a conversation open, look just above the message box for \"John Doe is typing…\". It works in groups too, and only people in the conversation can see it.",
+    ],
+  },
+  {
+    version: '1.8.29',
+    date: '2026-12-15',
+    items: [
+      "🪪 Badge check-in now has its own switch, and it starts off. With Attendance on, a lead can turn it on in Settings to use the badge kiosk; new sessions then start with everyone absent until they scan, unless they're already excused. Attendance takers will find scanner instructions in Attendance › Meeting sessions › Scanner Setup.",
+    ],
+  },
+  {
+    version: '1.8.28',
+    date: '2026-12-15',
+    items: [
+      "📊 App checks now splits its averages in two: during robotics (while a meeting or competition on the calendar is happening) and outside robotics. Admins can find it in Settings › App checks when App check counts is on. Earlier checks can't be split, so the new averages start the day after this update.",
+    ],
+  },
+  {
+    version: '1.8.27',
+    date: '2026-12-15',
+    items: [
+      "🔔 Limitless Scrum can now send alerts to your phone or computer, with its own logo. For now they are for plan approvers: when a plan is ready, on the preview, live, or needs attention. Turn them on in Settings › Push Notifications, then press Send a test notification to check. On an iPhone, add Limitless Scrum to your Home Screen first.",
+    ],
+  },
+  {
+    version: '1.8.26',
+    date: '2026-12-15',
+    items: [
+      "🔎 You can now search for people when you add, edit or request a task. Type part of a name in Find a teammate, just above the names under Who's on it, and tick who you need. Anyone you already ticked stays ticked.",
+    ],
+  },
+  {
+    version: '1.8.25',
+    date: '2026-12-15',
+    items: [
+      "🗂️ Settings is easier to get around: every section now starts closed, so you see a short list of names. Tap one to open it, and tap it again to close it.",
+    ],
+  },
+  {
+    version: '1.8.24',
+    date: '2026-12-15',
+    items: [
+      "⏳ Suggestions in progress now say what is happening and how long the current step has been going. Plan approvers also see an estimated percent and finish time for that step, based on how long past ones took.",
+    ],
+  },
+  {
+    version: '1.8.23',
+    date: '2026-12-15',
+    items: [
+      "🔎 You can now filter any Scrum board by project with the Project menu above the columns. It goes back to All projects when you leave the board, so you never have to remember to turn it off.",
+    ],
+  },
+  {
+    version: '1.8.22',
+    date: '2026-12-15',
+    items: [
+      "📊 App checks is easier to read: Admins now see team averages, how much of the team opened the app each day, bars for each person's week, and how each person compares with their teammates. Find it in Settings › App checks when App check counts is on.",
+    ],
+  },
+  {
+    version: '1.8.21',
+    date: '2026-12-15',
+    items: [
+      "🔑 Admins can now see what every position can do, as check-boxes in Settings › Position permissions, and change seven of them: announcements, polls, adding calendar events, attendance, team settings, role descriptions and message groups. The other boxes are locked for now. Nothing changes for anyone until an Admin changes a box.",
+    ],
+  },
+  {
+    version: '1.8.20',
+    date: '2026-12-15',
+    items: [
+      "🔒 Admins can now mark a position as protected in Settings › Role descriptions, or in Settings › Org chart for positions your team added. Only Admins, people who hold that position and people above it can then give it or take it away.",
+    ],
+  },
+  {
+    version: '1.8.19',
+    date: '2026-12-15',
+    items: [
+      "📊 Admins and Team Leads can now press See who voted on new anonymous polls. Everyone else still sees only the counts, and the poll says so before you vote. Anonymous polls posted before this update stay secret from everyone.",
+    ],
+  },
+  {
+    version: '1.8.18',
+    date: '2026-12-15',
+    items: [
+      "👥 Every position now has its own message group, even if nobody holds it yet. Empty ones are listed at the bottom of New message and can be picked as soon as someone else has the position. Admins can set them up early in Settings › Message groups.",
+    ],
+  },
+  {
+    version: '1.8.17',
+    date: '2026-12-15',
+    items: [
+      "🧭 Admins can now shape the Org Chart in Settings › Org chart: add positions with descriptions, make groups or sub-departments, move positions between them and change the order. New positions can be given to people right away; they don't change what anyone can do in the app.",
+    ],
+  },
+  {
+    version: '1.8.16',
+    date: '2026-12-15',
+    items: [
+      "🗂️ Boards now stays in view in the left menu on shorter screens. Online Now hides when there isn't room for it, and the icons at the bottom move closer together if Boards needs more space.",
+    ],
+  },
+  {
+    version: '1.8.15',
+    date: '2026-12-15',
+    items: [
+      "👥 Message groups now update on their own when someone's positions change, so a new message goes to the people who hold the position now. Conversations you've already started keep the same people.",
+    ],
+  },
+  {
+    version: '1.8.14',
+    date: '2026-12-15',
+    items: [
+      "🗂️ Adding a board has moved from the left menu to Settings › Boards, so the menu lists only your boards. If you request boards instead of adding them, that's there too.",
+    ],
+  },
+  {
+    version: '1.8.13',
+    date: '2026-12-15',
+    items: [
+      "📊 Admins can now see how many times each person checked the app on each of the last 7 days, with weekly and monthly averages, in Settings › App checks. It starts off: a lead can turn on App check counts in Settings › Features, and counting begins then.",
+    ],
+  },
+  {
+    version: '1.8.12',
+    date: '2026-12-15',
+    items: [
+      "🧹 Plan approvers can now dismiss each Recently live box on the Suggestions page once they've seen it. It clears only from their own page, and the suggestion stays under Approved.",
+    ],
+  },
+  {
+    version: '1.8.11',
+    date: '2026-12-15',
+    items: [
+      "👥 Messages now has groups you can pick when you start a new message. Your positions are already there as groups, and Admins can rename them, choose who is in them, delete them or add new ones in Settings › Message groups.",
+    ],
+  },
+  {
+    version: '1.8.10',
+    date: '2026-12-15',
+    items: [
+      "💡 Approved suggestions now say that Claude will write a plan automatically. The \"Ask Claude for a plan\" button appears for plan approvers only if no plan has started after an hour.",
+    ],
+  },
+  {
+    version: '1.8.9',
+    date: '2026-12-15',
+    items: [
+      "💡 The Suggestions box now keeps what you've typed if you go to another screen, so you can come back and finish it. It stays on that device until you submit it, clear it or log out.",
+    ],
+  },
+  {
+    version: '1.8.8',
+    date: '2026-12-15',
+    items: [
+      "✅ When a finished task is waiting on several departments, the Project Manager can now sign off for the leads still missing, once at least one other lead has signed. The task shows who signed for whom.",
+    ],
+  },
+  {
+    version: '1.8.7',
+    date: '2026-12-15',
+    items: [
+      "📖 Settings › Role descriptions now opens with each role's current wording already in the boxes, so leads can change a word or two without retyping it all.",
+    ],
+  },
+  {
+    version: '1.8.6',
+    date: '2026-12-15',
+    items: [
+      "📂 When you widen the left menu, your boards are now listed right away if there's room for all of them. On smaller screens, press Boards to see them, as before.",
+    ],
+  },
+  {
+    version: '1.8.5',
+    date: '2026-12-14',
+    items: [
+      "📣 Announcements can now use bold, italic and bullet lists, with buttons above the text box, and web links in them can be tapped.",
+    ],
+  },
+  {
+    version: '1.8.4',
+    date: '2026-12-14',
+    items: [
+      "🔔 Marking a notification read on the home page now clears it from the bell too, so you only deal with it once.",
+    ],
+  },
+  {
+    version: '1.8.3',
+    date: '2026-12-14',
+    items: [
+      "↕️ Settings › Menu order now covers the lower part of the left menu too (Org Chart, User Management, Suggestions, What's New, Profile, Settings). Log out always stays at the bottom.",
+    ],
+  },
+  {
+    version: '1.8.2',
+    date: '2026-12-14',
+    items: [
+      "✏️ Account admins can now fix a member's name from that member's profile, and their attendance, tasks and other records move to the new name.",
+    ],
+  },
+  {
+    version: '1.8.1',
+    date: '2026-12-14',
+    items: [
+      "📝 A task's description is now optional: add a title, who's on it and a due date, and you can save it.",
+    ],
+  },
+  {
     version: '1.8.0',
     date: '2026-12-11',
     items: [

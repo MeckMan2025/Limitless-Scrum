@@ -502,3 +502,123 @@ test('one-to-one messages still work alongside groups', async () => {
   assert.equal((await carol('GET', `/direct_messages?id=eq.${m.id}`)).body.length, 1)
   assert.equal((await alice('GET', `/direct_messages?id=eq.${m.id}`)).body.length, 0)
 })
+
+// ---- typing --------------------------------------------------------------------------
+
+const typing = async (from, to, extra = {}) => {
+  const res = await api('POST', '/functions/v1/typing', { auth: people[from].token, body: { to, ...extra } })
+  assert.equal(res.status, 200)
+  assert.deepEqual(res.body, { ok: true }, 'the same answer whether or not anyone was told')
+}
+
+// Each of these people with Messages open; got[who] is the typing signals they
+// had. heard(): what arrived since the last look, as { who: [signals] }.
+async function listenTyping(names, run) {
+  const { RealtimeClient } = await import(join(SERVER_DIR, '..', 'node_modules/@supabase/realtime-js/dist/main/index.js'))
+  let got = {}
+  const clients = []
+  try {
+    for (const who of names) {
+      const c = new RealtimeClient(wsUrl, { params: { apikey: 'anon' } })
+      await c.setAuth(people[who].token)
+      clients.push(c)
+      await new Promise((ok, fail) => {
+        c.channel(`typing-${who}`)
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'direct_messages' }, () => {})
+          .on('broadcast', { event: 'typing' }, (p) => (got[who] ||= []).push(p.payload))
+          .subscribe((status) => { if (status === 'SUBSCRIBED') ok(); else if (status !== 'CLOSED') fail(new Error(`${who}: ${status}`)) })
+      })
+    }
+    await run(async () => {
+      await sleep(300)
+      const heard = got
+      got = {}
+      return heard
+    })
+  } finally {
+    for (const c of clients) c.disconnect()
+  }
+}
+
+test('typing, one-to-one: only the other person is told, and only in a conversation both still have', async () => {
+  await listenTyping(['lena', 'eve', 'carol'], async (heard) => {
+    await typing('lena', id('eve'))
+    assert.deepEqual(await heard(), {}, 'no conversation yet: nobody is told')
+
+    const [first] = (await send('lena', 'eve', 'hello eve')).body
+    await typing('lena', id('eve'))
+    assert.deepEqual(await heard(), { eve: [{ from: id('lena'), conversation: id('lena') }] }, 'eve, and not carol or lena')
+    await typing('eve', id('lena'))
+    assert.deepEqual(await heard(), { lena: [{ from: id('eve'), conversation: id('eve') }] }, 'and the other way')
+
+    await typing('lena', id('eve'), { from: id('carol'), conversation: id('carol') })
+    assert.deepEqual(await heard(), { eve: [{ from: id('lena'), conversation: id('lena') }] }, 'a made-up sender is ignored')
+    await typing('carol', id('eve'))
+    assert.deepEqual(await heard(), {}, 'carol has no conversation with eve')
+    for (const to of [id('lena'), '', null, 7, ['x'], { a: 1 }, 'g:', 'no-such-user']) await typing('lena', to)
+    assert.deepEqual(await heard(), {}, 'yourself, or nonsense')
+
+    // Deleted by the one who got it, then (a new message) by the one who sent it.
+    assert.equal((await eve('PATCH', `/direct_messages?id=eq.${first.id}`, { body: { hidden: true } })).status, 200)
+    await typing('lena', id('eve'))
+    await typing('eve', id('lena'))
+    assert.deepEqual(await heard(), {}, 'eve deleted the conversation')
+    const [second] = (await send('lena', 'eve', 'one more')).body
+    await typing('lena', id('eve'))
+    assert.equal((await heard()).eve?.length, 1, 'a new message starts it again')
+    assert.equal((await as('lena')('PATCH', `/direct_messages?id=eq.${second.id}`, { body: { hidden: true } })).status, 200)
+    await typing('lena', id('eve'))
+    await typing('eve', id('lena'))
+    assert.deepEqual(await heard(), {}, 'lena deleted it')
+  })
+})
+
+test("typing, in a group: the other members are told; outsiders and people who left aren't, and can't send it", async () => {
+  const [m] = (await group('alice', ['bob', 'carol', 'eve'], 'who is writing?')).body
+  const key = `g:${m.conversation_id}`
+  await listenTyping(['alice', 'bob', 'carol', 'eve', 'lena'], async (heard) => {
+    const fromAlice = [{ from: id('alice'), conversation: key }]
+    await typing('alice', key)
+    assert.deepEqual(await heard(), { bob: fromAlice, carol: fromAlice, eve: fromAlice })
+    await typing('lena', key)
+    assert.deepEqual(await heard(), {}, 'an outsider cannot send it')
+
+    assert.equal((await carol('PATCH', `/direct_messages?id=eq.${m.id}`, { body: { hidden: true } })).status, 200)
+    await typing('alice', key)
+    assert.deepEqual(await heard(), { bob: fromAlice, eve: fromAlice }, 'carol left')
+    await typing('carol', key)
+    assert.deepEqual(await heard(), {}, 'and cannot send it either')
+    await typing('alice', 'g:no-such-conversation')
+    assert.deepEqual(await heard(), {})
+  })
+})
+
+test('typing (1.9.0): a flood is dropped, and no browser can fake the event', async () => {
+  await send('lena', 'bob', 'are you there?')
+  await listenTyping(['bob'], async (heard) => {
+    await sleep(300)
+    for (let i = 0; i < 6; i++) await typing('lena', id('bob'))
+    assert.equal((await heard()).bob?.length, 1, 'many at once: one is passed on')
+
+    // Lena, with a raw socket, joins Bob's channel name and broadcasts a typing
+    // event: with no listener on direct messages, and then with one. Neither reaches Bob.
+    const WebSocket = (await import(join(SERVER_DIR, 'node_modules/ws/index.js'))).default
+    const sock = new WebSocket(`${wsUrl}/websocket?apikey=anon&vsn=1.0.0`)
+    await new Promise((ok, fail) => { sock.on('open', ok); sock.on('error', fail) })
+    try {
+      const push = (m) => sock.send(JSON.stringify(m))
+      const fake = { type: 'broadcast', event: 'typing', payload: { from: id('carol'), conversation: id('carol') } }
+      push({ topic: 'realtime:typing-bob', event: 'phx_join', ref: '1', join_ref: '1', payload: { config: { postgres_changes: [] }, access_token: people.lena.token } })
+      await sleep(200)
+      push({ topic: 'realtime:typing-bob', event: 'broadcast', ref: '2', join_ref: '1', payload: fake })
+      push({ topic: 'realtime:typing-bob', event: 'phx_join', ref: '3', join_ref: '3', payload: { config: { postgres_changes: [{ event: '*', schema: 'public', table: 'direct_messages' }] }, access_token: people.lena.token } })
+      await sleep(200)
+      push({ topic: 'realtime:typing-bob', event: 'broadcast', ref: '4', join_ref: '3', payload: fake })
+      assert.deepEqual(await heard(), {}, 'a faked typing event is dropped')
+    } finally { sock.close() }
+  })
+})
+
+test('typing, signed out: refused', async () => {
+  assert.equal((await api('POST', '/functions/v1/typing', { body: { to: id('bob') } })).status, 401)
+})

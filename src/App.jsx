@@ -1,12 +1,12 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { taskLabel, activeProjects } from './lib/taskProject'
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react'
+import { taskLabel, activeProjects, boardProjects, inProject } from './lib/taskProject'
 import { completionFields, daysLate, latenessLabel, prettyDone } from './lib/taskDone'
 import { signoffSummary } from './lib/taskSignoff'
 import { onlyMyTeam, scopeQuery, stampStored, storedTeamScope, teamScope } from './lib/teamScope'
 import { lazyHeadersWith, lazyRestHeaders, restHeaders } from './lib/restHeaders'
 import { isTeamAssignee, teamLabel, boardsForSides, boardForSide, sideKeyForBoard, assigneeLabel, SIDES, sidesForTags, EVERYONE, UP_FOR_GRABS } from './lib/taskTeams'
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd'
-import { Plus, ChevronRight, CheckCircle, User, Calendar, Trash2, ArrowLeft } from 'lucide-react'
+import { Plus, ChevronRight, CheckCircle, User, Calendar, Trash2, ArrowLeft, BookOpen } from 'lucide-react'
 import { TEAM_TAB_IDS } from './data/teamTabs'
 import { todayKey } from './lib/teamTime'
 import { HOME_TEAM_NUMBER } from './data/team'
@@ -64,6 +64,8 @@ import AIManual from './components/AIManual'
 import { roleLabel } from './data/orgRoles'
 import ScoutingTab from './components/ScoutingTab'
 import MessagesView from './components/MessagesView'
+import OfficeView from './components/OfficeView'
+import { BoardGuides } from './components/Guides'
 import ExpenseRequests from './components/ExpenseRequests'
 import { useFeatures, getFeatures, tabToOpen } from './lib/features'
 import { likeLiteral } from './lib/pgrstValue'
@@ -122,7 +124,7 @@ const TAB_ACCESS = {
   'home': 'guest', 'boards': 'guest', 'tasks': 'guest', 'calendar': 'guest',
   'profile': 'guest', 'ai-manual': 'guest', 'suggestions': 'teammate',
   // Teammate+ (restricted from guests)
-  'org-chart': 'teammate', 'frc-scouting': 'teammate', 'messages': 'teammate',
+  'org-chart': 'teammate', 'frc-scouting': 'teammate', 'messages': 'teammate', 'office': 'teammate',
   'log-reach': 'teammate', 'portfolio': 'teammate',
   'budget-tracker': 'teammate', 'fundraising': 'teammate', 'financial-history': 'teammate', 'expense-requests': 'teammate',
   'comms-announcements': 'teammate', 'content-studio': 'teammate', 'website-manager': 'teammate', 'marketing': 'teammate',
@@ -192,6 +194,7 @@ const AI_TAB = { id: 'ai-manual', name: 'AI Manual', type: 'ai-manual' }
 // Not 'scouting': that was the old scouting, removed in 1.3.0.
 const SCOUTING_TAB = { id: 'frc-scouting', name: 'Scouting', type: 'frc-scouting' }
 const MESSAGES_TAB = { id: 'messages', name: 'Messages', type: 'messages' }
+const OFFICE_TAB = { id: 'office', name: 'Office', type: 'office' }
 const TASKS_TAB = { id: 'tasks', name: 'Tasks', type: 'tasks' }
 const ORG_TAB = { id: 'org-chart', name: 'Org Chart', type: 'org-chart' }
 const SUGGESTIONS_TAB = { id: 'suggestions', name: 'Suggestions', type: 'suggestions' }
@@ -222,7 +225,7 @@ const DEFAULT_BOARDS = [
 // their own features. The tab check is skipped when one of these is open.
 const OPEN_SPECIAL_VIEWS = ['quotes', 'absence']
 
-const SYSTEM_TABS = [HOME_TAB, BOARDS_TAB, AI_TAB, SCOUTING_TAB, MESSAGES_TAB, TASKS_TAB, ORG_TAB, SUGGESTIONS_TAB, CALENDAR_TAB, ATTENDANCE_TAB, ...LOG_TABS, USER_MGMT_TAB, SPECIAL_TAB]
+const SYSTEM_TABS = [HOME_TAB, BOARDS_TAB, AI_TAB, SCOUTING_TAB, MESSAGES_TAB, OFFICE_TAB, TASKS_TAB, ORG_TAB, SUGGESTIONS_TAB, CALENDAR_TAB, ATTENDANCE_TAB, ...LOG_TABS, USER_MGMT_TAB, SPECIAL_TAB]
 
 const mapTask = (t) => ({
   id: t.id,
@@ -247,10 +250,12 @@ const mapTask = (t) => ({
   assignedBy: t.assigned_by || '',
   status: t.status,
   skills: t.skills || [],
+  // Office documents that explain it, by id (lib/guides.js).
+  guides: t.guides || [],
   priority: t.priority || 'medium',
   createdAt: t.created_at,
   completedAt: t.completed_at,
-  // { business: { by, at }, ... }: who has signed it off at 100% (lib/taskSignoff.js).
+  // { business: { by, by_id, at, as? }, ... }: who has signed it off at 100% (lib/taskSignoff.js).
   doneSignoffs: t.done_signoffs || {},
 })
 
@@ -375,6 +380,10 @@ function App() {
   // Optional features, switched on and off in Settings. Only the Scrum boards
   // are always there.
   const features = useFeatures()
+  // Guides are Office documents: hidden with Office off, and from those Office isn't for.
+  const guidesOn = features.office && !isGuest && !effectiveIsTeam
+  // So is a task's work document, which the server also keeps from anyone with the Guest role.
+  const workDocsOn = guidesOn && !(functionTags || []).includes('Guest')
   // The task-load popup renders in several places, so it asks for navigation
   // by event instead of a threaded callback.
   useEffect(() => {
@@ -494,7 +503,11 @@ function App() {
   const [tasksByTab, setTasksByTab] = useState(() => cachedData.current?.tasksByTab || {})
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [trashOpen, setTrashOpen] = useState(false)
+  const [guidesOpen, setGuidesOpen] = useState(false)
   const [showCompleted, setShowCompleted] = useState(false)
+  // The project a board is filtered to; '' is all of them. Never saved, so
+  // nobody comes back later and thinks tasks are missing.
+  const [projectFilter, setProjectFilter] = useState('')
   const [isRequestModalOpen, setIsRequestModalOpen] = useState(false)
   const [editingTask, setEditingTask] = useState(null)
 
@@ -509,6 +522,8 @@ function App() {
   // through it would just bounce them off the access check.
   const [showSessions, setShowSessions] = useState(false)
   const [viewTask, setViewTask] = useState(null)
+  // The document Office should open at: a task's work document, until Office has it.
+  const [officeDocId, setOfficeDocId] = useState(null)
   const [viewPersonTasks, setViewPersonTasks] = useState(null) // display_name
   const [prefillAssignee, setPrefillAssignee] = useState('')
   // Set when a board was opened from someone's task page, so we can offer
@@ -869,6 +884,11 @@ function App() {
     if (activeTab !== 'special-controls') { setSpecialView(null); setSpecialFrom(null) }
   }, [activeTab])
 
+  // Leaving the board (another screen, another board, a person's task page)
+  // clears its project filter. A layout effect, so the next board is never
+  // seen filtered for a moment first.
+  useLayoutEffect(() => { setProjectFilter('') }, [activeTab, viewPersonTasks])
+
   const isMain = activeTab === MAIN_BOARD.id
   // Main gathers every board. A task on two sides is one row, not two, so it
   // is keyed by id — the multi-side tasks genuinely live on several boards.
@@ -885,6 +905,10 @@ function App() {
   // task form's Project picker.
   const projectList = useMemo(() => activeProjects(Object.values(tasksByTab).flat()), [tasksByTab])
 
+  // The board's Project menu. The chosen project goes in first, so it stays in
+  // the menu, spelled as it was picked, even once its last task has left.
+  const projectMenu = boardProjects([{ project: projectFilter }, ...tasks])
+
   // Home opens the read-only task details (everyone can read; editing stays
   // with leads inside that popup) rather than jumping to the board editor.
   const openTaskDetail = (boardId, taskId) => {
@@ -900,6 +924,16 @@ function App() {
     const list = tasksByTab[boardId] || []
     const task = list.find(t => String(t.id) === String(taskId))
     if (task) setEditingTask(task)
+  }
+
+  // A task's work document, in Office. A person's task page covers whatever tab
+  // is open, so it closes too.
+  const openWorkDoc = (docId) => {
+    setViewTask(null)
+    setViewPersonTasks(null)
+    setCameFromPerson('')
+    setOfficeDocId(docId)
+    setActiveTab('office')
   }
 
   // Back out of a special view to wherever it was opened from.
@@ -955,7 +989,7 @@ function App() {
     // to delete, and removing it would only take away the one place that shows
     // everything at once.
     if (tabId === 'main' || tabs.find(t => t.id === tabId)?.readOnly) return
-    if (tabId === 'home' || tabId === 'boards' || tabId === 'ai-manual' || tabId === 'frc-scouting' || tabId === 'messages' || tabId === 'tasks' || tabId === 'org-chart' || tabId === 'calendar' || tabId === 'attendance' || tabId.startsWith('logs') || tabId === 'user-management' || tabId === 'profile' || tabId === 'settings' || tabId === 'requests' || tabId === 'special-controls') return
+    if (tabId === 'home' || tabId === 'boards' || tabId === 'ai-manual' || tabId === 'frc-scouting' || tabId === 'messages' || tabId === 'office' || tabId === 'tasks' || tabId === 'org-chart' || tabId === 'calendar' || tabId === 'attendance' || tabId.startsWith('logs') || tabId === 'user-management' || tabId === 'profile' || tabId === 'settings' || tabId === 'requests' || tabId === 'special-controls') return
     const board = tabs.find(t => t.id === tabId)
     const count = (tasksByTab[tabId] || []).length
     // Default boards come back empty on the next load — the app re-seeds them —
@@ -1059,12 +1093,12 @@ function App() {
   const PRIORITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3 }
   const getTasksByStatus = (status) => {
     return tasks
-      .filter(task => task.status === status)
+      .filter(task => task.status === status && inProject(task, projectFilter))
       .sort((a, b) => (PRIORITY_ORDER[a.priority] ?? 2) - (PRIORITY_ORDER[b.priority] ?? 2))
   }
 
   const completedTasks = tasks
-    .filter(task => task.status === 'completed')
+    .filter(task => task.status === 'completed' && inProject(task, projectFilter))
     .sort((a, b) => (PRIORITY_ORDER[a.priority] ?? 2) - (PRIORITY_ORDER[b.priority] ?? 2))
 
   const handleAddTask = async (newTask) => {
@@ -1104,6 +1138,7 @@ function App() {
       lead: newTask.lead || '',
       status: newTask.status || 'todo',
       skills: newTask.skills || [],
+      guides: newTask.guides || [],
       priority: newTask.priority || 'medium',
       assigned_by: username || '',
       created_at: todayKey(),
@@ -1116,6 +1151,8 @@ function App() {
       syncCache(updated)
       return updated
     })
+    // A task someone just added is never hidden from them by the filter.
+    if (!inProject(localTask, projectFilter)) setProjectFilter('')
     setIsModalOpen(false)
     setPrefillAssignee('')
 
@@ -1282,6 +1319,7 @@ function App() {
         dueDate: newTask.dueDate || '',
         status: newTask.status || 'todo',
         skills: newTask.skills || [],
+        guides: newTask.guides || [],
       },
       requested_by: username,
       requested_by_user_id: user.id,
@@ -1321,6 +1359,7 @@ function App() {
         lead: updatedTask.lead || '',
         status: updatedTask.status || 'todo',
         skills: updatedTask.skills || [],
+        guides: updatedTask.guides || [],
         priority: updatedTask.priority || 'medium',
         sides: updatedTask.sides || [],
         // Keep the home board pointing somewhere the task actually is, so the
@@ -1492,6 +1531,11 @@ function App() {
           onClose={() => setViewTask(null)}
           onEdit={canEditContent ? () => { setEditingTask(viewTask); setViewTask(null) } : null}
           onMove={canDragTask(viewTask) ? (st) => moveTask(viewTask.id, st) : null}
+          boards={teamBoards}
+          showGuides={guidesOn}
+          showWorkDoc={workDocsOn}
+          viewer={{ name: username, tags: functionTags || [], lead: isLead || signsOff }}
+          onOpenDoc={openWorkDoc}
         />
       )}
       {features.popups && import.meta.env.DEV && showPulse && user?.id && <DailyPulsePopup userId={user.id} onClose={() => setShowPulse(false)} onComplete={() => setShowPulse(false)} />}
@@ -1519,7 +1563,6 @@ function App() {
         tabs={tabs}
         activeTab={activeTab}
         onTabChange={setActiveTab}
-        onAddTab={handleAddTab}
         onlineUsers={onlineUsers}
         isTeamAccount={effectiveIsTeam}
       />
@@ -1543,12 +1586,15 @@ function App() {
               project: t.project || '',
               description: t.description,
               assignee: t.assignee,
+              assignees: t.assignees?.length ? t.assignees : [t.assignee].filter(Boolean),
+              sides: t.sides || [],
               dueDate: t.due_date,
               mentor: t.mentor,
               lead: t.lead || '',
               assignedBy: t.assigned_by,
               status: t.status,
               skills: t.skills || [],
+              guides: t.guides || [],
               priority: t.priority,
             })
           }}
@@ -1652,6 +1698,8 @@ function App() {
         <ScoutingTab />
       ) : activeTab === 'messages' ? (
         <MessagesView />
+      ) : activeTab === 'office' ? (
+        <OfficeView boards={teamBoards} openDocId={officeDocId} onDocOpened={() => setOfficeDocId(null)} />
       ) : activeTab === 'org-chart' ? (
         <OrgChart onViewProfile={(profileId) => { setViewingProfileId(profileId); setActiveTab('profile') }} />
       ) : activeTab === 'suggestions' ? (
@@ -1675,7 +1723,7 @@ function App() {
           onClearViewing={() => { setViewingProfileId(null); if (profileReturnTab) { setActiveTab(profileReturnTab); setProfileReturnTab(null) } }}
         />
       ) : activeTab === 'settings' ? (
-        <SettingsView onTabChange={setActiveTab} />
+        <SettingsView onTabChange={setActiveTab} onAddBoard={handleAddTab} />
       ) : activeTab === 'role-spec' && import.meta.env.DEV ? (
         <RoleSpec />
       ) : activeTab === 'logs' || activeTab.startsWith('logs-') ? (
@@ -1875,6 +1923,18 @@ function App() {
             <div className="flex gap-2 items-center text-gray-200">
               <NotificationBell />
               {canReviewRequests && <RequestsBadge type="task" boardId={activeTab} />}
+              {/* For members as well as leads: reading how something is done is everyone's. */}
+              {guidesOn && isBoardTab && (
+                <button
+                  onClick={() => setGuidesOpen(true)}
+                  aria-label="Guides"
+                  title="Guides"
+                  className="flex items-center gap-2 px-3 md:px-4 py-2 border border-brand-black-line bg-brand-black-soft hover:bg-brand-black-line text-gray-100 font-semibold rounded-lg transition-colors"
+                >
+                  <BookOpen size={18} />
+                  <span className="hidden sm:inline">Guides</span>
+                </button>
+              )}
               {canEditContent ? (
                 <button
                   onClick={() => setIsModalOpen(true)}
@@ -1898,6 +1958,31 @@ function App() {
 
         {/* Board */}
         <main className="flex-1 p-4 overflow-x-auto">
+
+          {/* Show one project's tasks. Hidden when no task here has a project. */}
+          {projectMenu.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-4 text-sm text-gray-200">
+              <label htmlFor="board-project" className="font-semibold">Project</label>
+              <select
+                id="board-project"
+                value={projectFilter}
+                onChange={e => setProjectFilter(e.target.value)}
+                className="max-w-full px-3 py-2 rounded-lg border border-brand-black-line bg-brand-black-soft text-gray-100 focus:ring-2 focus:ring-brand-blue focus:border-transparent"
+              >
+                <option value="">All projects</option>
+                {projectMenu.map(name => <option key={name} value={name}>{name}</option>)}
+              </select>
+              {projectFilter && (<>
+                <span role="status">Showing only this project</span>
+                <button
+                  onClick={() => setProjectFilter('')}
+                  className="px-3 py-2 rounded-lg border border-brand-black-line bg-brand-black-soft hover:bg-brand-black-line font-semibold text-gray-100 transition-colors"
+                >
+                  Clear
+                </button>
+              </>)}
+            </div>
+          )}
 
           <DragDropContext onDragEnd={handleDragEnd}>
             <div className="grid grid-cols-1 md:grid-cols-5 gap-4 min-w-[300px]">
@@ -1945,6 +2030,7 @@ function App() {
                                   leaveIsImmediate={hasLeadTag}
                                   onMarkDone={handleMarkDone}
                                   currentUser={username}
+                                  myId={user?.id}
                                   isGuest={isGuest}
                                   myTags={functionTags || []}
                                   boards={teamBoards}
@@ -1976,7 +2062,7 @@ function App() {
 
             {showCompleted && (
               completedTasks.length === 0 ? (
-                <p className="text-sm text-gray-400 mt-3 ml-2">No completed tasks yet.</p>
+                <p className="text-sm text-gray-400 mt-3 ml-2">{projectFilter ? 'No completed tasks in this project.' : 'No completed tasks yet.'}</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 mt-3">
                   {completedTasks.map(task => (
@@ -2048,6 +2134,10 @@ function App() {
         />
       )}
 
+      {guidesOpen && guidesOn && isBoardTab && (
+        <BoardGuides boardId={isMain ? null : activeTab} boards={teamBoards} onClose={() => setGuidesOpen(false)} />
+      )}
+
       {/* Add/Edit Task Modal */}
       {(isModalOpen || editingTask) && (
         <TaskModal
@@ -2062,6 +2152,8 @@ function App() {
           isTeam={effectiveIsTeam}
           projects={projectList}
           boards={teamBoards}
+          showGuides={guidesOn}
+          currentBoard={activeTab}
           backToPerson={cameFromPerson}
           onBackToPerson={() => {
             setIsModalOpen(false)
@@ -2081,6 +2173,8 @@ function App() {
           onClose={() => setIsRequestModalOpen(false)}
           projects={projectList}
           boards={teamBoards}
+          showGuides={guidesOn}
+          currentBoard={activeTab}
           requestMode
         />
       )}
