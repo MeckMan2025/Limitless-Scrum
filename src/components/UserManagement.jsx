@@ -91,6 +91,20 @@ function UserManagement({ onViewProfile }) {
   const SCOPE = teamScope(myTeamNumber)
   const [whitelistedEmails, setWhitelistedEmails] = useState([])
   const [registeredMembers, setRegisteredMembers] = useState([])
+  // True only when the members came with their sign-in fields. The server leaves
+  // out a field a row never had, so one row can't tell "not loaded" from "never".
+  const [signInLoaded, setSignInLoaded] = useState(false)
+
+  // What still needs attention about someone's login, or '' for nothing.
+  // Without a temporary password waiting, an unseen account may just be an old
+  // one, so that wording doesn't claim they never logged in.
+  const signInStatus = (member) => {
+    if (!signInLoaded) return ''
+    if (member.must_change_password) {
+      return member.last_seen_at ? "Hasn't set their own password" : 'Never logged in'
+    }
+    return member.last_seen_at ? '' : 'No login on record'
+  }
 
   // A visiting team's controller sees their own people and nobody else's.
   // Done once, here, rather than at each place the list is used — a filter you
@@ -318,10 +332,15 @@ function UserManagement({ onViewProfile }) {
       // paid per-table and the fetches overlap instead of stacking.
       const headers = await getAuthHeaders()
 
+      // The shorter fallback has no sign-in fields, so no labels after it.
+      let gotSignIn = true
       const [emailsRes, membersRes, teamsRes] = await Promise.allSettled([
         fetchTable('approved_emails', 'id,email,role,created_at', headers),
-        fetchTable('profiles', 'id,display_name,email,team_number,function_tags,authority_tier,is_authority_admin,avatar_url', headers)
-          .catch(() => fetchTable('profiles', 'id,display_name,function_tags,authority_tier,is_authority_admin,avatar_url', headers)),
+        fetchTable('profiles', 'id,display_name,email,team_number,function_tags,authority_tier,is_authority_admin,avatar_url,must_change_password,last_seen_at', headers)
+          .catch(() => {
+            gotSignIn = false
+            return fetchTable('profiles', 'id,display_name,function_tags,authority_tier,is_authority_admin,avatar_url', headers)
+          }),
         fetchTable('team_accounts', 'team_number,team_name,email,user_id,created_at', headers)
           .catch(() => fetchTable('team_accounts', 'team_number,team_name,user_id,created_at', headers)),
       ])
@@ -337,6 +356,7 @@ function UserManagement({ onViewProfile }) {
       if (membersRes.status === 'fulfilled') {
         msg += 'Members: ' + membersRes.value.length + ' rows'
         setRegisteredMembers(membersRes.value)
+        setSignInLoaded(gotSignIn)
       } else {
         msg += 'Members error: ' + membersRes.reason?.message
         console.error('[UserMgmt] Members exception:', membersRes.reason)
@@ -846,6 +866,8 @@ function UserManagement({ onViewProfile }) {
           body: JSON.stringify({ must_change_password: true }),
         })
       } catch { /* the edge function already tries this */ }
+      // So the label on their card is right without a reload.
+      setRegisteredMembers(prev => prev.map(m => m.id === resetTarget.id ? { ...m, must_change_password: true } : m))
       // Do NOT clear resetPassword here. This is the only copy of the temporary
       // password anywhere — clearing it left the lead being told to pass along a
       // secret the screen had just erased, which locked people out of the app.
@@ -983,6 +1005,7 @@ function UserManagement({ onViewProfile }) {
         // What the server gave it: the invitation's roles and access.
         authority_tier: accountRoles(createTarget.role).tier,
         function_tags: accountRoles(createTarget.role).tags,
+        must_change_password: true,
         created_at: new Date().toISOString(),
       }, ...prev])
       setCreateDisplayName('')
@@ -1080,6 +1103,7 @@ function UserManagement({ onViewProfile }) {
         function_tags: savedRoles,
         authority_tier: tier,
         avatar_url: '',
+        must_change_password: true,
         created_at: new Date().toISOString(),
       }, ...prev])
       setAddSuccess(`Added ${addName.trim()}. Tell them their temporary password to log in.`)
@@ -1552,6 +1576,10 @@ function UserManagement({ onViewProfile }) {
                     const memberIsCofounder = !invite && isCofounder(member)
                     const memberRoles = member.function_tags || []
                     const isSelf = !invite && member.id === user.id
+                    // Only for people who can act on it (they have the reset
+                    // button), and only for real accounts: invitations and
+                    // team coach rows have no profile to read it from.
+                    const loginLabel = canAdminAccounts && !invite && !member.__teamCoach ? signInStatus(member) : ''
                     return (
                       <div key={invite ? `w-${invite.id}` : member.id} className="group bg-white rounded-xl shadow-sm border border-gray-100 px-4 py-3">
                         <div className="flex items-center justify-between gap-2 mb-2">
@@ -1579,6 +1607,11 @@ function UserManagement({ onViewProfile }) {
                               {(invite?.email || emailFor(member)) && (
                                 <span className="block text-[11px] text-gray-400 truncate">
                                   {invite?.email || emailFor(member)}
+                                </span>
+                              )}
+                              {loginLabel && (
+                                <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[11px] font-medium text-amber-800">
+                                  {loginLabel}
                                 </span>
                               )}
                             </span>

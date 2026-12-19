@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.10",
+    date: '2026-12-19',
+    items: [
+      "🔑 User Management now shows who has never logged in and who hasn't set their own password yet, for Admins and the leads who manage accounts.",
+    ],
+  },
+  {
     version: "1.9.9",
     date: '2026-12-18',
     items: [
