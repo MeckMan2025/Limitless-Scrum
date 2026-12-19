@@ -157,7 +157,7 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
         Settings
       </h2>
 
-      <SettingsGroup title="My settings" description="Just for you.">
+      <SettingsGroup title="My settings" description="Your personal settings.">
         {/* ─── Appearance ─── */}
         <SettingsSection icon={SunMoon} title="Appearance">
           <p className="text-xs text-gray-600 mb-3">Dark or light, for the whole app on this device.</p>

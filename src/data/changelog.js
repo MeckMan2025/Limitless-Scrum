@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.20",
+    date: '2026-12-19',
+    items: [
+      "✏️ In Settings, the line under My settings now says \"Your personal settings.\" Your settings themselves haven't changed.",
+    ],
+  },
+  {
     version: "1.9.19",
     date: '2026-12-19',
     items: [
