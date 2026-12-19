@@ -6,16 +6,22 @@
 // Once approved, the agent builds it and puts it on the preview; the approver
 // presses Go live to put it on the live site.
 //
-// Since 1.9.0 an approver approves each plan into a release, a version they
-// pick or type; the agent builds it on its own, and the release as a whole
-// goes to the preview (Send to preview) and then live (Go live), with
-// everything in it. A plan can move to another release until then.
+// Each approval now goes out as a release of its own: the approver just
+// presses Approve, the agent builds it, tags the next free version and puts
+// it on the preview by itself, so rolling back a release removes only that
+// one feature.
+//
+// From 1.9.0 until this change, approvers grouped plans into releases they
+// picked or typed, sent as a whole to the preview (Send to preview) and then
+// live (Go live). That grouping is only kept here for releases made back then:
+// their cards, Move to another release and Rebuild stay until they are live,
+// because the server cannot take a plan out of a release.
 //
 // Who is an approver, and every move a plan makes, is decided on the server
 // (server/planRules.js). The buttons here only ask; a refused click says why.
 
 import { useState, useEffect, useCallback } from 'react'
-import { Check, X, MessageCircle, Rocket, RotateCcw, ExternalLink, Sparkles, ChevronDown, ChevronUp, Package, Hammer, Send, Trash2, Plus } from 'lucide-react'
+import { Check, X, MessageCircle, Rocket, RotateCcw, ExternalLink, Sparkles, ChevronDown, ChevronUp, Package, Hammer, Send, Trash2 } from 'lucide-react'
 import { supabase } from '../supabase'
 import { restHeaders, jsonHeaders } from '../lib/restHeaders'
 import { channelName } from '../lib/realtimeChannel'
@@ -301,11 +307,6 @@ function ReleasePicker({ releases, value, onChange, exclude }) {
 // onDismiss is only passed once the person's dismissed list has loaded.
 export function PlanCard({ plan, plans, releases = {}, suggestion, canApprove, act, formatDate, onDismiss, dismissing }) {
   const [open, setOpen] = useState(WAITING.includes(plan.status))
-  // The release an approval goes into: the newest open one, or the next version.
-  const [release, setRelease] = useState(() => {
-    const openRels = Object.values(releases).filter((r) => r.status === 'open').sort((a, b) => vcmp(vt(b.id), vt(a.id)))
-    return openRels[0]?.id || nextVersion(releases)
-  })
   const [moving, setMoving] = useState(false)
   const [moveTo, setMoveTo] = useState('')
   const myRelease = plan.release ? releases[plan.release] : null
@@ -384,9 +385,9 @@ export function PlanCard({ plan, plans, releases = {}, suggestion, canApprove, a
           <div className="flex items-center gap-2 flex-wrap">
             {plan.status === 'plan_ready' && !feedbackOpen && (
               <>
-                {plan.kind === 'change' && <ReleasePicker releases={releases} value={release} onChange={setRelease} />}
-                <button disabled={busy || (plan.kind === 'change' && !vt(release))} onClick={() => run('approve', plan.kind === 'change' ? { revision: plan.revision, release } : { revision: plan.revision })} className={`${btn} bg-green-50 hover:bg-green-100 text-green-700`}>
-                  <Check size={14} /> {plan.kind === 'change' ? `Approve into ${vt(release) ? release : 'a release'}` : 'Agree and close'}
+                {/* No release: the server stores none and the agent gives it a release of its own. */}
+                <button disabled={busy} onClick={() => run('approve', { revision: plan.revision })} className={`${btn} bg-green-50 hover:bg-green-100 text-green-700`}>
+                  <Check size={14} /> {plan.kind === 'change' ? 'Approve' : 'Agree and close'}
                 </button>
                 <button disabled={busy} onClick={() => { setOpen(true); setFeedbackOpen(true) }} className={`${btn} bg-brand-blue/15 hover:bg-brand-blue/30 text-gray-600`}>
                   <MessageCircle size={14} /> {plan.kind === 'needs_info' ? 'Answer the questions' : 'Request changes'}
@@ -528,34 +529,6 @@ function ReleaseCard({ rel, plans, canApprove, act, formatDate }) {
   )
 }
 
-function NewRelease({ releases, act }) {
-  const [open, setOpen] = useState(false)
-  const [v, setV] = useState('')
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  if (!open) {
-    return (
-      <button onClick={() => { setOpen(true); setV(nextVersion(releases)); setError('') }} className={`${btn} bg-gray-50 hover:bg-gray-100 text-gray-600`}>
-        <Plus size={14} /> New release
-      </button>
-    )
-  }
-  const make = async () => {
-    setBusy(true); setError('')
-    const err = await act('create_release', undefined, { release: v })
-    setBusy(false)
-    if (err) setError(err); else setOpen(false)
-  }
-  return (
-    <span className="flex items-center gap-2 flex-wrap">
-      <input value={v} onChange={(e) => setV(e.target.value.trim())} aria-label="New release version" className="w-24 text-xs border rounded-lg px-2 py-1.5" />
-      <button disabled={busy || !vt(v)} onClick={make} className={`${btn} bg-brand-blue/30 hover:bg-brand-blue/50 text-gray-700`}>Make release</button>
-      <button onClick={() => setOpen(false)} className={`${btn} bg-gray-50 hover:bg-gray-100 text-gray-500`}>Cancel</button>
-      {error && <span className="text-xs text-red-500">{error}</span>}
-    </span>
-  )
-}
-
 // The top of the reviewers' Suggestions page: what is waiting on an approver,
 // what is on its way, and the last few that went live (less any this approver
 // has dismissed).
@@ -585,11 +558,11 @@ export function PlansPanel({ plans, releases = {}, suggestions, canApprove, act,
         <Sparkles size={18} className="text-brand-yellow-dark" />
         <h2 className="text-lg font-semibold">Plans and releases</h2>
       </div>
-      {(activeReleases.length > 0 || canApprove) && (
+      {/* Only releases made before approvals went out one each; gone once they are live. */}
+      {activeReleases.length > 0 && (
         <div className="space-y-2">
           <div className="flex items-center gap-2 flex-wrap">
             <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wide">Releases <span className="font-normal">({activeReleases.length})</span></h3>
-            {canApprove && <span className="ml-auto"><NewRelease releases={releases} act={act} /></span>}
           </div>
           {activeReleases.map((r) => <ReleaseCard key={r.id} rel={r} plans={all} canApprove={canApprove} act={act} formatDate={formatDate} />)}
         </div>
