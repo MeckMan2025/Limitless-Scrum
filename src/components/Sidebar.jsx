@@ -20,9 +20,9 @@ import { useMessages } from '../contexts/MessagesContext'
 // boards, if all of them fit without scrolling. If not, the list starts closed
 // and the arrow beside Boards opens it.
 //
-// On a short screen the Boards icon stays in view: Online Now is hidden unless
-// there is room to spare, then the icons at the foot move closer together, and
-// then the foot scrolls.
+// On a short screen Online Now is hidden unless there is room to spare, then all
+// the icons move closer together, only as far as needed for every one to show.
+// If they can't all fit even so, the rail scrolls, with Boards kept in view.
 //
 // What's New, Profile, Settings, the Org Chart, User Management, Suggestions and Log out
 // used to be behind a three-dot menu. They are icons at the foot of the rail.
@@ -31,18 +31,29 @@ const SYSTEM_TYPES = ['home', 'boards', 'ai-manual', 'frc-scouting', 'messages',
 // Every page that is not a board, so the Boards icon lights up only on boards.
 const NOT_BOARDS = ['home', 'boards', 'ai-manual', 'frc-scouting', 'messages', 'office', 'tasks', 'org-chart', 'suggestions', 'calendar', 'timeline', 'attendance', 'user-management', 'profile', 'settings', 'requests', 'special-controls', 'chat-all', 'chat-alliances', 'chat-leagues', 'role-spec', 'unfinished-tabs', 'log-reach', 'portfolio', 'budget-tracker', 'fundraising', 'financial-history', 'expense-requests', 'comms-announcements', 'content-studio', 'website-manager', 'marketing', 'hw-design', 'hw-fabrication', 'hw-assembly', 'hw-electrical', 'testing', 'design-matrix', 'sw-design', 'sw-programming', 'sw-io', 'bug-tracker']
 
+// How tall a row of the rail can be, largest first. The smallest can still be
+// tapped. The classes are written out in full so Tailwind finds them.
+const ROW_SIZES = [
+  { rem: 2.5, className: 'h-10' },
+  { rem: 2.25, className: 'h-9' },
+  { rem: 2, className: 'h-8' },
+  { rem: 1.75, className: 'h-7' },
+]
+
 // One row of the rail: the icon is always in the same place, in the 56px
 // that shows when narrow; the name and anything after it show when wide.
-// `compact` is the shorter row the foot uses when Boards needs the space.
-function Item({ wide, icon: Icon, label, active, onClick, badge, iconClass = 'text-brand-blue-ink', trailing, danger, compact }) {
+// `rowSize` is one of ROW_SIZES, the same for every row. measure finds the rows
+// by data-rail-row.
+function Item({ rowSize, wide, icon: Icon, label, active, onClick, badge, iconClass = 'text-brand-blue-ink', trailing, danger }) {
   return (
     <button
       type="button"
+      data-rail-row
       onClick={onClick}
       title={wide ? undefined : label}
       aria-label={label}
       aria-current={active ? 'page' : undefined}
-      className={`relative w-full ${compact ? 'h-8' : 'h-10'} flex items-center rounded-lg transition-colors text-left ${
+      className={`relative w-full ${rowSize.className} flex items-center rounded-lg transition-colors text-left ${
         active ? 'bg-brand-yellow text-gray-800' : danger ? 'text-gray-600 hover:bg-red-50' : 'text-gray-600 hover:bg-brand-blue/30'
       }`}
     >
@@ -80,12 +91,25 @@ function SubItem({ label, active, onClick }) {
 
 const Rule = () => <hr className="my-1.5 border-gray-200" />
 
-// How tall the foot of the rail is with this many rows: h-10 rows, or h-8 when
-// compact, 0.125rem apart (space-y-0.5), inside py-2 and a 1px border. Worked
-// out, not measured, so the answer is the same whichever way it is showing now.
-function footHeight(rows, compact) {
-  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
-  return Math.ceil((rows * (compact ? 2 : 2.5) + (rows - 1) * 0.125 + 1) * rem + 1)
+// One rem in pixels: larger browser text makes it more than 16.
+const remPixels = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+
+// How tall the foot of the rail is with this many rows, each rowRem tall,
+// 0.125rem apart (space-y-0.5), inside py-2 and a 1px border. Worked out, not
+// measured, so the answer is the same whichever size is showing now.
+function footHeight(rows, rowRem) {
+  return Math.ceil((rows * rowRem + (rows - 1) * 0.125 + 1) * remPixels() + 1)
+}
+
+// The height added by something that shows only when wide, with the gap above
+// it (or below it, when it is first).
+function wideOnlyHeight(el) {
+  const box = el.getBoundingClientRect()
+  // A list with nothing in it adds no gap either.
+  if (!box.height) return 0
+  if (el.previousElementSibling) return box.bottom - el.previousElementSibling.getBoundingClientRect().bottom
+  if (el.nextElementSibling) return el.nextElementSibling.getBoundingClientRect().top - box.top
+  return box.height
 }
 
 function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
@@ -110,10 +134,10 @@ function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
   const boardsRef = useRef(null)
   const onlineRef = useRef(null)
   const footRef = useRef(null)
-  // What fits (measure, below): whether Online Now shows, whether the foot's
-  // rows are the shorter ones, and the foot's height when it has to scroll.
+  // What fits (measure, below): whether Online Now shows, how tall every row is,
+  // and the foot's height when it has to scroll.
   const [onlineFits, setOnlineFits] = useState(false)
-  const [footCompact, setFootCompact] = useState(false)
+  const [rowSize, setRowSize] = useState(ROW_SIZES[0])
   const [footLimit, setFootLimit] = useState(null)
   const [logsOpen, setLogsOpen] = useState(false)
   // Nav mode: 'role' = just your role/division tabs, 'general' = the general app, 'all' = everything.
@@ -152,7 +176,7 @@ function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
   }, [wide])
 
   // How the height is shared out. Nothing here depends on what was decided last
-  // time (a shrunk foot, a hidden Online Now), so the rail can't flicker between
+  // time (shorter rows, a hidden Online Now), so the rail can't flicker between
   // two answers. It reads only refs, so the ResizeObserver can keep using it.
   const measure = () => {
     const aside = asideRef.current
@@ -168,24 +192,40 @@ function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
     )
     // Where something in the main part ends, however far it is scrolled.
     const endOf = (el) => (el ? el.getBoundingClientRect().bottom - top + nav.scrollTop : 0)
-    const boardsEnd = Math.round(endOf(boardsRef.current))
+    const rem = remPixels()
+    const rows = [...nav.querySelectorAll('[data-rail-row]')]
+    // What a height covering the first `count` rows would be at another size:
+    // the rows' height now is taken off, and their height at that size put back.
+    const atSize = (height, count, size) => {
+      const now = rows.slice(0, count).reduce((sum, row) => sum + row.getBoundingClientRect().height, 0)
+      return Math.round(height - now + count * size.rem * rem)
+    }
     // Not scrollHeight, which is never less than the height showing.
-    const content = Math.round(endOf(nav.lastElementChild) + parseFloat(getComputedStyle(nav).paddingBottom))
+    const contentNow = endOf(nav.lastElementChild) + parseFloat(getComputedStyle(nav).paddingBottom)
+    // Without what shows only when wide, so that widening the rail or opening a
+    // list never changes the size of the rows.
+    const wideOnly = [...nav.querySelectorAll('[data-wide-only]')].reduce((sum, el) => sum + wideOnlyHeight(el), 0)
 
-    const rows = foot.children.length
-    let footH = footHeight(rows, false)
-    let compact = false
+    const footRows = foot.children.length
+    const fitting = ROW_SIZES.find(
+      (s) => atSize(contentNow - wideOnly, rows.length, s) + footHeight(footRows, s.rem) <= space
+    )
+    const size = fitting || ROW_SIZES[ROW_SIZES.length - 1]
+    let footH = footHeight(footRows, size.rem)
     let limit = null
-    if (boardsEnd + footH > space) {
-      compact = true
-      footH = footHeight(rows, true)
+    if (!fitting) {
+      const boards = boardsRef.current
+      // The rows down to Boards, itself included; none when it isn't there.
+      const boardsCount = rows.findIndex((row) => boards?.contains(row)) + 1
+      const boardsEnd = atSize(endOf(boards), boardsCount, size)
       if (boardsEnd + footH > space) {
         // Only what is left below Boards, but always two rows.
-        footH = Math.max(footHeight(2, true), space - boardsEnd)
+        footH = Math.max(footHeight(2, size.rem), space - boardsEnd)
         limit = footH
       }
     }
-    return { content, aboveFoot: space - footH, compact, limit }
+    // The open lists do count here: this decides whether they fit.
+    return { content: atSize(contentNow, rows.length, size), aboveFoot: space - footH, size, limit }
   }
 
   // Close them again if the menu would have to scroll. Online Now is not
@@ -199,13 +239,13 @@ function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
     setCheckingFit(false)
   }, [checkingFit])
 
-  // Fit the foot and Online Now to the height there is. After every render,
+  // Fit the rows, the foot and Online Now to the height there is. After every render,
   // because nearly anything can change it: a list opened, someone coming
   // online, an icon switched off. Setting the same values again does nothing.
   const fit = () => {
     const room = measure()
     if (!room) return
-    setFootCompact(room.compact)
+    setRowSize(room.size)
     setFootLimit(room.limit)
     const online = onlineRef.current
     setOnlineFits(!!online && room.content + online.offsetHeight <= room.aboveFoot)
@@ -255,9 +295,11 @@ function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
 
         <nav ref={navRef} className="nav-rail-scroll px-2 pb-2 flex-1 overflow-y-auto overflow-x-hidden space-y-0.5">
           {/* Role / Gen / All — filters which nav sections show below.
-              Local-only while the role experiences are unfinished. */}
+              Local-only while the role experiences are unfinished.
+              data-wide-only, here and on the lists below: measure leaves it
+              out when it chooses the size of the rows. */}
           {import.meta.env.DEV && wide && extraNav && (!isTeamAccount || teamFullAccess) && (
-            <div className="flex gap-1 mb-2 bg-gray-100 rounded-xl p-1">
+            <div data-wide-only className="flex gap-1 mb-2 bg-gray-100 rounded-xl p-1">
               {[
                 { id: 'role', label: 'Role', Icon: UserCog },
                 { id: 'general', label: 'Gen', Icon: Home },
@@ -283,42 +325,42 @@ function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
             const inRole = navMode === 'role'
             const entries = {
               home: feat.home && (
-                <Item wide={wide} icon={Home} label="Home" iconClass="text-brand-yellow-dark" active={activeTab === 'home'} onClick={() => go('home')} />
+                <Item rowSize={rowSize} wide={wide} icon={Home} label="Home" iconClass="text-brand-yellow-dark" active={activeTab === 'home'} onClick={() => go('home')} />
               ),
               // Attendance: members, or a team running the full app.
               attendance: !inRole && member && feat.attendance && (
-                <Item wide={wide} icon={CalendarCheck} label="Attendance" active={activeTab === 'attendance'} onClick={() => go('attendance')} />
+                <Item rowSize={rowSize} wide={wide} icon={CalendarCheck} label="Attendance" active={activeTab === 'attendance'} onClick={() => go('attendance')} />
               ),
               // RoleSpec is local-only for now: import.meta.env.DEV is false
               // in a production build, so it isn't on the deployed site.
               'role-spec': !inRole && member && feat.attendance && import.meta.env.DEV && (
-                <Item wide={wide} icon={LineChart} label="RoleSpec" active={activeTab === 'role-spec'} onClick={() => go('role-spec')} />
+                <Item rowSize={rowSize} wide={wide} icon={LineChart} label="RoleSpec" active={activeTab === 'role-spec'} onClick={() => go('role-spec')} />
               ),
               // Messages: direct messages, with how many are unread. Not for
               // guests or team logins: they can't send or receive (server/dm.js).
               messages: !inRole && feat.messages && !isGuest && !isTeamAccount && (
-                <Item wide={wide} icon={MessageCircle} label="Messages" active={activeTab === 'messages'} onClick={() => go('messages')} badge={unreadTotal} />
+                <Item rowSize={rowSize} wide={wide} icon={MessageCircle} label="Messages" active={activeTab === 'messages'} onClick={() => go('messages')} badge={unreadTotal} />
               ),
               // Office: shared photos and documents (server/officeRules.js).
               // Not for guests or team logins, as Messages.
               office: !inRole && feat.office && !isGuest && !isTeamAccount && (
-                <Item wide={wide} icon={Briefcase} label="Office" active={activeTab === 'office'} onClick={() => go('office')} />
+                <Item rowSize={rowSize} wide={wide} icon={Briefcase} label="Office" active={activeTab === 'office'} onClick={() => go('office')} />
               ),
               // Scouting: the FRC Scouting app. Ours only: a visiting team's
               // scouts have their own, and the access rule refuses it anyway.
               scouting: !inRole && feat.frcScouting && member && (
-                <Item wide={wide} icon={ClipboardList} label="Scouting" active={activeTab === 'frc-scouting'} onClick={() => go('frc-scouting')} />
+                <Item rowSize={rowSize} wide={wide} icon={ClipboardList} label="Scouting" active={activeTab === 'frc-scouting'} onClick={() => go('frc-scouting')} />
               ),
               // Open to visiting teams too.
               calendar: !inRole && feat.calendar && (
-                <Item wide={wide} icon={Calendar} label="Calendar" iconClass="text-brand-yellow-dark" active={activeTab === 'calendar'} onClick={() => go('calendar')} />
+                <Item rowSize={rowSize} wide={wide} icon={Calendar} label="Calendar" iconClass="text-brand-yellow-dark" active={activeTab === 'calendar'} onClick={() => go('calendar')} />
               ),
               // Logs holds two pages, so it opens rather than being one. Ours
               // only: a visiting team has no outreach or expenses here.
               logs: !inRole && feat.logs && member && (
               <>
                 <Item
-                  wide={wide}
+                  rowSize={rowSize} wide={wide}
                   icon={ScrollText}
                   label="Logs"
                   active={isLogsActive}
@@ -326,7 +368,7 @@ function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
                   trailing={<ChevronRight size={14} className={`mr-2 shrink-0 transition-transform ${logsOpen ? 'rotate-90' : ''}`} />}
                 />
                 {wide && logsOpen && (
-                  <div className="ml-4 space-y-1">
+                  <div data-wide-only className="ml-4 space-y-1">
                     <SubItem label="Outreach" active={activeTab === 'logs-outreach'} onClick={() => go('logs-outreach')} />
                     <SubItem label="Expenses" active={activeTab === 'logs-expenses'} onClick={() => go('logs-expenses')} />
                   </div>
@@ -347,14 +389,14 @@ function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
               boards: !inRole && (
                 <>
             <div ref={boardsRef} className="relative">
-              <Item wide={wide} icon={FolderKanban} label="Boards" active={isBoardActive} onClick={() => go('main')} />
+              <Item rowSize={rowSize} wide={wide} icon={FolderKanban} label="Boards" active={isBoardActive} onClick={() => go('main')} />
               {wide && (
                 <button
                   type="button"
                   onClick={() => setBoardsOpen(o => !o)}
                   aria-label={boardsOpen ? 'Hide boards' : 'Show boards'}
                   aria-expanded={boardsOpen}
-                  className={`absolute top-0 left-[max(2.5rem,100%_-_2.5rem)] w-10 h-10 flex items-center justify-center rounded-lg transition-colors ${
+                  className={`absolute top-0 left-[max(2.5rem,100%_-_2.5rem)] w-10 h-full flex items-center justify-center rounded-lg transition-colors ${
                     isBoardActive ? 'text-brand-black hover:bg-black/10' : 'text-gray-600 hover:bg-brand-blue/30'
                   }`}
                 >
@@ -363,7 +405,7 @@ function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
               )}
             </div>
             {wide && boardsOpen && (
-              <div className="ml-4 space-y-1">
+              <div data-wide-only className="ml-4 space-y-1">
                 {boardTabs.map((tab) => (
                   <SubItem key={tab.id} label={tab.name} active={activeTab === tab.id} onClick={() => go(tab.id)} />
                 ))}
@@ -374,7 +416,7 @@ function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
               // Requests is not a nav item: it's the row under the notification
               // bell, so there's one way in for everyone.
               'special-controls': (!isTeamAccount || teamFullAccess) && !inRole && canViewSpecialControls && feat.specialControls && (
-                <Item wide={wide} icon={Gamepad2} label="Special Controls" iconClass="text-brand-yellow-dark" active={activeTab === 'special-controls'} onClick={() => go('special-controls')} />
+                <Item rowSize={rowSize} wide={wide} icon={Gamepad2} label="Special Controls" iconClass="text-brand-yellow-dark" active={activeTab === 'special-controls'} onClick={() => go('special-controls')} />
               ),
             }
             // The usual look's dividers: above Boards, and above Special Controls.
@@ -421,10 +463,11 @@ function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
 
         {/* You and the app: what the three-dot menu used to hold. In the
             order the team's admins chose for this part (navOrder.js); Log
-            out is always last, so it is always in the same place. Its rows get
-            shorter, and then it scrolls, when Boards would not fit otherwise;
-            the same narrow or wide, so the icons don't jump. One child per
-            row: measure counts them, and footHeight knows this spacing. */}
+            out is always last, so it is always in the same place. Its rows are
+            the same size as the ones above, and it scrolls when Boards would
+            not fit even with the smallest; the same narrow or wide, so the
+            icons don't jump. One child per row: measure counts them, and
+            footHeight knows this spacing. */}
         <div
           ref={footRef}
           className={`shrink-0 px-2 py-2 border-t border-gray-200 space-y-0.5 ${
@@ -435,41 +478,41 @@ function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
           {(() => {
             const entries = {
               'org-chart': feat.orgChart && member && (
-                <Item compact={footCompact} wide={wide} icon={GitBranch} label="Org Chart" active={activeTab === 'org-chart'} onClick={() => go('org-chart')} />
+                <Item rowSize={rowSize} wide={wide} icon={GitBranch} label="Org Chart" active={activeTab === 'org-chart'} onClick={() => go('org-chart')} />
               ),
               // A visiting team's controller gets it too, scoped to their own
               // roster — that is what the account is for.
               'user-management': !isGuest && ((!isTeamAccount || teamFullAccess) || canManageOwnTeam) && (
-                <Item compact={footCompact} wide={wide} icon={Shield} label="User Management" iconClass="text-brand-gold-ink" active={activeTab === 'user-management'} onClick={() => go('user-management')} />
+                <Item rowSize={rowSize} wide={wide} icon={Shield} label="User Management" iconClass="text-brand-gold-ink" active={activeTab === 'user-management'} onClick={() => go('user-management')} />
               ),
               suggestions: feat.suggestions && (
-                <Item compact={footCompact} wide={wide} icon={Lightbulb} label="Suggestions" iconClass="text-brand-silver-dark" active={activeTab === 'suggestions'} onClick={() => go('suggestions')} />
+                <Item rowSize={rowSize} wide={wide} icon={Lightbulb} label="Suggestions" iconClass="text-brand-silver-dark" active={activeTab === 'suggestions'} onClick={() => go('suggestions')} />
               ),
               // Local-only, like RoleSpec and Team Pulse — half-built pages
               // shouldn't be one tap away on the deployed site.
               'unfinished-tabs': feat.specialControls && isCofounder && import.meta.env.DEV && (
-                <Item compact={footCompact} wide={wide} icon={Construction} label="Unfinished Tabs" iconClass="text-gray-600" active={activeTab === 'unfinished-tabs'} onClick={() => go('unfinished-tabs')} />
+                <Item rowSize={rowSize} wide={wide} icon={Construction} label="Unfinished Tabs" iconClass="text-gray-600" active={activeTab === 'unfinished-tabs'} onClick={() => go('unfinished-tabs')} />
               ),
               // Every What's New entry; the popup shows each version only once.
               'whats-new': (
                 <Item
-                  compact={footCompact} wide={wide} icon={Sparkles} label="What's New" iconClass="text-brand-silver-dark"
+                  rowSize={rowSize} wide={wide} icon={Sparkles} label="What's New" iconClass="text-brand-silver-dark"
                   trailing={<span className="text-[10px] text-gray-400 pr-2">v{LATEST_VERSION}</span>}
                   onClick={() => { setShowChangelog(true); setPinned(false); setHovered(false) }}
                 />
               ),
               profile: (
-                <Item compact={footCompact} wide={wide} icon={User}label="Profile" active={activeTab === 'profile'} onClick={() => go('profile')} />
+                <Item rowSize={rowSize} wide={wide} icon={User}label="Profile" active={activeTab === 'profile'} onClick={() => go('profile')} />
               ),
               settings: (
-                <Item compact={footCompact} wide={wide} icon={Settings} label="Settings" iconClass="text-brand-silver-dark" active={activeTab === 'settings'} onClick={() => go('settings')} />
+                <Item rowSize={rowSize} wide={wide} icon={Settings} label="Settings" iconClass="text-brand-silver-dark" active={activeTab === 'settings'} onClick={() => go('settings')} />
               ),
             }
             return arrange(NAV_FOOT_ITEMS.map((i) => i.id), navPositions)
               .filter((id) => entries[id])
               .map((id) => <div key={id}>{entries[id]}</div>)
           })()}
-          <Item compact={footCompact} wide={wide} icon={LogOut} label="Log out" danger onClick={() => logout()} />
+          <Item rowSize={rowSize} wide={wide} icon={LogOut} label="Log out" danger onClick={() => logout()} />
         </div>
       </aside>
       {showChangelog && <ChangelogModal onClose={() => setShowChangelog(false)} />}

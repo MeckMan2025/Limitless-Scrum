@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.17",
+    date: '2026-12-19',
+    items: [
+      "📏 The left menu now shrinks to fit shorter screens: all the icons move closer together so you can see them without scrolling. On very short screens, like a phone held sideways, it still scrolls.",
+    ],
+  },
+  {
     version: "1.9.16",
     date: '2026-12-19',
     items: [
