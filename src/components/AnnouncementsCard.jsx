@@ -10,7 +10,8 @@ import { ownPickerGroups } from '../lib/orgChartRules'
 import { storedTeamScope } from '../lib/teamScope'
 import { channelName } from '../lib/realtimeChannel'
 import { notify } from '../lib/notify'
-import { parseAnnouncement, wrapSelection, bulletLines } from '../lib/announcementText'
+import { parseAnnouncement, wrapSelection, bulletLines, insertAt, officeLink } from '../lib/announcementText'
+import { LinkFromOffice, OfficeLink } from './OfficeLinks'
 
 // Announcements on the home screen. Leads (account admins) post them, for
 // everyone or for the people holding chosen positions, edit and delete them.
@@ -71,6 +72,7 @@ const drawPieces = (pieces) => pieces.map((p, i) => {
   if (p.bold) return <strong key={i}>{drawPieces(p.bold)}</strong>
   if (p.italic) return <em key={i}>{drawPieces(p.italic)}</em>
   if (p.link) return <a key={i} href={p.href} target="_blank" rel="noopener noreferrer" className="underline text-brand-blue-dark">{p.link}</a>
+  if (p.office) return <OfficeLink key={i} id={p.office} title={p.title} />
   return <Fragment key={i}>{p.text}</Fragment>
 })
 
@@ -164,6 +166,7 @@ function AnnouncementForm({ a, onDone }) {
           <button type="button" aria-label="Bold" title="Bold" onMouseDown={e => e.preventDefault()} onClick={() => format((v, s, e) => wrapSelection(v, s, e, '**'))} className={tool}><Bold size={14} /></button>
           <button type="button" aria-label="Italic" title="Italic" onMouseDown={e => e.preventDefault()} onClick={() => format((v, s, e) => wrapSelection(v, s, e, '_'))} className={tool}><Italic size={14} /></button>
           <button type="button" aria-label="Bullet list" title="Bullet list" onMouseDown={e => e.preventDefault()} onClick={() => format(bulletLines)} className={tool}><List size={14} /></button>
+          <LinkFromOffice onPick={(item) => format((v, s, e) => insertAt(v, s, e, officeLink(item)))} />
         </div>
         <textarea
           ref={box}

@@ -72,6 +72,24 @@ export async function startTaskDoc(task) {
   return row
 }
 
+// ---- linking an item in a message or announcement (OfficeLinks.jsx) ----------------
+
+// Everything you can see, newest first, without the documents' text: what the
+// picker's rows show and no more.
+export async function listOfficeItems() {
+  const res = await rest(`${OFFICE_TABLE}?select=id,kind,title,owner_id,owner_name,share,task_id&order=updated_at.desc`)
+  if (!res.ok) throw new Error(await why(res, 'Office could not be loaded'))
+  return res.json()
+}
+
+// One whole item, or null if it was deleted or isn't shared with you.
+export async function loadOfficeItem(id) {
+  const res = await rest(`${OFFICE_TABLE}?id=eq.${encodeURIComponent(id)}&select=*`)
+  if (!res.ok) throw new Error(await why(res, "That couldn't be loaded"))
+  const [row] = await res.json()
+  return row || null
+}
+
 // ---- photo files ----------------------------------------------------------------
 
 // The bucket is private: a photo is fetched with the sign-in and shown from a

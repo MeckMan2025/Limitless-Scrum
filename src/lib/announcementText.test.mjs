@@ -1,6 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseAnnouncement, plainAnnouncement, wrapSelection, bulletLines } from './announcementText.js'
+import {
+  parseAnnouncement, plainAnnouncement, parseLinks, plainLinks, officeLink, insertAt, wrapSelection, bulletLines,
+} from './announcementText.js'
+
+const ID = '3f2b8c1e-9d4a-4f6b-8e2c-1a2b3c4d5e6f'
 
 const line = (text) => {
   const [block] = parseAnnouncement(text)
@@ -55,6 +59,61 @@ test('plainAnnouncement drops the markers and makes bullets "• "', () => {
   assert.equal(plainAnnouncement('**Build** day\n- bring _tools_\n- eat'), 'Build day\n• bring tools\n• eat')
   assert.equal(plainAnnouncement('file_name stays'), 'file_name stays')
   assert.equal(plainAnnouncement('**open'), '**open')
+})
+
+test('[title](office:ID) links an Office item', () => {
+  const link = { office: ID, title: 'Pit layout' }
+  assert.deepEqual(line(`See [Pit layout](office:${ID}).`), [{ text: 'See ' }, link, { text: '.' }])
+  assert.deepEqual(line(`**[Pit layout](office:${ID})**`), [{ bold: [link] }])
+  assert.deepEqual(parseAnnouncement(`- [Pit layout](office:${ID})`), [{ list: [[link]] }])
+  // Underscores in a title are the title's, whatever is around it.
+  assert.deepEqual(line(`_see [pit_ v2](office:${ID}) now_`), [
+    { italic: [{ text: 'see ' }, { office: ID, title: 'pit_ v2' }, { text: ' now' }] },
+  ])
+  // Put straight after a web address, it isn't part of it.
+  assert.deepEqual(line(`https://x.org/a[Pit layout](office:${ID})`), [{ link: 'https://x.org/a', href: 'https://x.org/a' }, link])
+})
+
+test('anything not exactly an Office link stays as typed', () => {
+  for (const t of [
+    '[Pit layout](office:123)', `[Pit layout](office:${ID}0)`, `[Pit layout](office:${ID}`, `[](office:${ID})`, `[ ](office:${ID})`,
+    `[Pit layout] (office:${ID})`, `[Pit layout](${ID})`, `Pit layout(office:${ID})`,
+    '[click](javascript:alert(1))', `[click](javascript:${ID})`, `[click](data:${ID})`,
+  ]) {
+    assert.deepEqual(line(t), [{ text: t }], t)
+    assert.deepEqual(parseLinks(t), [{ text: t }], t)
+  }
+  assert.ok(!parseLinks(`[Pit\nlayout](office:${ID})`).some((p) => p.office), 'a title is on one line')
+})
+
+test('officeLink: a title that always makes a working link', () => {
+  assert.equal(officeLink({ id: ID, kind: 'doc', title: 'Pit layout' }), `[Pit layout](office:${ID})`)
+  assert.equal(officeLink({ id: ID, kind: 'doc', title: '[v2] **Pit**\nlayout' }), `[v2 Pit layout](office:${ID})`)
+  assert.equal(officeLink({ id: ID, kind: 'photo', title: '' }), `[Photo](office:${ID})`)
+  assert.equal(officeLink({ id: ID, kind: 'doc', title: '[]' }), `[Untitled document](office:${ID})`)
+  const long = officeLink({ id: ID, kind: 'doc', title: 'a'.repeat(200) })
+  assert.deepEqual(parseLinks(long), [{ office: ID, title: 'a'.repeat(80) }])
+})
+
+test('insertAt: at the cursor, over a selection, cursor after it', () => {
+  assert.deepEqual(insertAt('see now', 4, 4, 'X '), { value: 'see X now', start: 6, end: 6 })
+  assert.deepEqual(insertAt('see this', 4, 8, 'X'), { value: 'see X', start: 5, end: 5 })
+  assert.deepEqual(insertAt('', 0, 0, 'X'), { value: 'X', start: 1, end: 1 })
+})
+
+test('parseLinks: a message keeps its markers as typed, and links only http(s) and Office', () => {
+  const typed = '- **not bold** and _not italic_\n- 2 * 3'
+  assert.deepEqual(parseLinks(typed), [{ text: typed }])
+  assert.deepEqual(parseLinks(`Plan:\nhttps://x.org/a, or [Pit layout](office:${ID})`), [
+    { text: 'Plan:\n' }, { link: 'https://x.org/a', href: 'https://x.org/a' }, { text: ', or ' }, { office: ID, title: 'Pit layout' },
+  ])
+  for (const t of ['javascript:alert(1)', 'data:text/html,hi', 'ftp://x.org']) assert.deepEqual(parseLinks(t), [{ text: t }], t)
+  assert.deepEqual(parseLinks(undefined), [])
+})
+
+test('plain previews show just the title of an Office link', () => {
+  assert.equal(plainLinks(`**Look** at [Pit layout](office:${ID}) and https://x.org`), '**Look** at Pit layout and https://x.org')
+  assert.equal(plainAnnouncement(`**Look** at [Pit_layout_](office:${ID})`), 'Look at Pit_layout_')
 })
 
 test('wrapSelection: around the selection, cursor kept on the words', () => {

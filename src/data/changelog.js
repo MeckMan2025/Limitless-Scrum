@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.21",
+    date: '2026-12-19',
+    items: [
+      "🔗 You can now link a photo or document from Office in a message or announcement: press Link from Office, pick it, and teammates tap its name to open it. Only people it's shared with can open it. Web links in messages can now be tapped too.",
+    ],
+  },
+  {
     version: "1.9.20",
     date: '2026-12-19',
     items: [

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, MessageCircle, PenSquare, Send, Search, RotateCw, Trash2, Check, Users } from 'lucide-react'
 import { useMessages, MAX_BODY, MAX_GROUP, isGroupKey } from '../contexts/MessagesContext'
 import { useToast } from './ToastProvider'
@@ -7,6 +7,8 @@ import { useMessageGroups } from '../lib/messageGroups'
 import NotificationBell from './NotificationBell'
 import { usePermissions } from '../hooks/usePermissions'
 import { useUser } from '../contexts/UserContext'
+import { parseLinks, plainLinks, insertAt, officeLink } from '../lib/announcementText'
+import { LinkFromOffice, OfficeLink } from './OfficeLinks'
 
 // Direct messages: the page's top bar, then who you have talked to on the
 // left and one conversation on the right. On a phone it is one or the other.
@@ -63,6 +65,27 @@ const dayLabel = (iso) => {
   return d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })
 }
 
+// A message's text as typed, with its web addresses and Office links tappable
+// (src/lib/announcementText.js): drawn as React elements, never as HTML.
+function MessageText({ text }) {
+  const pieces = useMemo(() => parseLinks(text), [text])
+  return pieces.map((p, i) => {
+    if (p.link) return <a key={i} href={p.href} target="_blank" rel="noopener noreferrer" className="underline text-brand-blue-ink">{p.link}</a>
+    if (p.office) return <OfficeLink key={i} id={p.office} title={p.title} />
+    return <Fragment key={i}>{p.text}</Fragment>
+  })
+}
+
+// Puts a picked Office item's link at a message box's cursor, then the cursor
+// after it.
+function insertLink(box, setText, item) {
+  const el = box.current
+  if (!el) return
+  const next = insertAt(el.value, el.selectionStart, el.selectionEnd, officeLink(item))
+  setText(next.value)
+  requestAnimationFrame(() => { el.focus(); el.setSelectionRange(next.start, next.end) })
+}
+
 function ConversationList({ conversations, personById, me, openId, onOpen }) {
   return (
     <div className="flex flex-col min-h-0 h-full">
@@ -96,7 +119,7 @@ function ConversationList({ conversations, personById, me, openId, onOpen }) {
                 </div>
                 <div className="flex items-center gap-2 min-w-0">
                   <span className={`truncate min-w-0 flex-1 text-xs ${unread ? 'text-gray-800' : 'text-gray-600'}`}>
-                    {from}{last.body}
+                    {from}{plainLinks(last.body)}
                   </span>
                   {unread > 0 && (
                     <span className="shrink-0 min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-[11px] font-bold flex items-center justify-center">
@@ -128,6 +151,7 @@ function NewMessagePicker({ people, onSent, onOpen, onCancel }) {
   const [pickedGroups, setPickedGroups] = useState(() => new Set())
   const [everyone, setEveryone] = useState(false)
   const [text, setText] = useState('')
+  const box = useRef(null)
   const [sending, setSending] = useState(false)
 
   // The groups with somebody to write to, biggest first. `people` leaves you
@@ -258,6 +282,7 @@ function NewMessagePicker({ people, onSent, onOpen, onCancel }) {
         </div>
         <div className="flex items-end gap-2">
           <textarea
+            ref={box}
             value={text}
             onChange={e => setText(e.target.value)}
             onKeyDown={e => {
@@ -279,7 +304,10 @@ function NewMessagePicker({ people, onSent, onOpen, onCancel }) {
             <Send size={16} />
           </button>
         </div>
-        {over && <p className="text-[11px] text-right text-red-500 font-semibold">{text.length} / {MAX_BODY}</p>}
+        <div className="flex items-center gap-2">
+          <LinkFromOffice onPick={(item) => insertLink(box, setText, item)} />
+          {over && <p className="ml-auto text-[11px] text-right text-red-500 font-semibold">{text.length} / {MAX_BODY}</p>}
+        </div>
       </div>
     </div>
   )
@@ -319,6 +347,7 @@ function Thread({ other, onBack, onDeleted }) {
   const group = isGroupKey(other)
   const person = group ? null : personById(other)
   const [text, setText] = useState('')
+  const box = useRef(null)
   const endRef = useRef(null)
   const thread = useMemo(
     () => (group
@@ -395,7 +424,7 @@ function Thread({ other, onBack, onDeleted }) {
                   mine ? 'bg-brand-blue/40 text-gray-800 rounded-br-md' : 'bg-white/80 border border-gray-100 text-gray-700 rounded-bl-md'
                 } ${m.failed ? 'opacity-70 border border-red-500' : ''}`}>
                   {group && !mine && <p className="text-[11px] font-semibold text-brand-blue-ink">{personById(m.sender_id)?.display_name || 'Former teammate'}</p>}
-                  <p className="text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.body}</p>
+                  <p className="text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]"><MessageText text={m.body} /></p>
                   <p className={`text-[10px] mt-0.5 ${mine ? 'text-right' : ''} text-gray-600`}>
                     {timeOf(m.created_at)}
                     {mine && m === lastMine && (
@@ -423,6 +452,7 @@ function Thread({ other, onBack, onDeleted }) {
         <TypingLine ids={typing[other] || []} personById={personById} />
         <div className="flex items-end gap-2">
           <textarea
+            ref={box}
             value={text}
             onChange={e => {
               setText(e.target.value)
@@ -445,11 +475,14 @@ function Thread({ other, onBack, onDeleted }) {
             <Send size={16} />
           </button>
         </div>
-        {text.length > MAX_BODY - 200 && (
-          <p className={`text-[11px] mt-1 text-right ${over ? 'text-red-500 font-semibold' : 'text-gray-400'}`}>
-            {text.length} / {MAX_BODY}
-          </p>
-        )}
+        <div className="flex items-center gap-2 mt-1">
+          <LinkFromOffice onPick={(item) => insertLink(box, setText, item)} />
+          {text.length > MAX_BODY - 200 && (
+            <p className={`ml-auto text-[11px] text-right ${over ? 'text-red-500 font-semibold' : 'text-gray-400'}`}>
+              {text.length} / {MAX_BODY}
+            </p>
+          )}
+        </div>
       </div>
     </div>
   )

@@ -17,7 +17,8 @@ const titleOf = (g) => g.title || 'Untitled document'
 
 // On the page's body, so it sits over whatever opened it. `z` is its layer;
 // `covered` while another window is on top, so Escape closes only that one.
-function Window({ title, onClose, z, covered, wide, children }) {
+// Office links' windows use it too, with their own icon (OfficeLinks.jsx).
+export function Window({ title, onClose, z, covered, wide, icon: Icon = BookOpen, children }) {
   useEffect(() => {
     if (covered) return
     const onKey = (e) => { if (e.key === 'Escape') onClose() }
@@ -28,7 +29,7 @@ function Window({ title, onClose, z, covered, wide, children }) {
     <div className={`fixed inset-0 ${z} bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div role="dialog" aria-modal="true" aria-label={title} className={`bg-white w-full ${wide ? 'sm:max-w-3xl' : 'sm:max-w-md'} max-h-[92dvh] flex flex-col rounded-t-2xl sm:rounded-2xl shadow-xl`}>
         <div className="flex items-center gap-2 px-4 py-3 border-b border-gray-100">
-          <BookOpen size={18} className="text-brand-blue-ink shrink-0" />
+          <Icon size={18} className="text-brand-blue-ink shrink-0" />
           <h2 className="flex-1 min-w-0 text-base font-bold text-gray-800 break-words">{title}</h2>
           <button type="button" onClick={onClose} aria-label="Close" className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100"><X size={18} /></button>
         </div>

@@ -248,6 +248,13 @@ test('announcements: the bell shows the text without its formatting markers', as
   assert.equal((await inbox('ben'))[0].body, 'CAD review at 6')
 })
 
+test('announcements: the bell shows an Office link as its title only', async () => {
+  await clear()
+  const a = await post('lead', 'home_announcements', { id: randomUUID(), body: `See [Pit layout](office:${randomUUID()}) before 6`, audience: { everyone: false, roles: ['CAD'] } })
+  assert.equal((await notify('lead', { kind: 'announcement', ref: a.id })).body.sent, 1)
+  assert.equal((await inbox('ben'))[0].body, 'See Pit layout before 6')
+})
+
 // ---- stage 3: late notices, decisions, ideas, reminders ------------
 
 test('late notice: from the notice as filed, only when it is late', async () => {

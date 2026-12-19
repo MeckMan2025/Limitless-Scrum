@@ -1,7 +1,11 @@
 // The few text markers an announcement can use, the way chat apps do it:
-// **bold**, _italic_, a line starting "- " for a bullet, and http(s) addresses
-// as links. The body is stored as typed; this only reads it. Plain JS (no JSX)
-// so Node can test it (announcementText.test.mjs).
+// **bold**, _italic_, a line starting "- " for a bullet, http(s) addresses as
+// links, and [title](office:ID) for a photo or document in Office. The body is
+// stored as typed; this only reads it. Plain JS (no JSX) so Node can test it
+// (announcementText.test.mjs), and the server uses it too (server/notify.js).
+//
+// Messages use only the links (parseLinks): their asterisks, underscores and
+// dashes show as typed.
 //
 // Nothing here makes HTML: the card draws these pieces as React elements, so a
 // post can't run a script. A marker with no closing partner stays as typed.
@@ -10,6 +14,7 @@
 //   { lines: [pieces, ...] }   lines of ordinary text, line breaks kept
 //   { list: [pieces, ...] }    bullet items, one per "- " line next to each other
 // pieces: { text } | { bold: pieces } | { italic: pieces } | { link, href }
+//   | { office: id, title }
 
 const WORD = /[\p{L}\p{N}_]/u
 const isWord = (c) => !!c && WORD.test(c)
@@ -17,6 +22,22 @@ const isSpace = (c) => !c || /\s/.test(c)
 const URL_AT = /https?:\/\/[^\s<>"]+/iy
 // Punctuation that ends a sentence, not the address ("see https://x.org.").
 const URL_TAIL = /[.,;:!?'"*)\]]+$/
+// A link to an Office item. The id is a whole one, as the server makes them
+// (randomUUID in server/officeRules.js); anything else stays as typed.
+const OFFICE = /\[([^[\]\n]+)\]\(office:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)/
+const OFFICE_AT = new RegExp(OFFICE.source, 'y')
+const OFFICE_ALL = new RegExp(OFFICE.source, 'g')
+
+// The Office link starting at i, as { piece, length }, or null.
+function officeAt(line, i) {
+  OFFICE_AT.lastIndex = i
+  const m = OFFICE_AT.exec(line)
+  return m && m[1].trim() ? { piece: { office: m[2], title: m[1] }, length: m[0].length } : null
+}
+
+// The line with its Office links blanked out, every character still in its
+// place, so a marker inside a title can't close one opened before the link.
+const hideOffice = (line) => line.replace(OFFICE_ALL, (m) => `[${'x'.repeat(m.length - 2)})`)
 
 // The web address starting at i, or null. Only http and https are ever linked.
 function linkAt(line, i) {
@@ -24,6 +45,9 @@ function linkAt(line, i) {
   const m = URL_AT.exec(line)
   if (!m) return null
   let link = m[0]
+  // An Office link put straight after the address isn't part of it.
+  const office = line.slice(i).search(OFFICE)
+  if (office > 0 && office < link.length) link = link.slice(0, office)
   const tail = URL_TAIL.exec(link)
   if (tail) {
     link = link.slice(0, tail.index)
@@ -56,10 +80,12 @@ function italicEnd(line, i) {
   return -1
 }
 
-function parseLine(line) {
+// The pieces of some text. Without `markers`, only its links are looked for.
+function parseLine(line, markers = true) {
   const out = []
   let text = ''
   const flush = () => { if (text) out.push({ text }); text = '' }
+  const bare = markers ? hideOffice(line) : line
   let i = 0
   while (i < line.length) {
     const c = line[i]
@@ -67,12 +93,16 @@ function parseLine(line) {
       const l = (!isWord(line[i - 1]) && linkAt(line, i)) || null
       if (l) { flush(); out.push(l); i += l.link.length; continue }
     }
-    if (c === '*' && line[i + 1] === '*') {
-      const j = boldEnd(line, i)
+    if (c === '[') {
+      const o = officeAt(line, i)
+      if (o) { flush(); out.push(o.piece); i += o.length; continue }
+    }
+    if (markers && c === '*' && line[i + 1] === '*') {
+      const j = boldEnd(bare, i)
       if (j !== -1) { flush(); out.push({ bold: parseLine(line.slice(i + 2, j)) }); i = j + 2; continue }
     }
-    if (c === '_') {
-      const j = italicEnd(line, i)
+    if (markers && c === '_') {
+      const j = italicEnd(bare, i)
       if (j !== -1) { flush(); out.push({ italic: parseLine(line.slice(i + 1, j)) }); i = j + 1; continue }
     }
     text += c
@@ -99,16 +129,43 @@ export function parseAnnouncement(text) {
   return blocks
 }
 
+// A message's pieces: { text } | { link, href } | { office: id, title }, its
+// line breaks left in the text.
+export const parseLinks = (text) => parseLine(String(text ?? ''), false)
+
 const plainPieces = (pieces) => pieces.map((p) => (
-  p.bold ? plainPieces(p.bold) : p.italic ? plainPieces(p.italic) : p.link ?? p.text
+  p.bold ? plainPieces(p.bold) : p.italic ? plainPieces(p.italic) : p.office ? p.title : p.link ?? p.text
 )).join('')
 
-// The same text without the markers, bullets as "• ": for places that only
-// show plain text.
+// A message for a preview: as typed, an Office link as just its title.
+export const plainLinks = (text) => plainPieces(parseLinks(text))
+
+// The same text without the markers, bullets as "• ", an Office link as just
+// its title: for places that only show plain text.
 export function plainAnnouncement(text) {
   return parseAnnouncement(text).flatMap((b) => (b.list
     ? b.list.map((item) => `• ${plainPieces(item)}`)
     : b.lines.map(plainPieces))).join('\n')
+}
+
+// ---- linking an Office item --------------------------------------------------
+
+const MAX_LINK_TITLE = 80
+
+// The text that links an Office item ({ id, kind, title }). Its title is copied
+// in without what would break the link or read as a marker.
+export function officeLink(item) {
+  const clean = String(item.title ?? '').replace(/[[\]*]/g, '').replace(/\s+/g, ' ').trim()
+  // By whole characters, so an emoji isn't cut in half.
+  const title = [...clean].slice(0, MAX_LINK_TITLE).join('').trim()
+  return `[${title || (item.kind === 'photo' ? 'Photo' : 'Untitled document')}](office:${item.id})`
+}
+
+// Puts text at the cursor, in place of anything selected, with the cursor
+// after it. Returns { value, start, end }, like the toolbar's below.
+export function insertAt(value, start, end, text) {
+  const at = start + text.length
+  return { value: value.slice(0, start) + text + value.slice(end), start: at, end: at }
 }
 
 // ---- the form's toolbar ----------------------------------------------------

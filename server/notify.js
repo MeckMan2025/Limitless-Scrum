@@ -25,6 +25,7 @@ import { pool, readTable, lockTable, putRow, transaction } from './db.js'
 import { publish } from './realtime.js'
 import { authorizeAdmin, teamKey, isTeamLogin } from './functions.js'
 import { taskLabel } from '../src/lib/taskProject.js'
+import { plainAnnouncement } from '../src/lib/announcementText.js'
 import { roleLabel } from '../src/data/orgRoles.js'
 import { getSession } from '../src/lib/matrixSession.js'
 import { HOME_TEAM_NUMBER } from '../src/data/team.js'
@@ -66,13 +67,6 @@ const byNames = (all, team, names) => {
 // ---- stage 2: suggestions, requests, announcements ----------------------------
 
 const clip = (t, n) => { const s = String(t ?? '').trim(); return s.length > n ? `${s.slice(0, n)}…` : s }
-// An announcement without its **bold** and _italic_ markers, bullets as "• ",
-// so the bell doesn't show raw asterisks. The same rule as plainAnnouncement
-// in src/lib/announcementText.js (an "_" only counts at a word's edge).
-const plainAnnouncement = (t) => String(t ?? '')
-  .replace(/\*\*(?=[^\s*])([^\n]*?[^\s*])\*\*/g, '$1')
-  .replace(/(?<![\p{L}\p{N}_])_(?=[^\s_])([^\n]*?[^\s_])_(?![\p{L}\p{N}_])/gu, '$1')
-  .replace(/^- /gm, '• ')
 const hasTag = (p, tags) => tagsOf(p).some((t) => tags.includes(t))
 const onTeam = (all, team) => all.filter((p) => teamKey(p.team_number) === team)
 const byId = (all, id) => all.find((p) => String(p.id) === String(id))
@@ -243,6 +237,8 @@ const STAGE2 = {
     if (teamKey(a.team_number) !== who.team) return { refuse: fail(403, "That announcement isn't your team's") }
     const roles = Array.isArray(a.audience?.roles) ? a.audience.roles : []
     const everyone = a.audience?.everyone || !roles.length
+    // plainAnnouncement: the bell shows plain text, so no raw asterisks, and an
+    // Office link as its title.
     return {
       notes: onTeam(all, who.team).filter((p) => everyone || hasTag(p, roles)).map((p) => ({
         to: p, type: 'announcement', title: `Announcement from ${a.created_by || 'a lead'}`, body: clip(plainAnnouncement(a.body), 140), key: `announcement:${a.id}`,
