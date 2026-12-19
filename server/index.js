@@ -195,28 +195,53 @@ const server = http.createServer(async (req, res) => {
 
 attachRealtime(server, `${API}/realtime/v1/websocket`)
 
+// The tables have to be right before anything runs, so a failed migration
+// still stops the server (and the old version keeps running).
 await migrate()
-// Profiles made before the server stamped emails (db.js putRow).
-const stamped = await backfillProfileEmails()
-if (stamped) console.log(`Profiles: ${stamped} given their sign-in's email`)
-await seedPolls()
-// Plan approvers are accounts: bind the built-in ones to theirs, if made (planRules.js).
-await bindBuiltInApprovers()
-// Tasks over 30 days in the Trash go for good: now, and every three hours.
-const purge = () => purgeTrash().then((n) => { if (n) console.log(`Trash: removed ${n} task(s) deleted over 30 days ago`) }, (e) => console.error('Trash purge failed:', e.message))
-await purge()
-setInterval(purge, 3 * 60 * 60 * 1000).unref()
-// The audit log keeps 90 days (audit.js): now, and daily.
-const purgeLog = () => purgeAudit().then((n) => { if (n) console.log(`Audit log: removed ${n} entr${n === 1 ? 'y' : 'ies'} over 90 days old`) }, (e) => console.error('Audit purge failed:', e.message))
-await purgeLog()
-setInterval(purgeLog, 24 * 60 * 60 * 1000).unref()
-// App check counts are kept 30 days (appVisits.js): now, and daily.
-const purgeChecks = () => purgeVisits().then((n) => { if (n) console.log(`App checks: removed ${n} daily count(s) over 30 days old`) }, (e) => console.error('App checks purge failed:', e.message))
-await purgeChecks()
-setInterval(purgeChecks, 24 * 60 * 60 * 1000).unref()
+// Listen straight after: /healthz must answer within seconds, or a release
+// never goes live. The steps below work on the live database, which can be
+// slow or surprising, so they run afterwards and none of them can stop it.
 server.listen(PORT, LISTEN_HOST, () => console.log(`Limitless Scrum on :${PORT}${BASE}/`))
 // Calendar reminders, every minute (scheduled.js).
 startScheduler()
+
+// Tasks over 30 days in the Trash go for good: at startup, and every three hours.
+const purge = () => purgeTrash().then((n) => { if (n) console.log(`Trash: removed ${n} task(s) deleted over 30 days ago`) }, (e) => console.error('Trash purge failed:', e.message))
+setInterval(purge, 3 * 60 * 60 * 1000).unref()
+// The audit log keeps 90 days (audit.js): at startup, and daily.
+const purgeLog = () => purgeAudit().then((n) => { if (n) console.log(`Audit log: removed ${n} entr${n === 1 ? 'y' : 'ies'} over 90 days old`) }, (e) => console.error('Audit purge failed:', e.message))
+setInterval(purgeLog, 24 * 60 * 60 * 1000).unref()
+// App check counts are kept 30 days (appVisits.js): at startup, and daily.
+const purgeChecks = () => purgeVisits().then((n) => { if (n) console.log(`App checks: removed ${n} daily count(s) over 30 days old`) }, (e) => console.error('App checks purge failed:', e.message))
+setInterval(purgeChecks, 24 * 60 * 60 * 1000).unref()
+
+// One step at a time, in order. A step that fails is logged and the next one
+// still runs; the time each takes is logged so a slow one shows up.
+async function startupSteps() {
+  const steps = [
+    // Profiles made before the server stamped emails (db.js putRow).
+    ['backfillProfileEmails', async () => {
+      const stamped = await backfillProfileEmails()
+      if (stamped) console.log(`Profiles: ${stamped} given their sign-in's email`)
+    }],
+    ['seedPolls', seedPolls],
+    // Plan approvers are accounts: bind the built-in ones to theirs, if made (planRules.js).
+    ['bindBuiltInApprovers', bindBuiltInApprovers],
+    ['purge', purge],
+    ['purgeLog', purgeLog],
+    ['purgeChecks', purgeChecks],
+  ]
+  for (const [name, step] of steps) {
+    const started = Date.now()
+    try {
+      await step()
+      console.log(`Startup: ${name} done in ${Date.now() - started}ms`)
+    } catch (e) {
+      console.error(`Startup: ${name} failed: ${e?.message || e}`)
+    }
+  }
+}
+startupSteps()
 
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, () => {
