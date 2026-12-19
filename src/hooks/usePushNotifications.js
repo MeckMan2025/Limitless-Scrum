@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { restHeaders } from '../lib/restHeaders'
+import { restHeaders, ensureUserToken } from '../lib/restHeaders'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 
@@ -69,6 +69,34 @@ export async function dropPushOnSignOut(userId) {
     ])
   } catch { /* signing out goes ahead */ } finally {
     setOwner(null)
+  }
+}
+
+// Whether this person wants computer notifications on this device, for the ones
+// the open app makes itself (NotificationBell). The browser's permission alone
+// doesn't say so: it stays granted after the switch in Settings is turned off.
+// Anything unsure counts as off: a missed pop-up is better than an unwanted
+// one, and the notice is still in the app.
+export async function deviceAlertsOn(userId) {
+  try {
+    if (!userId || typeof Notification === 'undefined' || Notification.permission !== 'granted') return false
+    if (!('serviceWorker' in navigator) || ownerOf() !== String(userId)) return false
+    // Not serviceWorker.ready, which waits forever when there is no worker.
+    const reg = await navigator.serviceWorker.getRegistration()
+    const sub = await reg?.pushManager?.getSubscription()
+    if (!sub) return false
+    // Read each time: the switch may have been flipped on another device.
+    if (!(await ensureUserToken())) return false
+    const res = await fetch(`${supabaseUrl}/rest/v1/profiles?id=eq.${encodeURIComponent(userId)}&select=notification_prefs`, {
+      headers: restHeaders(),
+      cache: 'no-store',
+    })
+    if (!res.ok) return false
+    const profile = (await res.json())[0]
+    // No prefs saved yet counts as on, as on the server (server/push.js).
+    return !!profile && profile.notification_prefs?.enabled !== false
+  } catch {
+    return false
   }
 }
 

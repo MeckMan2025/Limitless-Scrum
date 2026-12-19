@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.11",
+    date: '2026-12-19',
+    items: [
+      "🔕 Computer notifications now follow your switch: if push notifications are off in Settings, Limitless Scrum won't pop them up in Chrome or any other browser. Want them? Turn them on in Settings › Push Notifications.",
+    ],
+  },
+  {
     version: "1.9.10",
     date: '2026-12-19',
     items: [

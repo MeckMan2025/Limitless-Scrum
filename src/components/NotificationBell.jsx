@@ -10,6 +10,7 @@ import { useRequestsPanel } from '../hooks/useRequestsPanel'
 import { useAnnouncementsPanel } from '../hooks/useAnnouncementsPanel'
 import { useIdeasPanel } from '../hooks/useIdeasPanel'
 import { usePermissions } from '../hooks/usePermissions'
+import { deviceAlertsOn } from '../hooks/usePushNotifications'
 import { channelName } from '../lib/realtimeChannel'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
@@ -17,15 +18,6 @@ const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
 
 // Shared across every mounted bell so an incoming notification only pops once.
 const poppedIds = new Set()
-
-// Ask for OS notification permission (best-effort; ignored if already decided).
-function requestNotifPermission() {
-  try {
-    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
-      Notification.requestPermission().catch(() => {})
-    }
-  } catch { /* ignore */ }
-}
 
 export default function NotificationBell() {
   // Switched off in Settings: no bell at all (the hooks below still run, so
@@ -53,10 +45,10 @@ export default function NotificationBell() {
 
   const unreadCount = notifications.filter(n => !n.read).length
 
-
-
-  // Ask for OS notification permission once so real notifications can fire.
-  useEffect(() => { requestNotifPermission() }, [])
+  // The switch as it is now, for the live subscription below: read through a
+  // ref so flipping it doesn't restart the subscription.
+  const featureOnRef = useRef(feat.notifications)
+  useEffect(() => { featureOnRef.current = feat.notifications }, [feat.notifications])
 
   // Load notifications via direct REST (bypasses JS client auth token issues)
   useEffect(() => {
@@ -78,6 +70,7 @@ export default function NotificationBell() {
   // Realtime subscription
   useEffect(() => {
     if (!user) return
+    let closed = false
     const channel = supabase
       .channel(channelName('notifications-bell'))
       .on('postgres_changes', {
@@ -94,8 +87,11 @@ export default function NotificationBell() {
         if (!poppedIds.has(payload.new.id)) {
           poppedIds.add(payload.new.id)
           setPopup(payload.new)
-          // Foreground OS notification if permission granted
-          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          // Foreground OS notification, only if they have them switched on.
+          // Checked after the wait: they may have signed out, or a lead
+          // switched the feature off, in the meantime.
+          deviceAlertsOn(user.id).then((on) => {
+            if (!on || closed || !featureOnRef.current) return
             try {
               new Notification(payload.new.title || 'Notification', {
                 body: payload.new.body || '',
@@ -104,7 +100,7 @@ export default function NotificationBell() {
             } catch (e) {
               // Ignore — may fail on mobile or if SW is handling it
             }
-          }
+          })
         }
       })
       .on('postgres_changes', {
@@ -128,7 +124,7 @@ export default function NotificationBell() {
       })
       .subscribe()
 
-    return () => supabase.removeChannel(channel)
+    return () => { closed = true; supabase.removeChannel(channel) }
   }, [user])
 
   // Close on outside click
@@ -185,7 +181,6 @@ export default function NotificationBell() {
       <button
         ref={btnRef}
         onClick={() => {
-          requestNotifPermission()
           const r = btnRef.current?.getBoundingClientRect()
           if (r) setAnchor({ top: r.bottom + 8, right: Math.max(8, window.innerWidth - r.right) })
           setOpen(prev => !prev)
