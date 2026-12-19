@@ -56,7 +56,8 @@ export default function AttendanceManager({ onBack }) {
   const [standing, setStanding] = useState([])
   const [expandedRec, setExpandedRec] = useState(null)
   // The list, the badge kiosk at the door, linking badges to people, or how to
-  // set up the scanner. All but the list need the team's badge switch on.
+  // set up the card reader. The kiosk and linking need the team's badge switch
+  // on; the setup guide doesn't, so it can be read before turning it on.
   const [mode, setMode] = useState('list')
   const badgesOn = useFeatures().badgeCheckIn
   const canScan = canRecord && badgesOn
@@ -579,7 +580,7 @@ export default function AttendanceManager({ onBack }) {
   if (mode === 'badges' && canScan) {
     return <BadgeAssign onBack={() => setMode('list')} />
   }
-  if (mode === 'setup' && canScan) {
+  if (mode === 'setup' && canRecord) {
     return <BadgeSetup onBack={() => setMode('list')} />
   }
 
@@ -904,6 +905,16 @@ export default function AttendanceManager({ onBack }) {
     )
   }
 
+  // Shown beside the other badge buttons, or on its own while check-in is off.
+  const setupButton = (
+    <button
+      onClick={() => setMode('setup')}
+      className="col-span-2 w-full px-3 py-2 rounded-xl bg-white shadow-sm hover:shadow-md transition-all text-xs font-semibold text-gray-600 flex items-center justify-center gap-1.5"
+    >
+      <BookOpen size={14} /> Card Reader Setup
+    </button>
+  )
+
   // Session list view
   return (
     <div className="flex-1 p-4 overflow-y-auto">
@@ -957,17 +968,15 @@ export default function AttendanceManager({ onBack }) {
             >
               <Contact size={14} /> Assign Badges
             </button>
-            <button
-              onClick={() => setMode('setup')}
-              className="col-span-2 px-3 py-2 rounded-xl bg-white shadow-sm hover:shadow-md transition-all text-xs font-semibold text-gray-600 flex items-center justify-center gap-1.5"
-            >
-              <BookOpen size={14} /> Scanner Setup
-            </button>
+            {setupButton}
           </div>
         )}
         {canScan && <BadgeScanInput onScanned={handleScanned} />}
         {canRecord && !badgesOn && (
-          <p className="text-xs text-gray-400 text-center">Badge check-in is off. A lead can turn it on in Settings.</p>
+          <>
+            <p className="text-xs text-gray-400 text-center">Badge check-in is off. A lead can turn it on in Settings.</p>
+            {setupButton}
+          </>
         )}
 
         {sessions.length === 0 ? (

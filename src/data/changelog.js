@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.12",
+    date: '2026-12-19',
+    items: [
+      "🪪 Setting up attendance badges? Attendance takers now get a step-by-step guide to connecting a card reader, choosing cards, linking them to people and fixing common problems. Find it in Attendance › Meeting sessions › Card Reader Setup, even before Badge check-in is turned on.",
+    ],
+  },
+  {
     version: "1.9.11",
     date: '2026-12-19',
     items: [
