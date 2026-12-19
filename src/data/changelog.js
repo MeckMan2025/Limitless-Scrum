@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.5",
+    date: '2026-12-18',
+    items: [
+      "🚀 Limitless Scrum starts up more reliably after an update, so new versions (office guides and task work documents) can reach everyone.",
+    ],
+  },
+  {
     version: '1.9.4',
     date: '2026-12-16',
     items: [
