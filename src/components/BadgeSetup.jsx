@@ -33,6 +33,7 @@ const SECTIONS = [
   {
     title: '4. Link each card to a person',
     points: [
+      'Only people who take attendance see Assign Badges and Badge Kiosk.',
       'Go to Attendance › Meeting sessions › Assign Badges. Saving a card also needs a position that can manage accounts.',
       "Press Assign next to the person's name, then scan their card. It saves by itself when the reader presses Enter.",
       "No reader nearby? Type the card's number and press Enter. Use the number the reader types, which may not match the one printed on the card. Zeros at the start do not matter.",

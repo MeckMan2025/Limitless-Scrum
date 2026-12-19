@@ -39,7 +39,7 @@ export default function AttendanceManager({ onBack }) {
   // Taking attendance is for the Team Lead, Project Manager and Business Lead and their
   // co-leads (lib/attendanceRoles.js); everyone else sees it read-only. The
   // server refuses anyone else's writes too.
-  const { canRecordAttendance: canRecord, myTeamNumber } = usePermissions()
+  const { canRecordAttendance: canRecord, canEditTeamSettings, myTeamNumber } = usePermissions()
   const recorders = recordersText(positionsWith('attendance', useSavedPermissions()))
   // One rule for whose rows these are — see lib/teamScope.js.
   const SCOPE = teamScope(myTeamNumber)
@@ -61,6 +61,9 @@ export default function AttendanceManager({ onBack }) {
   const [mode, setMode] = useState('list')
   const badgesOn = useFeatures().badgeCheckIn
   const canScan = canRecord && badgesOn
+  // The guide is also for whoever can turn badges on in Settings: they decide
+  // on it, and may not take attendance themselves.
+  const canReadSetup = canRecord || canEditTeamSettings
   // Switched off while one of them is open: back to the list for good, so
   // switching it on again doesn't reopen a kiosk nobody is expecting.
   useEffect(() => { if (!badgesOn) setMode('list') }, [badgesOn])
@@ -580,7 +583,7 @@ export default function AttendanceManager({ onBack }) {
   if (mode === 'badges' && canScan) {
     return <BadgeAssign onBack={() => setMode('list')} />
   }
-  if (mode === 'setup' && canRecord) {
+  if (mode === 'setup' && canReadSetup) {
     return <BadgeSetup onBack={() => setMode('list')} />
   }
 
@@ -905,7 +908,8 @@ export default function AttendanceManager({ onBack }) {
     )
   }
 
-  // Shown beside the other badge buttons, or on its own while check-in is off.
+  // Shown beside the other badge buttons, or on its own for anyone who can read
+  // the guide but not scan: check-in is off, or they don't take attendance.
   const setupButton = (
     <button
       onClick={() => setMode('setup')}
@@ -972,9 +976,11 @@ export default function AttendanceManager({ onBack }) {
           </div>
         )}
         {canScan && <BadgeScanInput onScanned={handleScanned} />}
-        {canRecord && !badgesOn && (
+        {canReadSetup && !canScan && (
           <>
-            <p className="text-xs text-gray-400 text-center">Badge check-in is off. A lead can turn it on in Settings.</p>
+            {!badgesOn && (
+              <p className="text-xs text-gray-400 text-center">Badge check-in is off. A lead can turn it on in Settings.</p>
+            )}
             {setupButton}
           </>
         )}

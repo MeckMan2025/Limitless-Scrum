@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.19",
+    date: '2026-12-19',
+    items: [
+      "🪪 Couldn't find the badge check-in setup guide? Admins and other leads who can change team settings can now open it too, not only attendance takers. With Attendance on, go to Attendance › Meeting sessions › Card Reader Setup.",
+    ],
+  },
+  {
     version: "1.9.18",
     date: '2026-12-19',
     items: [
