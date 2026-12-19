@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.6",
+    date: '2026-12-18',
+    items: [
+      "✋ Tasks can no longer be dragged between columns by accident. Open a task and use Move to, or switch dragging back on in Settings › Moving tasks.",
+    ],
+  },
+  {
     version: "1.9.5",
     date: '2026-12-18',
     items: [
