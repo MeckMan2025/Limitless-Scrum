@@ -16,8 +16,9 @@ import { useMessages } from '../contexts/MessagesContext'
 // page keeps a 56px column free for the rail (the spacer below), so nothing on
 // a page sits under it.
 //
-// Widening it also lists the boards, if all of them fit without scrolling. If
-// not, the list starts closed and pressing Boards opens it.
+// Pressing Boards opens the Main board. Widening the rail also lists the
+// boards, if all of them fit without scrolling. If not, the list starts closed
+// and the arrow beside Boards opens it.
 //
 // On a short screen the Boards icon stays in view: Online Now is hidden unless
 // there is room to spare, then the icons at the foot move closer together, and
@@ -141,9 +142,8 @@ function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
   const isLogsActive = activeTab === 'logs-outreach' || activeTab === 'logs-expenses'
   const member = !isGuest && (!isTeamAccount || teamFullAccess)
 
-  // Just widened: open the boards to measure them. Already open means the
-  // narrow Boards icon was pressed, and that opens the list, fit or not. Only
-  // `wide` is watched, so a list closed by hand stays closed until next time.
+  // Just widened: open the boards to measure them. Only `wide` is watched, so a
+  // list opened or closed with its arrow stays that way until next time.
   useLayoutEffect(() => {
     if (wide && !boardsOpen && boardTabs.length > 0) {
       setBoardsOpen(true)
@@ -333,21 +333,34 @@ function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
                 )}
               </>
               ),
-              // Boards: the list is under the icon when the rail is wide, open
-              // from the start if it all fits (the layout effects above);
-              // pressing Boards opens or closes it. Its text must not wrap: it
-              // is measured while the rail is still widening.
+              // Boards: pressing it opens the Main board. The list is under the
+              // icon when the rail is wide, open from the start if it all fits
+              // (the layout effects above); only the arrow opens or closes it.
+              // Its text must not wrap: it is measured while the rail is still
+              // widening.
+              //
+              // The arrow lies over the row, not in it: a button can't hold
+              // another. So it isn't inside the yellow highlight, and needs its
+              // own dark colour there. It sits at the right edge, but never over
+              // the icon (the max), or a quick click while the rail is still
+              // widening would hit the arrow instead of Boards.
               boards: !inRole && (
                 <>
-            <div ref={boardsRef}>
-              <Item
-                wide={wide}
-                icon={FolderKanban}
-                label="Boards"
-                active={isBoardActive}
-                onClick={() => { if (wide) setBoardsOpen(o => !o); else { setPinned(true); setBoardsOpen(true) } }}
-                trailing={<ChevronRight size={14} className={`mr-2 shrink-0 transition-transform ${boardsOpen ? 'rotate-90' : ''}`} />}
-              />
+            <div ref={boardsRef} className="relative">
+              <Item wide={wide} icon={FolderKanban} label="Boards" active={isBoardActive} onClick={() => go('main')} />
+              {wide && (
+                <button
+                  type="button"
+                  onClick={() => setBoardsOpen(o => !o)}
+                  aria-label={boardsOpen ? 'Hide boards' : 'Show boards'}
+                  aria-expanded={boardsOpen}
+                  className={`absolute top-0 left-[max(2.5rem,100%_-_2.5rem)] w-10 h-10 flex items-center justify-center rounded-lg transition-colors ${
+                    isBoardActive ? 'text-brand-black hover:bg-black/10' : 'text-gray-600 hover:bg-brand-blue/30'
+                  }`}
+                >
+                  <ChevronRight size={14} className={`shrink-0 transition-transform ${boardsOpen ? 'rotate-90' : ''}`} />
+                </button>
+              )}
             </div>
             {wide && boardsOpen && (
               <div className="ml-4 space-y-1">

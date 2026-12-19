@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.16",
+    date: '2026-12-19',
+    items: [
+      "📋 Pressing Boards in the left menu now takes you straight to the Main board. To show or hide the list of boards, press the arrow to the right of Boards. On a phone or tablet, widen the menu first with the arrows at the top.",
+    ],
+  },
+  {
     version: "1.9.15",
     date: '2026-12-19',
     items: [
