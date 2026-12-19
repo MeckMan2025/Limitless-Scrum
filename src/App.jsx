@@ -68,6 +68,7 @@ import OfficeView from './components/OfficeView'
 import { BoardGuides } from './components/Guides'
 import ExpenseRequests from './components/ExpenseRequests'
 import { useFeatures, getFeatures, tabToOpen } from './lib/features'
+import { useBoardDrag } from './lib/boardDrag'
 import { likeLiteral } from './lib/pgrstValue'
 import NotificationBell from './components/NotificationBell'
 import TaskTrash from './components/TaskTrash'
@@ -375,6 +376,9 @@ function App() {
   // Derive team status directly from user email OR function_tags — never depends on async context timing
   const effectiveIsTeam = isTeam || !!(user?.email && /^team\d+@teams\.radical$/.test(user.email.toLowerCase())) || (functionTags && functionTags.includes('Team'))
   const { canEditContent, canRequestContent, canReviewRequests, canDragAnyTask, canDragOwnTask, canManageUsers, tier, isGuest, hasLeadTag, isCofounder, canViewSpecialControls, canViewOutreachTabs, canViewFinanceTabs, canViewCommsTabs, canViewHardwareTabs, canViewSoftwareTabs, myTeamNumber} = usePermissions()
+  // Dragging cards is off unless switched on in Settings (lib/boardDrag.js);
+  // "Move to" in the task window works either way.
+  const dragOn = useBoardDrag()
 
   const SCOPE = teamScope(myTeamNumber)
   // Optional features, switched on and off in Settings. Only the Scrum boards
@@ -2010,7 +2014,7 @@ function App() {
                             key={task.id}
                             draggableId={task.id}
                             index={index}
-                            isDragDisabled={!canDragTask(task)}
+                            isDragDisabled={!dragOn || !canDragTask(task)}
                           >
                             {(provided, snapshot) => (
                               <div

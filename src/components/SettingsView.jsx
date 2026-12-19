@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { restHeaders, jsonHeaders } from '../lib/restHeaders'
-import { Settings, Bell, Lock, LayoutGrid, SunMoon, Sun, Moon, Monitor, Pencil, ListOrdered, ArrowUp, ArrowDown } from 'lucide-react'
+import { Settings, Bell, Lock, LayoutGrid, SunMoon, Sun, Moon, Monitor, Move, Pencil, ListOrdered, ArrowUp, ArrowDown } from 'lucide-react'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { usePushNotifications } from '../hooks/usePushNotifications'
@@ -9,6 +9,7 @@ import SettingsSection from './SettingsSection'
 import { FEATURES, useFeatures, setFeature, useFeaturesStatus } from '../lib/features'
 import { usePermissions } from '../hooks/usePermissions'
 import { THEME_CHOICES, useTheme, setThemeChoice } from '../lib/theme'
+import { useBoardDrag, setBoardDrag } from '../lib/boardDrag'
 import { requestHomeEdit, useHomeScreen, LEADERBOARD_SIZES, leaderboardSize, setLeaderboardSize } from '../lib/homeScreen'
 import BoardsSettings from './BoardsSettings'
 import RoleDescriptionsEditor from './RoleDescriptionsEditor'
@@ -72,6 +73,7 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
   }
   const { isSupported: pushSupported, isSubscribed: pushSubscribed, permission: pushPermission, subscribe: pushSubscribe, unsubscribe: pushUnsubscribe } = usePushNotifications()
   const { choice: themeChoice } = useTheme()
+  const dragOn = useBoardDrag()
   const [notifPrefs, setNotifPrefs] = useState({ enabled: true, calendar: true, chat: true })
   const [pushBusy, setPushBusy] = useState(false)
   const [pushError, setPushError] = useState('')
@@ -161,6 +163,30 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
               </button>
             )
           })}
+        </div>
+      </SettingsSection>
+
+      {/* ─── Moving tasks ─── A drop saves at once with no undo, so dragging
+          is off unless someone switches it on (lib/boardDrag.js). */}
+      <SettingsSection icon={Move} title="Moving tasks">
+        <div className="flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-gray-700">Drag tasks between columns</p>
+            <p className="text-xs text-gray-600">For you on this device. When it's off, open a task and use Move to.</p>
+          </div>
+          <button
+            role="switch"
+            aria-checked={dragOn}
+            aria-label="Drag tasks between columns"
+            onClick={() => setBoardDrag(!dragOn)}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+              dragOn ? 'bg-brand-blue-dark' : 'bg-gray-300'
+            }`}
+          >
+            <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+              dragOn ? 'translate-x-6' : 'translate-x-1'
+            }`} />
+          </button>
         </div>
       </SettingsSection>
 
