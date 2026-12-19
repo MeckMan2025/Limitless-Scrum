@@ -121,7 +121,9 @@ export async function reportRefusal(claims) {
 //     weekDuring, weekOutside, monthDuring, monthOutside }], by name
 // }
 // Made from our team's profiles as they are now: someone with no checks is
-// there with zeros, and a new name keeps its counts.
+// there with zeros, and a new name keeps its counts. The "Administrator"
+// account is left out; its checks are still counted, and since and splitSince
+// come from all the stored counts, its own too.
 export async function visitReport(now = Date.now()) {
   const today = dayOf(now)
   const rows = await readTable(pool, VISITS_TABLE)
@@ -148,8 +150,11 @@ export async function visitReport(now = Date.now()) {
   const outside = new Map(splitRows.map((r) => [r.id, r.count - r.robotics]))
 
   const isTeamLogin = (p) => (Array.isArray(p.function_tags) && p.function_tags.includes('Team')) || /^team\d+@teams\.radical$/i.test(p.email || '')
+  // "Administrator" is an admin login, not a teammate, so it would skew the
+  // team's averages.
+  const isAdministrator = (p) => String(p.display_name ?? '').trim().toLowerCase() === 'administrator'
   const people = (await readTable(pool, 'profiles'))
-    .filter((p) => keyOf(p.team_number) === null && !isTeamLogin(p))
+    .filter((p) => keyOf(p.team_number) === null && !isTeamLogin(p) && !isAdministrator(p))
     .map((p) => ({
       id: p.id,
       name: String(p.display_name ?? '').trim() || 'No name yet',
@@ -180,15 +185,12 @@ export async function leaderboardRefusal(claims) {
 // { size, people: [{ id, name, checks, place }] }: the most checks over the
 // report's 7 days first, then by name. Equal counts share a place (1, 2, 2, 4).
 // The whole team reads this, so nothing else of the report goes in it, and
-// nobody is shown to have no checks. The "Administrator" account is skipped.
+// nobody is shown to have no checks. The "Administrator" account is not in the
+// report, so it is not here either.
 export async function leaderboard(now = Date.now()) {
   const size = leaderboardSize((await teamDoc('home_screen')).checkLeaderboardSize)
   const ranked = (await visitReport(now)).people
     .map(({ id, name, counts }) => ({ id, name, checks: counts.reduce((sum, n) => sum + n, 0) }))
-    // "Administrator" is an admin login, not a teammate, so it is left off the
-    // team's leaderboard (it still counts, and stays in the Admins' report).
-    // Before ranking, so the places close up behind it.
-    .filter((p) => p.name.trim().toLowerCase() !== 'administrator')
     .filter((p) => p.checks > 0)
     .sort((a, b) => b.checks - a.checks || a.name.localeCompare(b.name))
   const people = ranked.slice(0, size).map((p) => ({ ...p, place: ranked.findIndex((q) => q.checks === p.checks) + 1 }))

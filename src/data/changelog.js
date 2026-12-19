@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.13",
+    date: '2026-12-19',
+    items: [
+      "📊 The \"Administrator\" account no longer appears in Settings › App checks or counts in its averages, so Admins see numbers for real teammates only.",
+    ],
+  },
+  {
     version: "1.9.12",
     date: '2026-12-19',
     items: [

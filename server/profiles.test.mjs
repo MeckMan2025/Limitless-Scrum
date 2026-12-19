@@ -696,14 +696,15 @@ test('app check leaderboard: the last 7 days, most first, ties sharing a place, 
   ]
   try {
     // The "Administrator" login, in any case and spacing, is left off even
-    // with the most checks, but stays in the Admins' report.
+    // with the most checks, and out of the Admins' report too.
     for (const [id, display_name] of admins) {
       await db.putRow(db.pool, 'profiles', { id, display_name, function_tags: [], authority_tier: 'teammate' })
       await putCount(id, '2026-07-10', 40)
     }
     assert.deepEqual(await visits.leaderboard(now), { size: 10, people: top }, 'no Administrator')
     const reported = (await visits.visitReport(now)).people.map((p) => p.id)
-    for (const [id] of admins) assert.ok(reported.includes(id), `${id} still in the report`)
+    for (const [id, name] of admins) assert.ok(!reported.includes(id), `"${name}" not in the report`)
+    for (const { id, name } of top) assert.ok(reported.includes(id), `${name} still in the report`)
 
     for (const id of extras) {
       await db.putRow(db.pool, 'profiles', { id, display_name: `Zed ${id}`, function_tags: [], authority_tier: 'teammate' })
