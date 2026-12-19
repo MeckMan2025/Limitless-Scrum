@@ -180,11 +180,15 @@ export async function leaderboardRefusal(claims) {
 // { size, people: [{ id, name, checks, place }] }: the most checks over the
 // report's 7 days first, then by name. Equal counts share a place (1, 2, 2, 4).
 // The whole team reads this, so nothing else of the report goes in it, and
-// nobody is shown to have no checks.
+// nobody is shown to have no checks. The "Administrator" account is skipped.
 export async function leaderboard(now = Date.now()) {
   const size = leaderboardSize((await teamDoc('home_screen')).checkLeaderboardSize)
   const ranked = (await visitReport(now)).people
     .map(({ id, name, counts }) => ({ id, name, checks: counts.reduce((sum, n) => sum + n, 0) }))
+    // "Administrator" is an admin login, not a teammate, so it is left off the
+    // team's leaderboard (it still counts, and stays in the Admins' report).
+    // Before ranking, so the places close up behind it.
+    .filter((p) => p.name.trim().toLowerCase() !== 'administrator')
     .filter((p) => p.checks > 0)
     .sort((a, b) => b.checks - a.checks || a.name.localeCompare(b.name))
   const people = ranked.slice(0, size).map((p) => ({ ...p, place: ranked.findIndex((q) => q.checks === p.checks) + 1 }))

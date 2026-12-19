@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.8",
+    date: '2026-12-18',
+    items: [
+      "🏆 The \"Administrator\" account no longer appears on the Top app checkers leaderboard, so the spots go to real teammates.",
+    ],
+  },
+  {
     version: "1.9.7",
     date: '2026-12-18',
     items: [

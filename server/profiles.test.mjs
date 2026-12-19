@@ -690,7 +690,21 @@ test('app check leaderboard: the last 7 days, most first, ties sharing a place, 
 
   // More people than any size, all level with Olive.
   const extras = Array.from({ length: 30 }, (_, i) => `board-${String(i).padStart(2, '0')}`)
+  const admins = [
+    ['board-admin-1', 'Administrator'],
+    ['board-admin-2', ' administrator '],
+  ]
   try {
+    // The "Administrator" login, in any case and spacing, is left off even
+    // with the most checks, but stays in the Admins' report.
+    for (const [id, display_name] of admins) {
+      await db.putRow(db.pool, 'profiles', { id, display_name, function_tags: [], authority_tier: 'teammate' })
+      await putCount(id, '2026-07-10', 40)
+    }
+    assert.deepEqual(await visits.leaderboard(now), { size: 10, people: top }, 'no Administrator')
+    const reported = (await visits.visitReport(now)).people.map((p) => p.id)
+    for (const [id] of admins) assert.ok(reported.includes(id), `${id} still in the report`)
+
     for (const id of extras) {
       await db.putRow(db.pool, 'profiles', { id, display_name: `Zed ${id}`, function_tags: [], authority_tier: 'teammate' })
       await putCount(id, '2026-07-10', 1)
@@ -712,5 +726,6 @@ test('app check leaderboard: the last 7 days, most first, ties sharing a place, 
     }
   } finally {
     for (const id of extras) await db.deleteRow(db.pool, 'profiles', id)
+    for (const [id] of admins) await db.deleteRow(db.pool, 'profiles', id)
   }
 })
