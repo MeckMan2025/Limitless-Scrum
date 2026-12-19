@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.9",
+    date: '2026-12-18',
+    items: [
+      "🖼️ Put photos in your Office documents and board guides: press Insert photo in the toolbar. Only people who can see the document can see its photos.",
+    ],
+  },
+  {
     version: "1.9.8",
     date: '2026-12-18',
     items: [

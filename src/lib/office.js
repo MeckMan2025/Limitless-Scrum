@@ -118,6 +118,33 @@ export async function uploadOfficePhoto(file, me) {
   }
 }
 
+// A photo for a document: one file, smaller than a photo item's (it sits in
+// the text), under your own id. Returns its path, for <img data-office>.
+const DOC_PHOTO = { max: 1600, quality: 0.8 }
+export async function uploadOfficeDocImage(file, me) {
+  const unreadable = "That photo couldn't be read. Try a JPEG or PNG."
+  const img = await loadImageFile(file).catch(() => { throw new Error(unreadable) })
+  const blob = await resizeToBlob(img, DOC_PHOTO)
+  if (!blob) throw new Error(unreadable)
+  await ensureUserToken()
+  const path = `${me}/${newPhotoName()}.jpg`
+  await uploadPhotoBlob(url, key, OFFICE_BUCKET, path, blob)
+    .catch(() => { throw new Error("The photo couldn't be uploaded. Check your connection and try again.") })
+  return path
+}
+
+// Show a document's photos: each <img data-office> inside root gets its file
+// from the private bucket, fetched with the sign-in. One that can't be loaded
+// (deleted, or not ours to see) is marked "missing" instead.
+export function showDocImages(root) {
+  if (!root) return
+  root.querySelectorAll('img[data-office]').forEach(img => {
+    officeFileUrl(img.getAttribute('data-office')).then(src => {
+      if (src) { img.src = src; img.classList.remove('missing') } else img.classList.add('missing')
+    })
+  })
+}
+
 // Save a photo you can see to this device.
 export async function downloadOfficePhoto(item) {
   const src = await officeFileUrl(item.photo?.path)

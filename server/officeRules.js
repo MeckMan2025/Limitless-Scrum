@@ -39,9 +39,14 @@
 // Writing:
 //   POST    a new item, owned by the caller (stamped from the sign-in) on their
 //           team. A photo names its file in the 'office' bucket, which must be
-//           one the caller uploaded (<their id>/...). No upserts.
+//           one the caller uploaded (<their id>/...). So must every photo in a
+//           new document's html (<img data-office>, src/lib/officeHtml.js);
+//           any other is dropped. No upserts.
 //   PATCH   the owner changes anything they wrote: title, caption, html, share,
-//           guide_board.
+//           guide_board. A photo in the html stays if the caller uploaded it
+//           or it was already in that document, so an editor can keep or move
+//           photos others added, but can't name someone else's private photo
+//           to have it shown to the document's readers.
 //           A document shared with share.edit lets those it is shared with
 //           change its title and text, nothing else; a work document lets
 //           everyone on its task. A PATCH may send the
@@ -51,7 +56,9 @@
 //
 // The photo files themselves (storage.js): the 'office' bucket is never public.
 // A file is read with a sign-in, and only by someone who can see an item that
-// uses it (or by the person who uploaded it).
+// uses it: a photo item, or a document with it in its html (for a work
+// document, someone on its task). Or by the person who uploaded it, who alone
+// can still read a photo taken out of a document or left in a deleted one.
 
 import { randomUUID } from 'node:crypto'
 import { rm } from 'node:fs/promises'
@@ -211,11 +218,16 @@ async function cleanPhoto(input, owner, db) {
   return { path: ph.path, thumb_path: rows.some((r) => r.path === thumb) ? thumb : null, width: num(ph.width), height: num(ph.height) }
 }
 
-function cleanHtml(v) {
+// keepImage(path): may this photo be in the document? (See the header: own
+// uploads, or ones already in it.)
+function cleanHtml(v, keepImage) {
   if (v != null && typeof v !== 'string') throw fail(400, 'A document is text')
   if (String(v ?? '').length > MAX_DOC_CHARS) throw fail(400, 'That document is too long to save')
-  return cleanDocHtml(v ?? '')
+  return cleanDocHtml(v ?? '', { keepImage })
 }
+
+// The photo files a saved document shows.
+const docImages = (html) => new Set([...String(html ?? '').matchAll(/<img data-office="([^"]+)"/g)].map((m) => m[1]))
 
 // ---- the table ----------------------------------------------------------------
 
@@ -269,7 +281,7 @@ export async function handleOffice(method, table, query, body, req, claims) {
           share: guide ? guideShare(input.share) : cleanShare(input.share, kind, circle, scope.id),
         }
         if (kind === 'photo') Object.assign(row, { photo: await cleanPhoto(input.photo, scope.id, db), caption: String(input.caption ?? '').trim().slice(0, MAX_CAPTION) })
-        else Object.assign(row, { html: cleanHtml(input.html), guide_board: guide }, taskId ? { task_id: taskId } : {})
+        else Object.assign(row, { html: cleanHtml(input.html, (p) => ownFile(p, scope.id)), guide_board: guide }, taskId ? { task_id: taskId } : {})
         await putRow(db, table, row)
         changes.push({ table, type: 'INSERT', record: row, only: audienceOf(row, circle) })
         rows.push(row)
@@ -312,7 +324,10 @@ export async function handleOffice(method, table, query, body, req, claims) {
         const u = { ...r }
         if ('title' in input) u.title = text(input.title, MAX_TITLE) || (r.kind === 'doc' ? 'Untitled document' : '')
         if ('caption' in input && r.kind === 'photo') u.caption = String(input.caption ?? '').trim().slice(0, MAX_CAPTION)
-        if ('html' in input && r.kind === 'doc') u.html = cleanHtml(input.html)
+        if ('html' in input && r.kind === 'doc') {
+          const had = docImages(r.html)
+          u.html = cleanHtml(input.html, (p) => ownFile(p, scope.id) || had.has(p))
+        }
         if ('guide_board' in input) {
           if (r.kind !== 'doc') throw fail(400, 'Only a document can be a guide')
           // Only a new value is checked: the board of an old one may be gone.
@@ -378,17 +393,21 @@ async function removeFiles(paths) {
 }
 
 // May the caller read this file of the 'office' bucket? Their own uploads, or
-// a file of an item they can see.
+// a file of an item they can see: a photo item's, or a photo in a document.
 export async function mayReadOfficeFile(claims, path) {
   const scope = await officeCaller(claims)
   if (!scope) return false
   if (String(path).startsWith(`${scope.id}/`)) return true
   const { rows } = await pool.query(
-    `select data from rows where tbl = $1 and (data->'photo'->>'path' = $2 or data->'photo'->>'thumb_path' = $2)`,
-    [OFFICE_TABLE, String(path)])
-  if (!rows.length) return false
+    `select data from rows where tbl = $1 and (data->'photo'->>'path' = $2 or data->'photo'->>'thumb_path' = $2
+       or (data->>'kind' = 'doc' and strpos(data->>'html', $3) > 0))`,
+    [OFFICE_TABLE, String(path), `data-office="${String(path)}"`])
+  const ours = rows.map((r) => r.data).filter((d) => sameTeam(d, scope))
+  if (!ours.length) return false
   const circle = await teamCircle(pool, scope.team)
-  return rows.some((r) => sameTeam(r.data, scope) && sees(r.data, scope.id, circle))
+  // A work document is seen by its task's people, so its task is needed.
+  await addTasks(pool, circle, ours)
+  return ours.some((d) => sees(d, scope.id, circle))
 }
 
 // May the caller write (upload or remove) this file? Only under their own id,

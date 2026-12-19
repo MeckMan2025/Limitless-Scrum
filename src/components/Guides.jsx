@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { BookOpen, ChevronRight, X } from 'lucide-react'
 import { useGuides, loadGuide, guideBoardName } from '../lib/guides'
-import { cleanDocHtml, docText } from '../lib/officeHtml'
+import { cleanDocHtml, docHasContent } from '../lib/officeHtml'
+import { showDocImages } from '../lib/office'
 
 // Guides outside Office: a board's list of them, reading one, ticking them on
 // the task form, and opening them from a task. They are written and marked in
@@ -59,6 +60,15 @@ export function GuideReader({ guide, boards, onClose }) {
     return () => { live = false }
   }, [guide.id, tries])
   const html = useMemo(() => cleanDocHtml(full?.html || ''), [full])
+  const hasContent = docHasContent(html)
+  // Set by hand, not by React, so its photos can be fetched with the sign-in
+  // once they are on the page (src/lib/office.js showDocImages).
+  const body = useRef(null)
+  useEffect(() => {
+    if (!body.current) return
+    body.current.innerHTML = html
+    showDocImages(body.current)
+  }, [html, hasContent])
   const shown = full || guide
   return (
     <Window title={titleOf(shown)} onClose={onClose} z="z-[95]" wide>
@@ -71,8 +81,8 @@ export function GuideReader({ guide, boards, onClose }) {
                   <p className="text-xs text-gray-600 mb-2">
                     Guide: {guideBoardName(boards, full.guide_board)} · by {full.owner_name} · edited {edited(full.updated_at)}
                   </p>
-                  {docText(html)
-                    ? <div className="office-doc text-gray-800 leading-relaxed break-words" dangerouslySetInnerHTML={{ __html: html }} />
+                  {hasContent
+                    ? <div ref={body} className="office-doc text-gray-800 leading-relaxed break-words" />
                     : <p className="py-10 text-center text-sm text-gray-600">Nothing is written in this guide yet.</p>}
                 </>
               )}

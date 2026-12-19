@@ -1,13 +1,15 @@
 // The Office tab (officeRules.js): photos and documents seen only by those they
 // are shared with (everyone, certain people, message groups), edited by their
 // owner or, for a document shared to edit, by those it's shared with; and the
-// photo files private in the 'office' bucket (storage.js).
+// photo files private in the 'office' bucket (storage.js), including the
+// photos put in documents.
 //
 // Needs Postgres (see test-harness.mjs): npm run test:server:db
 
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { start } from './test-harness.mjs'
+import { cleanDocHtml } from '../src/lib/officeHtml.js'
 
 let h
 const P = {}
@@ -391,4 +393,49 @@ test('photos: files only under your own id, read only by those it is shared with
   assert.equal((await as('ben')('PATCH', `${T}?id=eq.${p.id}`, { body: { caption: 'x' } })).status, 403, 'only the owner edits a photo')
   assert.equal((await as('ann')('DELETE', `${T}?id=eq.${p.id}`)).status, 200)
   assert.equal(await read('ann', path), 404, 'its file goes with it')
+})
+
+// ---- photos in documents ----
+
+const img = (path) => `<img data-office="${path}" alt="">`
+
+test('a document\'s photos are cleaned to a named file, nothing else', () => {
+  assert.equal(cleanDocHtml('<p>x</p><img data-office="u1/a.jpg" src="blob:x" onerror="y()">'), `<p>x</p>${img('u1/a.jpg')}`)
+  for (const bad of ['<img src="https://example.org/a.jpg">', '<img src="data:image/png;base64,AAAA">',
+    '<img data-office="../x">', '<img data-office="a/b/c">', '<img data-office="u1/a.jpg?x=1">', '<img data-office="">']) {
+    assert.equal(cleanDocHtml(bad), '', bad)
+  }
+  assert.equal(cleanDocHtml(img('u1/a.jpg'), { keepImage: () => false }), '', 'the check can drop it')
+  assert.equal(cleanDocHtml(img('u1/a.jpg'), { keepImage: (p) => p === 'u1/a.jpg' }), img('u1/a.jpg'))
+})
+
+test('photos in documents: only your own go in; read by those who see the document', async () => {
+  const mine = `${P.ann.id}/doc-1.jpg`
+  const cats = `${P.cat.id}/doc-c.jpg`
+  const bens = `${P.ben.id}/doc-b.jpg`
+  for (const [k, p] of [['ann', mine], ['cat', cats], ['ben', bens]]) assert.equal(await upload(k, p), 200, p)
+
+  const d = await make('ann', doc({ people: [P.ben.id], edit: true }, { html: `<p>Robot</p>${img(mine)}${img(cats)}` }))
+  assert.equal(d.html, `<p>Robot</p>${img(mine)}`, 'not someone else\'s photo in a new document')
+
+  // An editor keeps (and moves) what is there and adds their own, but not a third person's.
+  const e = await change('ben', d.id, { html: `${img(bens)}<p>Robot</p>${img(mine)}${img(cats)}` })
+  assert.equal(e.status, 200, JSON.stringify(e.body))
+  assert.equal(e.body[0].html, `${img(bens)}<p>Robot</p>${img(mine)}`)
+
+  assert.equal(await read('ben', mine), 200, 'shared with Ben')
+  assert.equal(await read('ann', bens), 200, 'Ann sees her own document')
+  assert.equal(await read('cat', cats), 200, 'the uploader, always')
+  assert.equal(await read('ben', cats), 404, 'a dropped photo shows nobody')
+  assert.equal(await read('cat', mine), 404, 'a teammate it is not shared with')
+  assert.equal(await read('vic', mine), 404, 'another team')
+  assert.equal(await read('gus', mine), 404, 'a guest')
+
+  // A work document's photos: everyone on the task.
+  const onTask = `${P.ann.id}/doc-task.jpg`
+  assert.equal(await upload('ann', onTask), 200)
+  const t = await addTask({ assignee: 'Ann Owner', assignees: ['Ann Owner', 'Cat Media'] })
+  await make('ann', workDoc(t.id, { html: `<p>Steps</p>${img(onTask)}` }))
+  assert.equal(await read('cat', onTask), 200, 'on the task')
+  assert.equal(await read('ben', onTask), 404, 'not on the task')
 })

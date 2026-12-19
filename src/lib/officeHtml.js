@@ -5,17 +5,24 @@
 //
 // Kept: paragraphs, headings, bold/italic/underline/strike, lists, quotes,
 // code, line breaks, rules, links (http, https, mailto only) and text
-// alignment. Everything else (scripts, styles, images, event handlers, any
-// other attribute) is dropped; the words inside a dropped tag stay, except
-// inside <script> and <style>, which go whole.
+// alignment. And photos, as <img data-office="<user id>/<file>" alt="">: a
+// file in the private 'office' bucket, named but with no web address, which
+// the app fetches with the sign-in and shows (src/lib/office.js
+// showDocImages). Any other image (a src, a data: address, an outside link, a
+// path that isn't one of ours) is dropped, so a document never makes a
+// reader's browser load anything. Everything else (scripts, styles, event
+// handlers, any other attribute) is dropped too; the words inside a dropped
+// tag stay, except inside <script> and <style>, which go whole.
 
 export const MAX_DOC_CHARS = 500_000
 
 const BLOCK = ['p', 'div', 'h1', 'h2', 'h3', 'blockquote', 'li', 'pre']
 const INLINE = ['b', 'strong', 'i', 'em', 'u', 's', 'strike', 'code', 'span', 'ul', 'ol', 'sub', 'sup']
-const VOID = ['br', 'hr']
+const VOID = ['br', 'hr', 'img']
 const ALLOWED = new Set([...BLOCK, ...INLINE, ...VOID, 'a'])
 const ALIGN = /text-align\s*:\s*(left|center|right|justify)/i
+// A user id, then a file name: the same paths as Office photos.
+const IMAGE_PATH = /^[\w-]+\/[\w.-]+$/
 
 const escapeText = (s) => s.replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const escapeAttr = (s) => s.replace(/&(?!(?:amp|lt|gt|quot|#\d+|#x[0-9a-f]+);)/gi, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -46,8 +53,11 @@ export function safeHref(href) {
   return ''
 }
 
-// The document's HTML, cleaned. Always a string.
-export function cleanDocHtml(input) {
+// The document's HTML, cleaned. Always a string. keepImage(path), if given,
+// says whether a photo may stay (the server uses it so nobody can put someone
+// else's private photo in front of a document's readers); without it, every
+// photo with a valid path stays.
+export function cleanDocHtml(input, { keepImage } = {}) {
   let html = typeof input === 'string' ? input : ''
   html = html.replace(/<(script|style|template|iframe|object|svg|math|noscript|textarea|title|head)\b[\s\S]*?<\/\1\s*>/gi, '')
   html = html.replace(/<!--[\s\S]*?-->/g, '')
@@ -64,6 +74,11 @@ export function cleanDocHtml(input) {
     const name = tag[2].toLowerCase()
     if (!ALLOWED.has(name)) continue
     if (closing) { if (!VOID.includes(name)) out.push(`</${name}>`); continue }
+    if (name === 'img') {
+      const path = attr(tag[3], 'data-office')
+      if (IMAGE_PATH.test(path) && (!keepImage || keepImage(path))) out.push(`<img data-office="${path}" alt="">`)
+      continue
+    }
     if (VOID.includes(name)) { out.push(`<${name}>`); continue }
     if (name === 'a') {
       const href = safeHref(attr(tag[3], 'href'))
@@ -85,3 +100,6 @@ export function docText(html) {
     .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
     .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim()
 }
+
+// Is anything in it, words or photos? A guide that is only photos still shows.
+export const docHasContent = (html) => !!docText(html) || /<img\b/i.test(String(html ?? ''))

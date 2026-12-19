@@ -8,7 +8,7 @@ import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { useToast } from './ToastProvider'
 import NotificationBell from './NotificationBell'
-import { useOffice, useOfficeFile, uploadOfficePhoto, downloadOfficePhoto, shareSummary, sharedWith, ONLY_ME } from '../lib/office'
+import { useOffice, useOfficeFile, uploadOfficePhoto, uploadOfficeDocImage, showDocImages, officeFileUrl, downloadOfficePhoto, shareSummary, sharedWith, ONLY_ME } from '../lib/office'
 import { cleanDocHtml, docText, safeHref } from '../lib/officeHtml'
 import { guideBoardName } from '../lib/guides'
 
@@ -427,10 +427,20 @@ function DocEditor({ item, office, me, boards, onBack }) {
   const [incoming, setIncomingState] = useState(null) // a newer copy that arrived while you were typing
   const incomingRef = useRef(null)
   const setIncoming = (v) => { incomingRef.current = v; setIncomingState(v) }
+  const photoInput = useRef(null)
+  const photoRange = useRef(null) // where the cursor was when Insert photo was pressed
+  const [adding, setAdding] = useState(false)
+
+  // Put saved HTML on screen, photos and all.
+  const showHtml = (html) => {
+    if (!editor.current) return
+    editor.current.innerHTML = cleanDocHtml(html || '')
+    showDocImages(editor.current)
+  }
 
   // First load.
   useEffect(() => {
-    if (editor.current) editor.current.innerHTML = cleanDocHtml(item.html || '')
+    showHtml(item.html)
     try { document.execCommand('defaultParagraphSeparator', false, 'p') } catch { /* older browsers */ }
   }, [item.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -441,7 +451,7 @@ function DocEditor({ item, office, me, boards, onBack }) {
     if (String(item.updated_by_id) === String(me) && saving.current) return
     if (!dirty.current) {
       base.current = rev
-      if (editor.current) editor.current.innerHTML = cleanDocHtml(item.html || '')
+      showHtml(item.html)
       setTitle(item.title || '')
       setIncoming(null)
       setStatus('saved')
@@ -492,7 +502,7 @@ function DocEditor({ item, office, me, boards, onBack }) {
     if (!it) return
     base.current = it.rev || 1
     dirty.current = false
-    if (editor.current) editor.current.innerHTML = cleanDocHtml(it.html || '')
+    showHtml(it.html)
     setTitle(it.title || '')
     setIncoming(null)
     setStatus('saved')
@@ -539,11 +549,58 @@ function DocEditor({ item, office, me, boards, onBack }) {
     const href = safeHref(window.prompt('Link address (https://…)') || '')
     if (href) cmd('createLink', href)
   }
-  const print = () => {
+  // Insert photo: remember where the cursor is (the button doesn't take the
+  // focus), pick a file, upload it, and put it there. On screen it shows from a
+  // blob: address; the server keeps only data-office, so that is never stored.
+  const pickPhoto = () => {
+    if (!canEdit || adding) return
+    const sel = window.getSelection()
+    const range = sel && sel.rangeCount ? sel.getRangeAt(0) : null
+    photoRange.current = range && editor.current?.contains(range.commonAncestorContainer) ? range.cloneRange() : null
+    photoInput.current?.click()
+  }
+  const insertPhoto = async (file) => {
+    if (!file || !canEdit) return
+    setAdding(true)
+    try {
+      const path = await uploadOfficeDocImage(file, me)
+      const el = editor.current
+      if (!el) return
+      el.focus()
+      const sel = window.getSelection()
+      let range = photoRange.current
+      // Gone from the page (someone else's save was loaded meanwhile), or never
+      // in the document: add it at the end.
+      if (!range || !el.contains(range.commonAncestorContainer)) {
+        range = document.createRange()
+        range.selectNodeContents(el)
+        range.collapse(false)
+      }
+      sel.removeAllRanges()
+      sel.addRange(range)
+      document.execCommand('insertHTML', false, `<img data-office="${path}" alt=""><p><br></p>`)
+      showDocImages(el)
+      touched()
+    } catch (e) {
+      addToast(e.message || "That photo couldn't be added", 'error')
+    } finally {
+      photoRange.current = null
+      setAdding(false)
+    }
+  }
+  const print = async () => {
     const w = window.open('', '_blank')
     if (!w) return
-    w.document.write(`<!doctype html><title>${title.replace(/</g, '&lt;')}</title><style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;line-height:1.5}blockquote{border-left:3px solid #ccc;margin-left:0;padding-left:12px;color:#444}</style><h1>${title.replace(/</g, '&lt;')}</h1>${cleanDocHtml(editor.current?.innerHTML || '')}`)
-    w.document.close(); w.focus(); w.print()
+    w.document.write(`<!doctype html><title>${title.replace(/</g, '&lt;')}</title><style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;line-height:1.5}blockquote{border-left:3px solid #ccc;margin-left:0;padding-left:12px;color:#444}img{max-width:100%}</style><h1>${title.replace(/</g, '&lt;')}</h1>${cleanDocHtml(editor.current?.innerHTML || '')}`)
+    w.document.close()
+    // The photos come from this page's blob: addresses, which that window (same
+    // origin) can use. Print once they have loaded, or failed to.
+    await Promise.all([...w.document.querySelectorAll('img[data-office]')].map(async (img) => {
+      const src = await officeFileUrl(img.getAttribute('data-office'))
+      if (!src) return
+      await new Promise((done) => { img.onload = done; img.onerror = done; img.src = src })
+    }))
+    w.focus(); w.print()
   }
   const del = async () => {
     try { await office.remove(item.id); addToast('Document deleted', 'success'); onBack() } catch (e) { addToast(e.message, 'error') }
@@ -553,7 +610,8 @@ function DocEditor({ item, office, me, boards, onBack }) {
     <button type="button" title={label} aria-label={label} onMouseDown={e => e.preventDefault()} onClick={onClick} disabled={!canEdit}
       className="p-1.5 rounded-md text-gray-700 hover:bg-brand-blue/25 disabled:opacity-30"><Icon size={16} /></button>
   )
-  const statusText = { saved: 'All changes saved', dirty: 'Editing…', saving: 'Saving…', error: "Couldn't save. Retrying when you type.", conflict: 'Someone else saved first' }[status]
+  const statusText = adding ? 'Adding photo…'
+    : { saved: 'All changes saved', dirty: 'Editing…', saving: 'Saving…', error: "Couldn't save. Retrying when you type.", conflict: 'Someone else saved first' }[status]
 
   return (
     <div className="bg-white rounded-xl border border-gray-100 shadow-sm flex flex-col min-h-[70dvh]">
@@ -612,6 +670,9 @@ function DocEditor({ item, office, me, boards, onBack }) {
           <Tool icon={Underline} label="Underline" onClick={() => cmd('underline')} />
           <Tool icon={Strikethrough} label="Strikethrough" onClick={() => cmd('strikeThrough')} />
           <Tool icon={Link2} label="Link" onClick={link} />
+          <Tool icon={ImageIcon} label="Insert photo" onClick={pickPhoto} />
+          <input ref={photoInput} type="file" accept="image/*" className="hidden" aria-hidden="true" tabIndex={-1}
+            onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; insertPhoto(f) }} />
           <span className="w-px h-5 bg-gray-200 mx-1" />
           <Tool icon={List} label="Bulleted list" onClick={() => cmd('insertUnorderedList')} />
           <Tool icon={ListOrdered} label="Numbered list" onClick={() => cmd('insertOrderedList')} />
@@ -633,11 +694,12 @@ function DocEditor({ item, office, me, boards, onBack }) {
         onInput={touched}
         onBlur={() => { if (dirty.current && !incomingRef.current) save() }}
         onPaste={(e) => {
-          // Pasted text keeps only the formatting a document can hold.
+          // Pasted text keeps only the formatting a document can hold. Photos
+          // go in with Insert photo, never by pasting.
           const html = e.clipboardData?.getData('text/html')
           if (!html || !canEdit) return
           e.preventDefault()
-          document.execCommand('insertHTML', false, cleanDocHtml(html))
+          document.execCommand('insertHTML', false, cleanDocHtml(html, { keepImage: () => false }))
           touched()
         }}
         onKeyDown={(e) => {

@@ -85,4 +85,7 @@ html[data-theme="light"] .bg-clip-text.text-transparent {
 .office-doc pre, .office-doc code { font-family: ui-monospace, monospace; background: #f3f4f6; border-radius: 4px; }
 .office-doc pre { padding: 0.6em 0.8em; white-space: pre-wrap; }
 .office-doc hr { border-color: #e5e7eb; margin: 1em 0; }
+.office-doc img { display: block; max-width: 100%; height: auto; border-radius: 8px; margin: 0.6em 0; }
+/* A photo that couldn't be loaded keeps a place, so it can still be selected and deleted. */
+.office-doc img.missing { min-height: 3rem; background: #f3f4f6; }
 .office-doc:empty::before { content: 'Start typing…'; color: #9ca3af; }
