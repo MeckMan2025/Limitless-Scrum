@@ -72,6 +72,8 @@ import { useBoardDrag } from './lib/boardDrag'
 import { likeLiteral } from './lib/pgrstValue'
 import NotificationBell from './components/NotificationBell'
 import TaskTrash from './components/TaskTrash'
+import TextChangeMode from './components/TextChangeMode'
+import { useTextChangeMode, stopTextChanges } from './lib/textChanges'
 import { useToast } from './components/ToastProvider'
 import { useNativePush } from './hooks/useNativePush'
 import { LEAD_TAGS } from './lib/leadTags'
@@ -228,6 +230,11 @@ const OPEN_SPECIAL_VIEWS = ['quotes', 'absence']
 
 const SYSTEM_TABS = [HOME_TAB, BOARDS_TAB, AI_TAB, SCOUTING_TAB, MESSAGES_TAB, OFFICE_TAB, TASKS_TAB, ORG_TAB, SUGGESTIONS_TAB, CALENDAR_TAB, ATTENDANCE_TAB, ...LOG_TABS, USER_MGMT_TAB, SPECIAL_TAB]
 
+// Screens with no tab of their own, by the name people know them by, and the
+// screens whose words are private (TextChangeMode.jsx).
+const SCREEN_NAMES = { profile: 'Profile', settings: 'Settings', requests: 'Requests' }
+const PRIVATE_SCREENS = ['messages', 'office']
+
 const mapTask = (t) => ({
   id: t.id,
   // The board it was made on, the sides it was given to, and the boards those
@@ -375,7 +382,7 @@ function App() {
   const sessionTeam = teamNumber && String(teamNumber) !== HOME_TEAM_NUMBER ? String(teamNumber) : null
   // Derive team status directly from user email OR function_tags — never depends on async context timing
   const effectiveIsTeam = isTeam || !!(user?.email && /^team\d+@teams\.radical$/.test(user.email.toLowerCase())) || (functionTags && functionTags.includes('Team'))
-  const { canEditContent, canRequestContent, canReviewRequests, canDragAnyTask, canDragOwnTask, canManageUsers, tier, isGuest, hasLeadTag, isCofounder, canViewSpecialControls, canViewOutreachTabs, canViewFinanceTabs, canViewCommsTabs, canViewHardwareTabs, canViewSoftwareTabs, myTeamNumber} = usePermissions()
+  const { canEditContent, canRequestContent, canReviewRequests, canDragAnyTask, canDragOwnTask, canManageUsers, tier, isGuest, hasLeadTag, isCofounder, canViewSpecialControls, canViewOutreachTabs, canViewFinanceTabs, canViewCommsTabs, canViewHardwareTabs, canViewSoftwareTabs, canReviewSuggestions, myTeamNumber} = usePermissions()
   // Dragging cards is off unless switched on in Settings (lib/boardDrag.js);
   // "Move to" in the task window works either way.
   const dragOn = useBoardDrag()
@@ -388,6 +395,14 @@ function App() {
   const guidesOn = features.office && !isGuest && !effectiveIsTeam
   // So is a task's work document, which the server also keeps from anyone with the Guest role.
   const workDocsOn = guidesOn && !(functionTags || []).includes('Guest')
+  // Admins pointing at text to suggest new wording, started on the Suggestions
+  // page. Switched off, not just hidden, once it isn't theirs to use: otherwise
+  // it would come back for whoever signs in next.
+  const textMode = useTextChangeMode()
+  const textModeAllowed = !!user && canReviewSuggestions && features.suggestions
+  useEffect(() => {
+    if (textMode.on && !textModeAllowed) stopTextChanges()
+  }, [textMode.on, textModeAllowed])
   // The task-load popup renders in several places, so it asks for navigation
   // by event instead of a threaded callback.
   useEffect(() => {
@@ -2014,7 +2029,8 @@ function App() {
                             key={task.id}
                             draggableId={task.id}
                             index={index}
-                            isDragDisabled={!dragOn || !canDragTask(task)}
+                            // Not while picking text either: the drag library hears a press before TextChangeMode can stop it.
+                            isDragDisabled={!dragOn || textMode.picking || !canDragTask(task)}
                           >
                             {(provided, snapshot) => (
                               <div
@@ -2187,6 +2203,13 @@ function App() {
 
       </div>
     </div>
+      {/* A person's task page covers whatever tab is open. */}
+      {textMode.on && textModeAllowed && (
+        <TextChangeMode
+          screen={viewPersonTasks ? "A person's tasks" : SCREEN_NAMES[activeTab] || tabs.find(t => t.id === activeTab)?.name || activeTab}
+          blocked={!viewPersonTasks && PRIVATE_SCREENS.includes(activeTab)}
+        />
+      )}
     </>
   )
 }

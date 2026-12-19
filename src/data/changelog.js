@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.15",
+    date: '2026-12-19',
+    items: [
+      "✏️ Admins can now suggest new wording by pointing at it: on the Suggestions page press \"Suggest text changes on screen\", tap the words, type what they should say, and send all your changes as one suggestion for approval.",
+    ],
+  },
+  {
     version: "1.9.14",
     date: '2026-12-19',
     items: [

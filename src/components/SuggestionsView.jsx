@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { onlyMyTeam, stampStored, teamScope } from '../lib/teamScope'
 import { likeLiteral } from '../lib/pgrstValue'
 import { restHeaders } from '../lib/restHeaders'
-import { Send, Trash2, Check, Clock, X, MessageCircle, Pencil, Copy } from 'lucide-react'
+import { Send, Trash2, Check, Clock, X, MessageCircle, Pencil, Copy, MousePointerClick } from 'lucide-react'
 import { supabase } from '../supabase'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
@@ -11,6 +11,7 @@ import NotificationBell from './NotificationBell'
 import { usePlans, PlanBadge, PlanActivity, PlansPanel } from './SuggestionPlans'
 import { channelName } from '../lib/realtimeChannel'
 import { suggestionsText, byPriority } from '../lib/suggestionCopy'
+import { startTextChanges, useTextChangeMode } from '../lib/textChanges'
 
 const PRIORITIES = [1, 2, 3, 4, 5]
 
@@ -142,6 +143,7 @@ function SuggestionsView() {
   const [suggestions, setSuggestions] = useState([])
   const [newSuggestion, setNewSuggestion] = useState('')
   const [submitError, setSubmitError] = useState('')
+  const textMode = useTextChangeMode()
 
   // Bring back what this person had typed. The account can arrive after the
   // page opens, so anything already in the box wins over the saved copy.
@@ -418,7 +420,16 @@ function SuggestionsView() {
           <div className="max-w-2xl mx-auto space-y-6">
             {/* Submit form for reviewers too */}
             {submitForm}
-            {loadError && <p className="text-sm text-red-500 text-center">{loadError}</p>}
+            {/* Pointing at wording instead of describing it (TextChangeMode.jsx, shown by App). */}
+            <div className="space-y-1.5 text-center">
+              <button type="button" onClick={startTextChanges} disabled={textMode.on}
+                className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors font-semibold text-gray-700">
+                <MousePointerClick size={16} />
+                Suggest text changes on screen
+              </button>
+              <p className="text-xs text-gray-500">Go to any screen, tap the words you'd change and type what they should say.</p>
+            </div>
+            {loadError &&<p className="text-sm text-red-500 text-center">{loadError}</p>}
             <CopySuggestions list={suggestions} />
 
             <PlansPanel plans={plans} releases={releases} suggestions={suggestions} canApprove={canApprove} act={act} formatDate={formatDate}
