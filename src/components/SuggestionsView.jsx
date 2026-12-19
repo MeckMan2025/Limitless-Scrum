@@ -8,18 +8,12 @@ import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { notify } from '../lib/notify'
 import NotificationBell from './NotificationBell'
-import { usePlans, PlanBadge, PlanActivity, PlansPanel } from './SuggestionPlans'
+import { usePlans, PlanBadge, PriorityBadge, PlanActivity, PlansPanel } from './SuggestionPlans'
 import { channelName } from '../lib/realtimeChannel'
 import { suggestionsText, byPriority } from '../lib/suggestionCopy'
 import { startTextChanges, useTextChangeMode } from '../lib/textChanges'
 
 const PRIORITIES = [1, 2, 3, 4, 5]
-
-// Priority 1 is the most important. Set by an approver; shown to everyone who sees the card.
-function PriorityBadge({ p }) {
-  if (!p) return null
-  return <span className="text-[11px] px-2 py-0.5 rounded-full bg-brand-black text-brand-yellow font-semibold" title="Priority: 1 is the most important">P{p}</span>
-}
 
 // The text of a suggestion, editable in place by whoever may (the server checks).
 function SuggestionText({ s, canEdit, onSave }) {

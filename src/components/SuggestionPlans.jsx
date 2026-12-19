@@ -26,6 +26,7 @@ import { supabase } from '../supabase'
 import { restHeaders, jsonHeaders } from '../lib/restHeaders'
 import { channelName } from '../lib/realtimeChannel'
 import { activityText, progress } from '../lib/planProgress'
+import { byPriority } from '../lib/suggestionCopy'
 import { LATEST_VERSION } from '../data/changelog'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
@@ -193,6 +194,12 @@ export function PlanBadge({ plan }) {
   return <span className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${s.style}`}>{label}</span>
 }
 
+// Priority 1 is the most important. Set by an approver; shown to everyone who sees the card.
+export function PriorityBadge({ p }) {
+  if (!p) return null
+  return <span className="text-[11px] px-2 py-0.5 rounded-full bg-brand-black text-brand-yellow font-semibold" title="Priority: 1 is the most important">P{p}</span>
+}
+
 // "12 min", "1 hr 5 min", "2 days": never less than a minute.
 function span(ms) {
   const min = Math.max(1, Math.round(ms / 60000))
@@ -332,6 +339,7 @@ export function PlanCard({ plan, plans, releases = {}, suggestion, canApprove, a
       <button onClick={() => setOpen(!open)} className="w-full text-left">
         <div className="flex items-center gap-2 flex-wrap">
           <PlanBadge plan={plan} />
+          <PriorityBadge p={suggestion?.priority} />
           {plan.kind && plan.status !== 'live' && <span className="text-[11px] text-gray-400">{KIND[plan.kind]}</span>}
           {plan.release && !plan.version && <span className="text-[11px] text-gray-500 flex items-center gap-1"><Package size={11} /> Release {plan.release}</span>}
           {plan.version && <span className="text-[11px] text-gray-400">v{plan.version}</span>}
@@ -536,8 +544,10 @@ export function PlansPanel({ plans, releases = {}, suggestions, canApprove, act,
   const all = Object.values(plans)
   // Releases still on their way, oldest version first; a live one only while something of it is in Recently live.
   const byId = Object.fromEntries(suggestions.map((s) => [s.id, s]))
-  const waiting = all.filter((p) => WAITING.includes(p.status)).sort((a, b) => WAITING.indexOf(a.status) - WAITING.indexOf(b.status))
-  const moving = all.filter((p) => MOVING.includes(p.status))
+  // The priority is only kept on the suggestion; a plan whose suggestion was deleted sorts last.
+  const planPriority = (a, b) => byPriority(byId[a.id] || {}, byId[b.id] || {})
+  const waiting = all.filter((p) => WAITING.includes(p.status)).sort((a, b) => WAITING.indexOf(a.status) - WAITING.indexOf(b.status) || planPriority(a, b))
+  const moving = all.filter((p) => MOVING.includes(p.status)).sort(planPriority)
   // Picked first, then hidden, so an older release never moves up to fill the gap.
   const live = newestLive(plans).filter((p) => !dismissed.includes(p.id))
   const activeReleases = Object.values(releases).filter((r) => r.status !== 'live').sort((a, b) => vcmp(vt(a.id) || [0, 0, 0], vt(b.id) || [0, 0, 0]))

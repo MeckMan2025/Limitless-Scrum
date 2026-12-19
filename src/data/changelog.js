@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.18",
+    date: '2026-12-19',
+    items: [
+      "🔢 A suggestion's priority now stays with it after approval: on the Suggestions page, reviewers see it on each card under Plans and releases, and more important ideas are listed first within each step and in On their way.",
+    ],
+  },
+  {
     version: "1.9.17",
     date: '2026-12-19',
     items: [
