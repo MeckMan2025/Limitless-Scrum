@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.7",
+    date: '2026-12-18',
+    items: [
+      "🚀 Approved suggestions go to the preview by themselves again, one feature per release, with no release to pick.",
+    ],
+  },
+  {
     version: "1.9.6",
     date: '2026-12-18',
     items: [
