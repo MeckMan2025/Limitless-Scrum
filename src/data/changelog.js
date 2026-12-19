@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.14",
+    date: '2026-12-19',
+    items: [
+      "🧹 Settings is easier to scan: everything is now grouped under My settings, Team and app, and, for Admins, People and positions. Each setting keeps its name and works the same; tap one to open it.",
+    ],
+  },
+  {
     version: "1.9.13",
     date: '2026-12-19',
     items: [
