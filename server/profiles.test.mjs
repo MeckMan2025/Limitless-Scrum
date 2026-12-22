@@ -425,11 +425,20 @@ test('app checks: both averages, with partial history, and the cleanup after 30 
   assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b)))
   assert.ok(names.includes('Paula PM') && !names.includes('Casey Coach') && !names.includes('Val Visitor'))
   assert.deepEqual(early.people.find((p) => p.id === pm.id).counts, [0, 0, 0, 0, 0, 0, 0])
+  // For the CSV download: every day kept, not only the 7 on screen.
+  const thirty = (counts) => Array.from({ length: 30 }, (_, i) => counts[i] ?? 0)
+  assert.deepEqual([early.allDays.length, early.allDays[0], early.allDays.at(-1)], [30, '2026-02-11', '2026-03-12'], 'the last 30 days, ending today')
+  assert.deepEqual(early.allDays.slice(-7), early.days)
+  assert.deepEqual(early.me.allCounts, thirty({ 27: 3, 29: 1 }), 'the checks made above, 0 elsewhere')
+  assert.deepEqual(early.people.find((p) => p.id === pm.id).allCounts, thirty({}))
+  assert.deepEqual(none.allDays, (await on('2026-03-10')).allDays)
+  assert.ok(none.people.every((p) => p.allCounts.every((n) => n === 0) && p.allDuring.every((n) => n === null)), 'nothing counted yet')
 
   const later = await on('2026-03-20')
   assert.deepEqual([later.weekDays, later.monthDays, later.me.week, later.me.month], [7, 11, 0, 4 / 11])
   const full = await on('2026-04-08')
   assert.deepEqual([full.monthDays, full.me.month], [30, 4 / 30], 'the 30th day still reaches the first')
+  assert.deepEqual([full.allDays[0], full.me.allCounts[0], full.me.allCounts[2]], ['2026-03-10', 3, 1], 'days 8 to 30 are there, per day')
   assert.equal((await on('2026-04-09')).me.month, 1 / 30)
 
   assert.equal(await visits.purgeVisits(noon('2026-04-09')), 0, '30 days old stays')
@@ -443,10 +452,14 @@ test('app checks: only an Admin on our own team gets the report', async () => {
   assert.equal(ok.status, 200)
   assert.equal(ok.body.days.length, 7)
   assert.ok(ok.body.people.some((p) => p.id === member.id))
+  assert.equal(ok.body.allDays.length, 30)
+  assert.deepEqual(ok.body.allDays.slice(-7), ok.body.days, 'ending today')
+  assert.ok(ok.body.people.every((p) => p.allCounts.length === 30 && p.allDuring.length === 30))
   for (const [why, who] of [['a member', member], ['a Project Manager', pm], ['a Programming Lead', other], ['a team login', coach], ['a visiting team', visitor]]) {
     const r = await report(who)
     assert.equal(r.status, 403, why)
     assert.equal(r.body.people, undefined, why)
+    assert.equal(r.body.allDays, undefined, why)
   }
   assert.equal((await h.api('POST', '/functions/v1/app-visits', { body: {} })).status, 401, 'signed out')
 
@@ -560,8 +573,13 @@ test('app checks: split into during and outside robotics, from the day after the
   }
   const split = (r) => [r.splitSince, r.splitWeekDays, r.splitMonthDays]
   const parts = (p) => [p.weekDuring, p.weekOutside, p.monthDuring, p.monthOutside]
+  // For the CSV download, one entry per day of allDays: the last n, and whether
+  // every day before those is null.
+  const lastDuring = (p, n) => [p.allDuring.slice(0, -n).every((d) => d === null), ...p.allDuring.slice(-n)]
 
-  assert.deepEqual(split(await on('2026-05-04')), [null, 0, 0], 'nothing counted yet')
+  const nothing = await on('2026-05-04')
+  assert.deepEqual(split(nothing), [null, 0, 0], 'nothing counted yet')
+  assert.deepEqual(lastDuring(nothing.me, 1), [true, null])
 
   for (const day of ['2026-05-04', '2026-05-05', '2026-05-06']) {
     await db.putRow(db.pool, 'calendar_events', { id: `split-${day}`, name: 'Build night', category: 'meeting', date_key: day, start_time: '18:00', end_time: '20:00' })
@@ -577,6 +595,7 @@ test('app checks: split into during and outside robotics, from the day after the
   assert.deepEqual(split(first), ['2026-05-05', 0, 0], 'it starts tomorrow')
   assert.deepEqual(parts(first.me), [0, 0, 0, 0])
   assert.deepEqual(parts(first.pm), [0, 0, 0, 0], "one person's unsplit row is enough")
+  assert.deepEqual([lastDuring(first.me, 1), lastDuring(first.pm, 1)], [[true, null], [true, null]], 'no day is split yet')
 
   for (const time of ['12:00', '18:30', '22:00']) await check(member, '2026-05-05', time)
   await check(member, '2026-05-06', '19:00')
@@ -587,6 +606,10 @@ test('app checks: split into during and outside robotics, from the day after the
   assert.deepEqual(parts(partial.me), [1, 1, 1, 1])
   assert.deepEqual([partial.weekDays, partial.monthDays, partial.me.week], [3, 3, 7 / 3], 'the totals still have the first day')
   assert.deepEqual(parts(partial.pm), [0, 0, 0, 0], 'a check before the split is in neither part')
+  // Per day: null before splitSince, a number from it on, 0 with no row.
+  assert.deepEqual(partial.allDays.slice(-3), ['2026-05-04', '2026-05-05', '2026-05-06'])
+  assert.deepEqual([partial.me.allCounts.slice(-3), lastDuring(partial.me, 3)], [[3, 3, 1], [true, null, 1, 1]])
+  assert.deepEqual([partial.pm.allCounts.slice(-3), lastDuring(partial.pm, 3)], [[1, 0, 0], [true, null, 0, 0]])
 
   // Once the week is past the unsplit day, its parts add up; the month's later.
   const week = await on('2026-05-11')
@@ -602,6 +625,7 @@ test('app checks: split into during and outside robotics, from the day after the
   const fresh = await on('2026-06-11')
   assert.deepEqual([fresh.since, ...split(fresh)], ['2026-06-10', '2026-06-10', 2, 2])
   assert.deepEqual([...parts(fresh.me), fresh.me.week], [0, 0.5, 0, 0.5, 0.5])
+  assert.deepEqual([fresh.me.allCounts.slice(-2), lastDuring(fresh.me, 2)], [[1, 0], [true, 0, 0]])
 })
 
 test('app checks: when the calendar cannot be read, that check is not counted and the heartbeat still saves', async () => {
@@ -687,6 +711,8 @@ test('app check leaderboard: the last 7 days, most first, ties sharing a place, 
     { id: other.id, name: 'Olive Other', checks: 1, place: 4 },
   ]
   assert.deepEqual(await visits.leaderboard(now), { size: 10, people: top }, 'our people with checks only')
+  // The report's per-day counts for the CSV download stay with the Admins.
+  for (const p of (await visits.leaderboard(now)).people) assert.deepEqual(Object.keys(p).sort(), ['checks', 'id', 'name', 'place'])
 
   // More people than any size, all level with Olive.
   const extras = Array.from({ length: 30 }, (_, i) => `board-${String(i).padStart(2, '0')}`)

@@ -6,6 +6,7 @@
 import { presencePct } from './attendanceTiming.js'
 import { excludedFromAttendance, excludedAttName } from './attendanceRoster.js'
 import { DEPARTMENTS, DRIVE_TEAM_ROLES } from '../data/orgRoles.js'
+import { csvText } from './csv.js'
 
 // What a cell shows. Late is a present record with minutes late on it: the
 // minutes are what the attendance % already uses, so L is not a fourth status.
@@ -114,16 +115,8 @@ export function buildGrid({ sessions = [], records = [], profiles = [], from = '
   return { columns, rows, columnTotals }
 }
 
-// A cell that starts with = + - @ is a formula to Excel; a leading ' keeps it
-// text. Quotes are doubled, and every cell is quoted.
-function csvCell(v) {
-  let s = String(v ?? '')
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`
-  return `"${s.replace(/"/g, '""')}"`
-}
-
-// The grid as a CSV that Excel opens as a sheet (the byte-order mark tells it
-// the file is UTF-8, so names with accents survive).
+// The grid as a CSV that Excel opens as a sheet (csv.js quotes the cells and
+// guards names against being read as formulas).
 export function gridCsv({ columns, rows, columnTotals }) {
   const header = ['Name', ...columns.map(s => s.session_date), 'Present', 'Late', 'Absent', 'Excused', 'Attendance %']
   const body = rows.map(r => [
@@ -133,5 +126,5 @@ export function gridCsv({ columns, rows, columnTotals }) {
     r.pct == null ? '' : r.pct,
   ])
   const footer = ['Present', ...columnTotals.map(t => t.present), '', '', '', '', '']
-  return '﻿' + [header, ...body, footer].map(line => line.map(csvCell).join(',')).join('\r\n') + '\r\n'
+  return csvText([header, ...body, footer])
 }

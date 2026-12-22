@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.22",
+    date: '2026-12-22',
+    items: [
+      "📥 Admins can now download the App checks data as a spreadsheet: in Settings › App checks, press Download CSV to get each person's daily checks for up to the last 30 days, ready for Excel or Sheets.",
+    ],
+  },
+  {
     version: "1.9.21",
     date: '2026-12-19',
     items: [

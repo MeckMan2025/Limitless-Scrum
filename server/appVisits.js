@@ -117,8 +117,12 @@ export async function reportRefusal(claims) {
 //     (tomorrow while today has unsplit counts), or null when nothing is counted yet,
 //   splitWeekDays, splitMonthDays: how many days each split average divides by,
 //     0 before the split begins,
+//   allDays: the last 30 days, oldest first, for the CSV download,
 //   people: [{ id, name, counts (one per day above), week, month,
-//     weekDuring, weekOutside, monthDuring, monthOutside }], by name
+//     weekDuring, weekOutside, monthDuring, monthOutside,
+//     allCounts (one per day in allDays),
+//     allDuring (one per day in allDays: the checks during robotics, or null
+//       for a day before splitSince, whose checks can't be split) }], by name
 // }
 // Made from our team's profiles as they are now: someone with no checks is
 // there with zeros, and a new name keeps its counts. The "Administrator"
@@ -165,9 +169,11 @@ export async function visitReport(now = Date.now()) {
       weekOutside: average(p.id, days, splitWeekDays, outside),
       monthDuring: average(p.id, month, splitMonthDays, during),
       monthOutside: average(p.id, month, splitMonthDays, outside),
+      allCounts: month.map((d) => counts.get(`${p.id}:${d}`) ?? 0),
+      allDuring: month.map((d) => (splitSince && d >= splitSince ? during.get(`${p.id}:${d}`) ?? 0 : null)),
     }))
     .sort((a, b) => a.name.localeCompare(b.name))
-  return { since, days, weekDays, monthDays, splitSince, splitWeekDays, splitMonthDays, people }
+  return { since, days, weekDays, monthDays, splitSince, splitWeekDays, splitMonthDays, allDays: month, people }
 }
 
 // ---- the leaderboard ---------------------------------------------------------

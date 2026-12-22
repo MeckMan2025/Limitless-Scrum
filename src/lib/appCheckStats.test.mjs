@@ -2,7 +2,7 @@
 // tests by name.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { appCheckStats } from './appCheckStats.js'
+import { appCheckStats, appCheckCsv } from './appCheckStats.js'
 
 const days = ['2026-03-06', '2026-03-07', '2026-03-08', '2026-03-09', '2026-03-10', '2026-03-11', '2026-03-12']
 const none = [0, 0, 0, 0, 0, 0, 0]
@@ -101,4 +101,68 @@ test('app check stats: days before counting began have no share, not 0%', () => 
   const s = stats([person('a', [0, 0, 0, 0, 3, 0, 1], 3), person('b', none, 3)], '2026-03-10')
   assert.deepEqual(s.counted, [false, false, false, false, true, true, true])
   assert.deepEqual(s.shares, [null, null, null, null, 50, 0, 50])
+})
+
+// ---- the Download CSV file (appCheckCsv) ----
+
+const BOM = '\uFEFF'
+const HEADER = '"Name","Date","Checks","During robotics","Outside robotics"'
+// The file's lines, without the byte-order mark and the final line end.
+const csvLines = (report) => {
+  const text = appCheckCsv(report)
+  assert.ok(text.startsWith(BOM) && text.endsWith('\r\n'), 'a byte-order mark first, a line end last')
+  return text.slice(1, -2).split('\r\n')
+}
+const allDays = ['2026-03-09', '2026-03-10', '2026-03-11', '2026-03-12']
+
+test('app check csv: one row per person per counted day, skipping the days before counting began', () => {
+  const lines = csvLines({
+    since: '2026-03-10',
+    allDays,
+    people: [
+      // Counting began on the 10th; the split on the 11th.
+      { id: 'a', name: 'Ada', allCounts: [0, 3, 0, 5], allDuring: [null, null, 0, 2] },
+      { id: 'b', name: 'Bo', allCounts: [0, 0, 1, 0], allDuring: [null, null, 1, 0] },
+    ],
+  })
+  assert.deepEqual(lines, [
+    HEADER,
+    '"Ada","2026-03-10","3","",""',
+    '"Ada","2026-03-11","0","0","0"',
+    '"Ada","2026-03-12","5","2","3"',
+    '"Bo","2026-03-10","0","",""',
+    '"Bo","2026-03-11","1","1","0"',
+    '"Bo","2026-03-12","0","0","0"',
+  ], 'unsplit days are blank, not 0; Outside is Checks minus During; people in the order given')
+})
+
+test('app check csv: counting began before the days kept, so every day is a row', () => {
+  const lines = csvLines({ since: '2026-01-01', allDays, people: [{ id: 'a', name: 'Ada', allCounts: [1, 0, 0, 2], allDuring: [1, 0, 0, 0] }] })
+  assert.deepEqual(lines.slice(1).map((l) => l.split(',')[1]), allDays.map((d) => `"${d}"`))
+  assert.equal(lines[1], '"Ada","2026-03-09","1","1","0"')
+  assert.equal(lines[4], '"Ada","2026-03-12","2","0","2"')
+})
+
+test('app check csv: a name cannot run as a formula or break the columns', () => {
+  const one = { allCounts: [0, 0, 0, 1], allDuring: [0, 0, 0, 0] }
+  const lines = csvLines({
+    since: '2026-03-12',
+    allDays,
+    people: [
+      { id: 'a', name: '=HYPERLINK("http://x")', ...one },
+      { id: 'b', name: 'Lee, "Ace" Li', ...one },
+      { id: 'c', name: '@home', ...one },
+    ],
+  })
+  assert.deepEqual(lines.slice(1), [
+    `"'=HYPERLINK(""http://x"")","2026-03-12","1","0","1"`,
+    '"Lee, ""Ace"" Li","2026-03-12","1","0","1"',
+    `"'@home","2026-03-12","1","0","1"`,
+  ])
+})
+
+test('app check csv: the header alone when there is nothing to report', () => {
+  const ada = { id: 'a', name: 'Ada', allCounts: [0, 0, 0, 0], allDuring: [null, null, null, null] }
+  assert.equal(appCheckCsv({ since: null, allDays, people: [ada] }), `${BOM}${HEADER}\r\n`, 'nothing counted yet')
+  assert.equal(appCheckCsv({ since: '2026-03-10', allDays, people: [] }), `${BOM}${HEADER}\r\n`, 'nobody to list')
 })

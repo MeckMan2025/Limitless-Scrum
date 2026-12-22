@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
-import { Activity } from 'lucide-react'
+import { Activity, Download } from 'lucide-react'
 import { jsonHeaders } from '../lib/restHeaders'
-import { appCheckStats } from '../lib/appCheckStats'
+import { appCheckStats, appCheckCsv } from '../lib/appCheckStats'
 import SettingsSection from './SettingsSection'
 
 // Settings › App checks: how much of the team opens the app, and how many times
 // each person opened it on each of the last 7 days, with weekly and monthly
 // averages, also split into during and outside robotics. For Admins, while the App check counts switch is on. The server
 // counts and decides who may see it (server/appVisits.js); the team figures are
-// worked out here (appCheckStats.js).
+// worked out here (appCheckStats.js). Download CSV saves every day the server
+// still keeps, up to 30, as a file for Excel or Sheets.
 
 // A day from the server (YYYY-MM-DD) is a calendar date, so it is read and
 // printed in one zone, whatever the device is set to.
@@ -130,11 +131,32 @@ export default function AppVisits() {
   const empty = report && (!report.since || people.length === 0)
   const stats = report && !empty ? appCheckStats(report) : null
   const split = report?.splitMonthDays > 0 // false until the split begins
+  // A server from before the download sends no allDays: no button then.
+  const canDownload = Boolean(stats) && Array.isArray(report.allDays) && report.allDays.length > 0
+
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([appCheckCsv(report)], { type: 'text/csv;charset=utf-8;' }))
+    const a = document.createElement('a')
+    a.href = url
+    // The file starts at the later of the day counting began and the oldest day kept.
+    const first = report.since > report.allDays[0] ? report.since : report.allDays[0]
+    a.download = `app-checks-${first}-to-${report.allDays.at(-1)}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
 
   return (
     <SettingsSection icon={Activity} title="App checks">
+      {canDownload && (
+        <div className="mb-3 flex justify-end">
+          <button onClick={download}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand-yellow hover:bg-brand-yellow-dark transition-colors text-gray-800">
+            <Download size={13} /> Download CSV
+          </button>
+        </div>
+      )}
       <p className="text-xs text-gray-600 mb-3">
-        How many times a day each person opens the app. A check is opening the app, or coming back to it, after at least 30 minutes away. Using a phone and a computer at the same time counts once. Only Admins see this full report. When the App check leaderboard is on, it shows the top people's 7-day totals to the team.
+        How many times a day each person opens the app. A check is opening the app, or coming back to it, after at least 30 minutes away. Using a phone and a computer at the same time counts once. Only Admins see this full report. When the App check leaderboard is on, it shows the top people's 7-day totals to the team. Download CSV holds each person's daily checks for up to the last 30 days.
       </p>
       {!report && !error && <p className="text-xs text-gray-600 mb-2 animate-pulse" role="status">Loading app checks...</p>}
       {error && (

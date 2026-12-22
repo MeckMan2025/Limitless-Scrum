@@ -2,6 +2,8 @@
 // server's report (server/appVisits.js visitReport), without the app around it
 // so it can be tested on its own.
 
+import { csvText } from './csv.js'
+
 const percentOf = (n, total) => (total ? Math.round((n * 100) / total) : 0)
 const mean = (numbers) => (numbers.length ? numbers.reduce((sum, n) => sum + n, 0) / numbers.length : 0)
 
@@ -45,4 +47,26 @@ export function appCheckStats({ since, days, people }) {
       ? Math.floor((people.filter((other) => other.week < p.week).length * 100) / (size - 1))
       : null)),
   }
+}
+
+// The Download CSV file: one row per person per day, for every day the server
+// still keeps (report.allDays, up to 30) from the day counting began. A counted
+// day with no checks is a 0. During and Outside robotics are blank for a day
+// from before the split began (allDuring is null there): those checks can't be
+// split, and a 0 would say they were all outside. With nothing counted yet, or
+// nobody to list, it is the header alone.
+export function appCheckCsv({ since, allDays = [], people = [] }) {
+  const lines = [['Name', 'Date', 'Checks', 'During robotics', 'Outside robotics']]
+  if (since) {
+    for (const p of people) {
+      allDays.forEach((day, i) => {
+        // YYYY-MM-DD sorts as text.
+        if (day < since) return
+        const checks = p.allCounts?.[i] ?? 0
+        const during = p.allDuring?.[i] ?? null
+        lines.push([p.name, day, checks, during === null ? '' : during, during === null ? '' : checks - during])
+      })
+    }
+  }
+  return csvText(lines)
 }
