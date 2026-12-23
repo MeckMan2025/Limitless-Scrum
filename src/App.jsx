@@ -260,6 +260,9 @@ const mapTask = (t) => ({
   skills: t.skills || [],
   // Office documents that explain it, by id (lib/guides.js).
   guides: t.guides || [],
+  // Smaller steps inside the task: [{ id, name, description, done }]. Older
+  // rows have none.
+  subtasks: t.subtasks || [],
   priority: t.priority || 'medium',
   createdAt: t.created_at,
   completedAt: t.completed_at,
@@ -1158,6 +1161,7 @@ function App() {
       status: newTask.status || 'todo',
       skills: newTask.skills || [],
       guides: newTask.guides || [],
+      subtasks: newTask.subtasks || [],
       priority: newTask.priority || 'medium',
       assigned_by: username || '',
       created_at: todayKey(),
@@ -1379,6 +1383,7 @@ function App() {
         status: updatedTask.status || 'todo',
         skills: updatedTask.skills || [],
         guides: updatedTask.guides || [],
+        subtasks: updatedTask.subtasks || [],
         priority: updatedTask.priority || 'medium',
         sides: updatedTask.sides || [],
         // Keep the home board pointing somewhere the task actually is, so the
@@ -1614,6 +1619,7 @@ function App() {
               status: t.status,
               skills: t.skills || [],
               guides: t.guides || [],
+              subtasks: t.subtasks || [],
               priority: t.priority,
             })
           }}

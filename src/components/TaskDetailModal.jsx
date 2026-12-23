@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { assigneeLabel } from '../lib/taskTeams'
-import { X, Calendar, User, Pencil, Zap, LifeBuoy, UserPlus, Star, FileText } from 'lucide-react'
+import { X, Calendar, User, Pencil, Zap, LifeBuoy, UserPlus, Star, FileText, CheckCircle, Circle } from 'lucide-react'
 import { signoffSummary } from '../lib/taskSignoff'
 import { taskLabel } from '../lib/taskProject'
 import { isOnTask } from '../lib/taskPeople'
@@ -166,6 +166,31 @@ export default function TaskDetailModal({ task, onClose, onEdit, onMove, boards 
                 ? <p className="text-sm text-gray-700 whitespace-pre-wrap">{task.description}</p>
                 : <p className="text-sm italic text-gray-500">No description</p>}
             </div>
+
+            {/* Read-only here: they are ticked in Edit Task, so only people who
+                can edit the task can change them. */}
+            {(task.subtasks || []).length > 0 && (
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wide text-gray-600 mb-1">
+                  Sub-tasks ({task.subtasks.filter(s => s.done).length} of {task.subtasks.length} done)
+                </p>
+                <ul className="space-y-1.5">
+                  {task.subtasks.map(s => (
+                    <li key={s.id} className="flex items-start gap-2">
+                      {s.done
+                        ? <CheckCircle size={14} className="mt-0.5 shrink-0 text-green-600" aria-label="Done" />
+                        : <Circle size={14} className="mt-0.5 shrink-0 text-gray-400" aria-label="Not done" />}
+                      <div className="min-w-0">
+                        <p className={`text-sm break-words ${s.done ? 'line-through text-gray-500' : 'text-gray-800'}`}>{s.name}</p>
+                        {s.description && (
+                          <p className="text-xs text-gray-500 whitespace-pre-wrap break-words">{s.description}</p>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {showWorkDoc && viewer && <WorkDocument key={task.id} task={task} viewer={viewer} onOpen={onOpenDoc} />}
 

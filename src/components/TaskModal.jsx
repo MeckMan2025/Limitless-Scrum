@@ -13,6 +13,9 @@ const SPECIALS = [
 ]
 const isSpecial = (v) => SPECIALS.some(sp => sp.value === v)
 
+// Enough to break a big task into steps; past this it should be its own tasks.
+const MAX_SUBTASKS = 30
+
 const SKILL_OPTIONS = [
   'Programming', 'CAD', 'Mechanical', 'Electronics', 'Design',
   'Presentation', 'Testing', 'Documentation', 'Business', 'Strategy'
@@ -49,6 +52,8 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
     skills: task?.skills || [],
     // Office documents that explain the task, by id (lib/guides.js).
     guides: task?.guides || [],
+    // Smaller steps inside the task, ticked off here: [{ id, name, description, done }].
+    subtasks: task?.subtasks || [],
     priority: task?.priority || 'medium',
   })
   // What's typed in "Find a teammate". Not in formData, so it is never saved
@@ -88,9 +93,16 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
     const project = cleanProject(formData.project)
     const known = projects.find(p => p.toLowerCase() === project.toLowerCase())
 
+    // A sub-task is kept only with a name: a row left blank is a step that was
+    // never filled in, not one to save.
+    const subtasks = formData.subtasks
+      .map(s => ({ ...s, name: s.name.trim(), description: (s.description || '').trim() }))
+      .filter(s => s.name)
+
     const done = onSave({
       ...task,
       ...formData,
+      subtasks,
       project: known || project,
       // assignee stays the first name on the list, so everything that still
       // reads a single assignee keeps working.
@@ -156,6 +168,30 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
         ? prev.skills.filter(s => s !== skill)
         : [...prev.skills, skill],
     }))
+  }
+
+  const addSubtask = () => {
+    setFormData(prev => prev.subtasks.length >= MAX_SUBTASKS ? prev : ({
+      ...prev,
+      // Made the same way task ids are.
+      subtasks: [...prev.subtasks, {
+        id: String(Date.now()) + Math.random().toString(36).slice(2),
+        name: '',
+        description: '',
+        done: false,
+      }],
+    }))
+  }
+
+  const updateSubtask = (id, patch) => {
+    setFormData(prev => ({
+      ...prev,
+      subtasks: prev.subtasks.map(s => (s.id === id ? { ...s, ...patch } : s)),
+    }))
+  }
+
+  const removeSubtask = (id) => {
+    setFormData(prev => ({ ...prev, subtasks: prev.subtasks.filter(s => s.id !== id) }))
   }
 
   const toggleGuide = (id) => {
@@ -259,6 +295,82 @@ function TaskModal({ task, onSave, onClose, requestMode, isLead, isTeam, backToP
               rows={3}
             />
           </div>
+
+          {/* Not on a request: a lead approves the task first, and steps can be
+              added once it is on the board. */}
+          {!requestMode && (
+            <div role="group" aria-labelledby="task-subtasks">
+              <p id="task-subtasks" className="block text-sm font-medium text-gray-700 mb-1">
+                Sub-tasks <span className="text-xs font-normal text-gray-600">(optional)</span>
+              </p>
+              {formData.subtasks.length > 0 && (
+                <div className="space-y-2 mb-2">
+                  {formData.subtasks.map((s, i) => (
+                    <div key={s.id} className="flex items-start gap-2 p-2 rounded-lg border border-gray-200">
+                      <input
+                        type="checkbox"
+                        checked={!!s.done}
+                        onChange={(e) => updateSubtask(s.id, { done: e.target.checked })}
+                        aria-label={`Sub-task ${i + 1} done`}
+                        className="mt-2.5 accent-brand-blue-dark"
+                      />
+                      <div className="flex-1 min-w-0 space-y-1">
+                        {/* Enter does nothing here: it would submit the task form. */}
+                        <input
+                          type="text"
+                          value={s.name}
+                          onChange={(e) => updateSubtask(s.id, { name: e.target.value })}
+                          onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }}
+                          maxLength={120}
+                          placeholder="Name"
+                          aria-label={`Sub-task ${i + 1} name`}
+                          className={`w-full px-2 py-1.5 border rounded-lg text-sm focus:ring-2 focus:ring-brand-blue-ink focus:border-transparent ${
+                            s.done ? 'line-through text-gray-500' : ''
+                          }`}
+                        />
+                        <textarea
+                          value={s.description || ''}
+                          onChange={(e) => updateSubtask(s.id, { description: e.target.value })}
+                          maxLength={1000}
+                          rows={2}
+                          placeholder="Description (optional)"
+                          aria-label={`Sub-task ${i + 1} description`}
+                          className="w-full px-2 py-1.5 border rounded-lg text-sm focus:ring-2 focus:ring-brand-blue-ink focus:border-transparent"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeSubtask(s.id)}
+                        aria-label={`Remove sub-task ${i + 1}`}
+                        title="Remove"
+                        className="mt-1.5 p-1 text-gray-500 hover:text-red-600 hover:bg-gray-100 rounded"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={addSubtask}
+                disabled={formData.subtasks.length >= MAX_SUBTASKS}
+                className={`px-3 py-1 rounded-full text-sm transition-colors ${
+                  formData.subtasks.length >= MAX_SUBTASKS
+                    ? 'bg-gray-100 text-gray-500 cursor-not-allowed'
+                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                }`}
+              >
+                + Add sub-task
+              </button>
+              {formData.subtasks.length >= MAX_SUBTASKS && (
+                <p className="text-xs text-gray-600 mt-1">That's the most a task can have ({MAX_SUBTASKS}).</p>
+              )}
+              {formData.subtasks.length > 0 && (
+                <p className="text-xs text-gray-600 mt-1">Sub-tasks without a name aren't saved.</p>
+              )}
+            </div>
+          )}
 
           <div>
             {/* Picking sides is how a task goes to more than one part of the

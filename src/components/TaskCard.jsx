@@ -127,6 +127,12 @@ function TaskCard({ task, isDragging, onEdit, onDelete, canEdit, onOpen, onClaim
               {task.dueDate}
             </span>
           )}
+          {/* Just the count; the steps themselves are in the task's details. */}
+          {task.subtasks?.length > 0 && (
+            <span className="text-gray-600" title="Sub-tasks done">
+              {task.subtasks.filter(s => s.done).length}/{task.subtasks.length} sub-tasks
+            </span>
+          )}
         </div>
       </div>
 

@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.23",
+    date: '2026-12-23',
+    items: [
+      "✅ Tasks can now have sub-tasks: in Edit Task, press Add sub-task to give it a name and a description, and tick it when it's done. Open the task to see the list. The card shows how many are done.",
+    ],
+  },
+  {
     version: "1.9.22",
     date: '2026-12-22',
     items: [
