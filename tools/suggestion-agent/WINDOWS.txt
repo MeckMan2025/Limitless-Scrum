@@ -1,0 +1,177 @@
+Limitless Scrum suggestion agent on Windows 11
+==============================================
+
+Read README.txt first: this file only covers what is different on Windows.
+
+SHORT VERSION
+On Windows the agent can write plans (step 1), take Go live presses (step 5) and send alerts,
+but it will not build anything (steps 3 and 4). There is no build sandbox on Windows yet, and the
+agent is fail-closed: an approved plan goes to "Needs attention" with "There is no build sandbox
+on this computer ... refusing to run the build unsandboxed. Nothing was built or pushed." and the
+usual "Build failed" alert, exactly as on a Mac without sandbox-exec. Nothing from an approved
+plan's code runs, and Claude is not even started for the build.
+So a cutover today would stop every approved suggestion from shipping. Either the agent stays on
+the Mac, or a real sandbox for Windows (see THE BUILD SANDBOX below; a container is the realistic
+one) is built and tested before cutover.
+
+WHAT CHANGED IN agent.py (the Mac behaves exactly as before)
+- Secrets: Windows Credential Manager instead of the Keychain. Generic credentials named
+    limitless-scrum-suggestion-agent/agent-key
+    limitless-scrum-suggestion-agent/github-token-limitless-scrum   (optional)
+    limitless-scrum-suggestion-agent/github-token-team-website      (optional)
+  read with CredReadW through ctypes (no extra Python package). The secret is UTF-16 text, which
+  is what install.ps1 -SetSecrets, cmdkey and the Credential Manager window all store.
+- One run at a time: msvcrt.locking on Windows, fcntl.flock on the Mac.
+- Default folder: %LOCALAPPDATA%\Limitless-Suggestion-Agent (LIMITLESS_AGENT_APP still overrides).
+- Log: Task Scheduler keeps no output, so config.json's "log" (written by install.ps1) is where
+  the agent writes: %LOCALAPPDATA%\Limitless-Suggestion-Agent\agent.log.
+- Claude: on Windows it must be the native claude.exe. An npm claude.cmd shim runs through
+  cmd.exe, whose quoting untrusted suggestion text could break out of, so the agent refuses it.
+  The prompt goes on stdin (a Windows command line is capped at 32767 characters).
+- Child processes get no console window (the task runs pythonw.exe).
+- The agent refuses to run on Windows without python -X utf8 (the task passes it), so files,
+  prompts, git and Claude output are all UTF-8, not the Windows code page.
+- compose.yaml in team-website-9082 keeps its own line endings when the version is bumped.
+- The git credential helper for the GitHub tokens is unchanged: Git for Windows runs "!" helpers
+  through its bundled sh, which reads the token from the environment as on the Mac. A test
+  (GitTokenHelper) runs the real git with it and passes on the Mac; run it on Windows too.
+
+PREREQUISITES (on the Windows laptop)
+- Git for Windows (keep its default line-ending setting; the agent works with either).
+- Python 3.13 from python.org, "py launcher" ticked. Not the Microsoft Store one.
+- GitHub CLI (gh), then `gh auth login` (needed for the first clone and as the fallback when the
+  tokens are not stored).
+- Claude Code with the native Windows installer (claude.exe), logged in with the claude.ai
+  account: `claude` once, then `claude auth status` shows "loggedIn": true. No ANTHROPIC_API_KEY.
+- Node.js LTS with npm. Not used while builds are refused, but install.ps1 checks for it and a
+  sandboxed build (when there is one) needs it.
+- Windows PowerShell 5.1 (built in) or PowerShell 7.
+
+INSTALL
+From a clone of the repository (any working copy; the agent makes its own under
+%USERPROFILE%\Limitless-agent):
+  1. Store the secrets (each prompt hides what you paste; an empty answer skips it):
+       powershell -ExecutionPolicy Bypass -File tools\suggestion-agent\install.ps1 -SetSecrets
+     The agent key: make a new one on the robotics server (README.txt, step 1). Making a new key
+     turns the Mac's key off, so do this at cutover, not before (see CUTOVER).
+     The two GitHub tokens: as in README.txt, GITHUB TOKENS. They are optional.
+     Without the script, cmdkey also works (it asks for the secret):
+       cmdkey /generic:limitless-scrum-suggestion-agent/agent-key /user:agent-key /pass
+     Remove one: install.ps1 -RemoveSecret <account>  (or Credential Manager > Windows Credentials).
+  2. Install (task registered but DISABLED):
+       powershell -ExecutionPolicy Bypass -File tools\suggestion-agent\install.ps1 [-AlertEmail a@b.org]
+  3. Only at cutover: the same with -Enable (and -RunNow to start one run straight away).
+Run install.ps1 again after pulling changes to this folder; pass -Enable again to keep the task
+on (without it the script leaves the task disabled).
+
+The task ("Limitless Suggestion Agent") runs pythonw.exe -I -X utf8 agent.py every 10 minutes,
+only while you are signed in (Interactive logon: it needs your Credential Manager, and Windows
+cannot open that for a task without storing your password). If one run is still going, the next
+is skipped. A plan for one suggestion now:
+  py -3.13 -I -X utf8 "%LOCALAPPDATA%\Limitless-Suggestion-Agent\agent.py" --plan <suggestion id>
+Turn off:  Disable-ScheduledTask -TaskName "Limitless Suggestion Agent"
+Remove:    Unregister-ScheduledTask -TaskName "Limitless Suggestion Agent"
+
+SECURITY NOTES
+- Credential Manager secrets, like Keychain items made with `security`, can be read by any
+  program running as you. That is why build code must never run as you unsandboxed, and why
+  Windows builds are refused.
+- The plan step is the same as on the Mac: Claude can only Read, Grep and Glob, no commands.
+  It still runs with your account's rights, as it does on the Mac.
+
+THE BUILD SANDBOX (to decide before cutover)
+What it has to do, matching the Mac (README.txt, step 3): npm ci, the What's New check,
+npm run build, npm run test:server and node --check run code from the approved plan's tree. That
+code must not be able to read the secrets (Credential Manager, ~/.ssh, the gh and git logins,
+Claude's login, the ETS .env.local), must write only in the checkout and its own temporary
+folder, and needs the network for npm ci. If the sandbox is missing, nothing is built.
+
+1. Docker or Podman container (the recommended route if the agent moves)
+   The build child runs as `docker run --rm` with only the checkout mounted, as a non-root user,
+   with --cap-drop ALL, --security-opt no-new-privileges, a read-only root file system plus a
+   tmpfs for HOME and TMPDIR, no environment beyond the allowlist, and the default network
+   (npm ci). Nothing of yours is in the container: no Credential Manager (it is a Linux VM
+   under WSL2 or Hyper-V), no profile folder, no gh or Claude login.
+   + Stronger than the Mac sandbox: the Mac one hides a list of secret places, the container
+     sees nothing but the checkout. It also builds on Linux like the production image.
+   + Testable: the same tests as MacSandboxForReal (cannot read the profile, cannot write
+     outside the checkout, node runs) can run against it, and it would work on the Mac too.
+   - Docker Desktop (free for personal use, education and small organisations; check that this
+     use fits its terms) or Podman Desktop must be installed and running whenever the agent runs,
+     WSL2 or Hyper-V on. If it is not running, builds must be refused (fail-closed), not run.
+   - Bind mounts from Windows into the VM are slow for node_modules; the build is minutes slower.
+   - The agent itself, talking to Docker, is as powerful as you; the container is not.
+   - The image (node version) has to be pinned and kept in step with the Dockerfile.
+   Effort: moderate (a sandboxed() that wraps each command in docker run, a startup check, the
+   real-sandbox tests). It was not implemented here because it cannot be tested on this Mac
+   without Docker and would ship untested security code.
+
+2. WSL2 with bubblewrap
+   The build runs in a dedicated WSL2 distribution, inside bwrap with only the checkout bound.
+   - WSL2 is not a boundary on its own: by default it mounts every Windows drive at /mnt/c with
+     your full rights, and "interop" lets Linux run cmd.exe or powershell.exe as you, which can
+     read Credential Manager. Both have to be turned off in that distribution's /etc/wsl.conf
+     ([automount] enabled=false, [interop] enabled=false), and then the checkout has to be
+     copied in and out (or live in the Linux file system), because Windows paths are gone.
+   - Anyone who can run wsl.exe can turn those settings back on; the build user must not be root
+     in that distribution.
+   - WSL2 networking can reach services listening on the Windows side.
+   + bubblewrap inside gives namespaces like the container option.
+   Effort: high, with several settings that silently weaken it if they drift. Docker Desktop
+   uses WSL2 underneath anyway and does this plumbing for you, so option 1 is the better path.
+
+3. A separate low-privilege local Windows account
+   The build runs as a standard local user (for example "limitless-build") that owns nothing
+   but the checkout.
+   + A real OS boundary for your profile: other users cannot read C:\Users\<you> or your
+     Credential Manager (it is encrypted to your account).
+   - Not a whitelist: it can still read everything readable by "Users" or "Everyone" (Program
+     Files, ProgramData, other drives, any folder you shared), unlike the container.
+   - Starting a process as another user from your task needs that account's password
+     (CreateProcessWithLogonW or a second scheduled task), stored somewhere this agent can read.
+   - Git refuses a checkout owned by another user ("dubious ownership") unless safe.directory is
+     set; Node and npm must be installed for all users; npm's cache lives in that user's profile.
+   - Network is open, as needed, and also to anything on the LAN.
+   Effort: moderate to high, and weaker isolation than option 1.
+
+Not realistic here: Windows Sandbox (a throwaway VM, needs Windows Pro or Enterprise, slow to
+start, awkward to script and get results out of) and AppContainers (strong, but Node and npm do
+not run well in one without a lot of work).
+
+Bottom line: the facts favour keeping the Limitless agent on the Mac, or building the container
+sandbox (option 1) and testing it on the Windows laptop before cutover. Plans alone on Windows,
+with every build refused, is not a useful cutover.
+
+CUTOVER (when there is a sandbox, or if plans-only is wanted anyway)
+Two agents must never run at once: both would pick up the same approved plans and race to build,
+tag and release them.
+  1. On the Mac, turn the job off and check nothing is running:
+       launchctl bootout gui/$(id -u)/org.meckman.limitless-suggestion-agent
+       pgrep -f Limitless-Suggestion-Agent/agent.py     (no output)
+  2. Make a new agent key on the robotics server (this turns the Mac's key off for good, so the
+     Mac cannot act even if its job comes back) and store it on Windows with -SetSecrets.
+  3. Copy state.json from ~/Library/Application Support/Limitless-Suggestion-Agent/ on the Mac
+     to %LOCALAPPDATA%\Limitless-Suggestion-Agent\ on Windows. It holds which approvals the agent
+     has already seen and any release already tagged; without it the first Windows run leaves
+     every earlier approval alone (that is safe, but they then need "Ask Claude for a plan").
+  4. install.ps1 -Enable -RunNow, then watch agent.log for one clean run.
+Going back: Disable-ScheduledTask on Windows first, then a new key on the Mac and install.sh.
+
+WHAT COULD NOT BE TESTED (all of this was written on a Mac)
+- None of it has run on Windows. The Windows-only paths were tested on the Mac behind fakes:
+  CredReadW with a fake advapi32 (real ctypes structures), msvcrt.locking with a fake msvcrt,
+  the default folder, the claude.exe check and stdin prompt, the build refusal.
+- The CREDENTIALW layout and the real CredReadW call; the C# CredWriteW helper in install.ps1
+  (it compiles under PowerShell 7 on the Mac; it was never called).
+- msvcrt.locking against a second real run.
+- install.ps1 was only parsed (PowerShell 7 on the Mac), never run: the prerequisite checks, the
+  Python lookup, config.json, Task Scheduler registration, Interactive logon, pythonw.
+- `claude -p` reading its prompt from stdin on Windows (it is documented to; the Mac still passes
+  it as an argument).
+- The git credential helper through Git for Windows' sh (the same test passes on the Mac).
+- Line endings: plans and Claude's edits with Git for Windows' default core.autocrlf=true.
+On Windows, run the tests first (Git for Windows' bash or PowerShell):
+  cd tools\suggestion-agent
+  py -3.13 -X utf8 -m unittest -v test_agent
+The macOS sandbox tests skip there; everything else, including the real git helper test, the
+msvcrt lock test and the install.ps1 parse, should pass.

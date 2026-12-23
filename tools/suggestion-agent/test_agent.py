@@ -2,8 +2,10 @@
 
   cd tools/suggestion-agent && python3 -m unittest -v test_agent
 """
+import ctypes
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +18,10 @@ with open(os.path.join(_APP, "config.json"), "w") as f:
 os.environ["LIMITLESS_AGENT_APP"] = _APP
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import agent  # noqa: E402
+
+ON_LINUX = agent.LINUX
+# The tests below simulate a Mac or Windows by patching MAC / WINDOWS; the Linux ones set LINUX themselves.
+agent.LINUX = False
 
 
 def sh(cwd, *cmd):
@@ -113,6 +119,7 @@ class SandboxEnv(unittest.TestCase):
             self.assertEqual(os.listdir(env["GH_CONFIG_DIR"]), [])
             self.assertEqual(env["CI"], "1")
 
+    @unittest.skipUnless(agent.MAC, "builds only run inside macOS's sandbox")
     def test_child_sees_no_secrets(self):
         with mock.patch.dict(os.environ, {"GH_TOKEN": "fake", "FAKE_SECRET": "x"}):
             out = agent.sandboxed([([sys.executable, "-c", "import os, json; print(json.dumps(sorted(os.environ)))"],
@@ -262,8 +269,14 @@ def keychain(tokens):
 
 
 class Tokens(unittest.TestCase):
+    """The Keychain path (the Mac's), on any OS: `security` is faked."""
     CODE_TOKEN, SITE_TOKEN = "code-token-for-test", "site-token-for-test"
     BOTH = {"github-token-limitless-scrum": CODE_TOKEN, "github-token-team-website": SITE_TOKEN}
+
+    def setUp(self):
+        patcher = mock.patch.object(agent, "WINDOWS", False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_each_repo_gets_its_own_token(self):
         with mock.patch.object(agent.subprocess, "run", side_effect=keychain(self.BOTH)):
@@ -341,6 +354,190 @@ class Escaping(unittest.TestCase):
         self.assertNotIn('evil="1', p)
 
 
+# ---------------------------------------------------------------- platforms (Mac and Windows)
+class DefaultApp(unittest.TestCase):
+    def test_mac(self):
+        self.assertEqual(agent.default_app({}, "/Users/x", windows=False, linux=False),
+                         os.path.join("/Users/x", "Library/Application Support/Limitless-Suggestion-Agent"))
+
+    def test_windows(self):
+        self.assertEqual(agent.default_app({"LOCALAPPDATA": r"C:\Users\x\AppData\Local"}, r"C:\Users\x", windows=True),
+                         os.path.join(r"C:\Users\x\AppData\Local", "Limitless-Suggestion-Agent"))
+        self.assertEqual(agent.default_app({}, "/h", windows=True),
+                         os.path.join("/h", "AppData", "Local", "Limitless-Suggestion-Agent"))
+
+
+class Lock(unittest.TestCase):
+    @unittest.skipIf(agent.WINDOWS, "fcntl")
+    def test_flock_one_run_at_a_time(self):
+        path = os.path.join(_APP, ".lock-test")
+        with open(path, "w") as a, open(path, "w") as b:
+            self.assertTrue(agent.take_lock(a))
+            self.assertFalse(agent.take_lock(b))
+
+    @unittest.skipUnless(agent.WINDOWS, "msvcrt")
+    def test_msvcrt_one_run_at_a_time(self):
+        path = os.path.join(_APP, ".lock-test")
+        with open(path, "w") as a, open(path, "w") as b:
+            self.assertTrue(agent.take_lock(a))
+            self.assertFalse(agent.take_lock(b))
+
+    def test_windows_path_with_a_fake_msvcrt(self):
+        held = set()
+
+        def locking(fd, mode, n):
+            self.assertEqual((mode, n), (fake.LK_NBLCK, 1))
+            if "lock" in held:
+                raise PermissionError(13, "Permission denied")
+            held.add("lock")
+        fake = mock.Mock(LK_NBLCK=2, locking=locking)
+        with mock.patch.object(agent, "WINDOWS", True), mock.patch.object(agent, "msvcrt", fake), \
+                tempfile.TemporaryFile("w") as a, tempfile.TemporaryFile("w") as b:
+            self.assertTrue(agent.take_lock(a))
+            self.assertFalse(agent.take_lock(b))
+
+
+class FakeAdvapi:
+    """advapi32's CredReadW and CredFree, holding one generic credential (or none)."""
+
+    def __init__(self, store, error=1168):
+        self.store, self.error, self.freed, self.keep = store, error, 0, []
+
+    def CredReadW(self, target, ctype, flags, out):
+        if ctype != agent.CRED_TYPE_GENERIC or target not in self.store:
+            return 0
+        blob = self.store[target]
+        cred = type(out)._type_._type_()
+        buf = ctypes.create_string_buffer(blob, len(blob) or 1)
+        cred.CredentialBlob, cred.CredentialBlobSize = ctypes.addressof(buf), len(blob)
+        self.keep += [cred, buf]
+        out[0] = ctypes.pointer(cred)
+        return 1
+
+    def CredFree(self, p):
+        self.freed += 1
+
+
+class WindowsCredentials(unittest.TestCase):
+    T = "limitless-scrum-suggestion-agent/agent-key"
+
+    def read(self, store, error=1168):
+        fake = FakeAdvapi(store, error)
+        return agent.win_cred_read(self.T, advapi=fake, last_error=lambda: fake.error), fake
+
+    def test_reads_utf16_secret(self):
+        value, fake = self.read({self.T: "key-for-test\0".encode("utf-16-le")})
+        self.assertEqual(value, "key-for-test")
+        self.assertEqual(fake.freed, 1)
+
+    def test_missing_is_none(self):
+        self.assertEqual(self.read({})[0], None)
+        self.assertEqual(self.read({self.T: b""})[0], None)
+
+    def test_other_error_raises(self):
+        with self.assertRaisesRegex(RuntimeError, "error 5"):
+            self.read({}, error=5)
+
+    def test_bad_blob_never_echoed(self):
+        with self.assertRaises(RuntimeError) as e:
+            self.read({self.T: b"sec"})
+        self.assertNotIn("sec", str(e.exception).replace("secrets", ""))
+
+    def test_targets(self):
+        self.assertEqual(agent.cred_target("agent-key"), self.T)
+
+    def test_agent_key_and_tokens_on_windows(self):
+        store = {self.T: "K", "limitless-scrum-suggestion-agent/github-token-limitless-scrum": "C",
+                 "limitless-scrum-suggestion-agent/github-token-team-website": "S"}
+        with mock.patch.object(agent, "WINDOWS", True), \
+                mock.patch.object(agent, "win_cred_read", side_effect=store.get), \
+                mock.patch.object(agent.subprocess, "run") as sp:
+            self.assertEqual(agent.agent_key(), "K")
+            self.assertEqual(agent.github_token(agent.CODE), "C")
+            self.assertEqual(agent.github_env(agent.SITE)["GH_TOKEN"], "S")
+            sp.assert_not_called()    # no `security` on Windows
+
+    def test_windows_missing_or_broken(self):
+        with mock.patch.object(agent, "WINDOWS", True), mock.patch.object(agent, "win_cred_read", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "not in Windows Credential Manager"):
+                agent.agent_key()
+            self.assertIsNone(agent.github_token(agent.CODE))
+        with mock.patch.object(agent, "WINDOWS", True), \
+                mock.patch.object(agent, "win_cred_read", side_effect=RuntimeError("error 5")):
+            self.assertIsNone(agent.github_token(agent.SITE), "falls back to the gh login, as on the Mac")
+
+
+class NoSandboxNoBuild(unittest.TestCase):
+    """Off macOS there is no build sandbox, so nothing from the edited tree may run."""
+
+    def test_sandboxed_refuses(self):
+        ran = []
+        with mock.patch.object(agent, "MAC", False), mock.patch.object(agent.sys, "platform", "win32"), \
+                mock.patch.object(agent, "run", side_effect=lambda *a, **kw: ran.append(a)):
+            with self.assertRaisesRegex(RuntimeError, "refusing to run the build unsandboxed") as e:
+                agent.sandboxed([(["npm", "ci"], "")], "/repo")
+        self.assertIn("WINDOWS.txt", str(e.exception))
+        self.assertEqual(ran, [])
+
+    def test_implement_stops_before_claude(self):
+        calls = []
+        with mock.patch.object(agent, "MAC", False), mock.patch.object(agent, "sync_clone"), \
+                mock.patch.object(agent, "git", return_value="abc\n"), \
+                mock.patch.object(agent, "read_bytes", return_value=b""), \
+                mock.patch.object(agent, "remote_tags", return_value=["v1.0.0"]), \
+                mock.patch.object(agent, "run", side_effect=lambda cmd, **kw: calls.append(cmd) or ""):
+            with self.assertRaisesRegex(RuntimeError, "refusing to run the build unsandboxed"):
+                agent.implement("s1", {"title": "t"}, "someone")
+        self.assertEqual(calls, [], "no Claude, npm or node ran")
+
+
+class ClaudeCommand(unittest.TestCase):
+    def test_mac_unchanged(self):
+        with mock.patch.object(agent, "WINDOWS", False):
+            cmd, env, inp = agent.claude("the prompt", ["Read"], ["Bash"])
+        self.assertEqual(cmd[:3], ["claude", "-p", "the prompt"])
+        self.assertIsNone(inp)
+        self.assertNotIn("ANTHROPIC_API_KEY", env)
+
+    def test_windows_prompt_on_stdin_and_exe_only(self):
+        with mock.patch.object(agent, "WINDOWS", True), \
+                mock.patch.object(agent.shutil, "which", return_value=r"C:\Users\x\.local\bin\claude.exe"):
+            cmd, env, inp = agent.claude("the prompt", ["Read"], ["Bash"])
+        self.assertEqual(cmd[:2], [r"C:\Users\x\.local\bin\claude.exe", "-p"])
+        self.assertNotIn("the prompt", cmd)
+        self.assertEqual(inp, "the prompt")
+        for found in [r"C:\Users\x\AppData\Roaming\npm\claude.cmd", None]:
+            with mock.patch.object(agent, "WINDOWS", True), mock.patch.object(agent.shutil, "which", return_value=found):
+                with self.assertRaisesRegex(RuntimeError, "native claude.exe"):
+                    agent.claude("p", [], [])
+
+
+class GitTokenHelper(unittest.TestCase):
+    """The real git runs the credential helper (through Git for Windows' sh on Windows) and it
+    answers with the token from the environment. No network: `git credential fill` only asks."""
+
+    def test_helper_answers_from_env(self):
+        with mock.patch.object(agent, "github_token", return_value="fake-token-for-helper-test"), \
+                mock.patch.dict(os.environ, {"GIT_TERMINAL_PROMPT": "0"}):
+            out = agent.git_remote(["credential", "fill"], _APP, agent.CODE,
+                                   inp="protocol=https\nhost=github.com\npath=MeckMan2025/Limitless-Scrum.git\n\n")
+        self.assertIn("username=x-access-token", out.splitlines())
+        self.assertIn("password=fake-token-for-helper-test", out.splitlines())
+
+
+@unittest.skipUnless(shutil.which("pwsh") or shutil.which("powershell"), "PowerShell not installed")
+class InstallPs1(unittest.TestCase):
+    def test_parses(self):
+        ps = shutil.which("pwsh") or shutil.which("powershell")
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "install.ps1")
+        quoted = "'" + path.replace("'", "''") + "'"
+        script = (f"$e = $null; [System.Management.Automation.Language.Parser]::ParseFile({quoted}, [ref]$null, "
+                  "[ref]$e) | Out-Null; $e | ForEach-Object { $_.ToString() }; exit $e.Count")
+        p = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-Command", script],
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+
 class Releases(unittest.TestCase):
     """Since 1.9.0: plans built on branches of their own, put together into one release."""
 
@@ -375,6 +572,119 @@ class Releases(unittest.TestCase):
             with mock.patch.object(agent, "CLONE", d), self.assertRaises(RuntimeError):
                 agent.add_release_entry("1.9.1", ["x"])
 
+    def test_a_plan_in_a_release_is_built_on_its_branch_not_previewed(self):
+        """Through the real claude() command, so the platform port's signature is covered too."""
+        moves, remote, ran = [], [], []
+        def run(cmd, **kw):
+            ran.append(kw)
+            return json.dumps({"result": "done"})
+        with mock.patch.object(agent, "sync_clone"), mock.patch.object(agent, "git", return_value="abc\n"), \
+                mock.patch.object(agent, "read_bytes", return_value=b""), \
+                mock.patch.object(agent, "PROMPTS", os.path.join(os.path.dirname(os.path.abspath(agent.__file__)), "prompts")), \
+                mock.patch.object(agent, "run", side_effect=run), \
+                mock.patch.object(agent, "refuse_protected", return_value=["src/x.js"]), \
+                mock.patch.object(agent, "check"), mock.patch.object(agent, "alert"), mock.patch.object(agent, "log"), \
+                mock.patch.object(agent, "git_remote", side_effect=lambda args, *a, **kw: remote.append(args)), \
+                mock.patch.object(agent, "release") as rel, mock.patch.object(agent, "bump_site") as bump, \
+                mock.patch.object(agent, "move", side_effect=lambda sid, status, **kw: moves.append((status, kw))):
+            agent.build({}, {"id": "s1", "release": "1.9.5", "approved_plan": {"title": "T"}})
+        self.assertEqual([m[0] for m in moves], ["building", "built"], moves)
+        self.assertEqual(moves[-1][1]["branch"], "suggestion/s1")
+        self.assertEqual(remote[-1][-1], "HEAD:refs/heads/suggestion/s1")
+        self.assertIn("inp", ran[0])
+        rel.assert_not_called()
+        bump.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LinuxSecrets(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        for p in (mock.patch.object(agent, "LINUX", True), mock.patch.object(agent, "WINDOWS", False),
+                  mock.patch.object(agent, "LINUX_SECRETS", self.dir)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def put(self, name, value, mode=0o600):
+        path = os.path.join(self.dir, name)
+        with open(path, "w") as f:
+            f.write(value + "\n")
+        os.chmod(path, mode)
+
+    def test_default_app(self):
+        self.assertEqual(agent.default_app({}, "/home/x", windows=False, linux=True),
+                         "/home/x/.local/share/Limitless-Suggestion-Agent")
+
+    def test_key_and_tokens_from_files(self):
+        self.put("agent-key", "k1")
+        self.put("github-token-limitless-scrum", "t1")
+        self.assertEqual(agent.agent_key(), "k1")
+        self.assertEqual(agent.github_token(agent.CODE), "t1")
+        self.assertIsNone(agent.github_token(agent.SITE))     # no file: the normal gh login
+
+    def test_missing_key(self):
+        with self.assertRaises(RuntimeError) as e:
+            agent.agent_key()
+        self.assertIn("--set-secrets", str(e.exception))
+
+    def test_readable_by_others_refused(self):
+        self.put("agent-key", "k1", 0o644)
+        with self.assertRaises(RuntimeError):
+            agent.agent_key()
+
+
+class LinuxSandbox(unittest.TestCase):
+    def test_command_wrapping(self):
+        argv = agent.bwrap_cmd(["npm", "ci"], "/home/a/co", "/tmp/t", {"HOME": "/tmp/t/home"},
+                               resolv="/run/resolvconf/resolv.conf")
+        self.assertEqual(argv[0], agent.BWRAP)
+        self.assertEqual(argv[-3:], ["--", "npm", "ci"])
+        for d in agent.BWRAP_HIDE:
+            self.assertIn(["--tmpfs", d], [argv[i:i + 2] for i in range(len(argv))])
+        joined = " ".join(argv)
+        self.assertIn("--ro-bind /run/resolvconf/resolv.conf /run/resolvconf/resolv.conf", joined)
+        self.assertIn("--clearenv", argv)
+        self.assertIn("--setenv HOME /tmp/t/home", joined)
+        self.assertLess(argv.index("--clearenv"), argv.index("--setenv"))
+        # the writable binds come after the folders they sit in are hidden
+        self.assertGreater(argv.index("--bind"), argv.index("/run"))
+
+    def test_sandboxed_uses_bwrap_and_a_clean_environment(self):
+        seen = []
+        with mock.patch.object(agent, "LINUX", True), mock.patch.object(agent, "MAC", False), \
+                mock.patch.object(agent, "require_sandbox"), \
+                mock.patch.object(agent, "run", side_effect=lambda cmd, **kw: seen.append((cmd, kw)) or ""), \
+                mock.patch.dict(os.environ, {"GH_TOKEN": "secret"}):
+            agent.sandboxed([(["npm", "ci"], "")], "/home/a/co")
+        cmd, kw = seen[0]
+        self.assertEqual(cmd[0], agent.BWRAP)
+        self.assertNotIn("secret", " ".join(cmd))
+        self.assertEqual(set(kw["env"]), {"PATH"})
+
+
+@unittest.skipUnless(ON_LINUX and os.access(agent.BWRAP, os.X_OK), "needs Linux and bubblewrap")
+class LinuxSandboxForReal(unittest.TestCase):
+    def test_hides_secrets_and_blocks_writes(self):
+        home = os.path.expanduser("~")
+        with tempfile.TemporaryDirectory(dir=home, prefix=".sbx-test-") as co, \
+                tempfile.TemporaryDirectory(prefix="limitless-agent-") as tmp:
+            secret = os.path.join(home, ".sbx-test-secret")
+            with open(secret, "w") as f:
+                f.write("x")
+            self.addCleanup(os.unlink, secret)
+            env = agent.sandbox_env(tmp)
+            env["PATH"] = "/usr/bin:/bin"
+            script = ("test ! -e " + secret + " && echo hidden; "
+                      "test ! -e /run/docker.sock && echo nodocker; "
+                      "touch /etc/sbx 2>/dev/null || echo ro; "
+                      "touch " + os.path.join(co, "ok") + " && echo wrote; "
+                      "sudo -n true 2>/dev/null || echo nosudo; "
+                      "env | grep -c . ")
+            out = subprocess.run(agent.bwrap_cmd(["bash", "-c", script], co, tmp, env), capture_output=True,
+                                 text=True, env={"PATH": "/usr/bin:/bin"}).stdout.split()
+            self.assertEqual(out[:5], ["hidden", "nodocker", "ro", "wrote", "nosudo"])
+            self.assertTrue(os.path.exists(os.path.join(co, "ok")))
