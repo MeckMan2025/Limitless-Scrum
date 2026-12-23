@@ -1,4 +1,4 @@
-// The team's side of Settings › App checks (AppVisits.jsx), worked out from the
+// The team's side of Analytics › App checks (AppVisits.jsx), worked out from the
 // server's report (server/appVisits.js visitReport), without the app around it
 // so it can be tested on its own.
 

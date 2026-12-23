@@ -43,8 +43,10 @@ export const FEATURES = [
   { key: 'onlineNow', label: 'Online now', desc: 'Who else has the app open, at the bottom of the sidebar.' },
   { key: 'intro', label: 'Intro screen', desc: 'The "Tap to enter" screen when the app opens.' },
   // homeOnly: our own team's. Nobody is counted on a visiting team
-  // (server/appVisits.js), so Settings doesn't offer them the switch.
-  { key: 'appVisits', label: 'App check counts', desc: 'Counts how many times a day each person opens the app. Only Admins see the numbers, unless the App check leaderboard is on.', homeOnly: true },
+  // (server/appVisits.js, server/appSessions.js), so Settings doesn't offer
+  // them the switch. On from the start; the server too counts it on unless it
+  // is saved as off.
+  { key: 'appVisits', label: 'App check counts', desc: "Keeps app usage data for 30 days for Admins' Analytics page. Only Admins see it, unless the App check leaderboard is on.", homeOnly: true, tabs: ['analytics'], on: true },
   // Off from the start: it shows the team numbers only Admins saw before, so a
   // lead chooses it.
   { key: 'checkLeaderboard', label: 'App check leaderboard', desc: 'Shows the team who checked the app most in the last 7 days, with names and counts, on the home page. Needs Home dashboard and App check counts on.', homeOnly: true },
@@ -54,7 +56,7 @@ export const FEATURES = [
 // and the account itself.
 const ALWAYS_TABS = ['settings', 'profile', 'user-management']
 
-// Off unless a feature says otherwise: the boards, What's New, Announcements, Polls, Messages and Office start on.
+// Off unless a feature says otherwise: the boards, What's New, Announcements, Polls, Messages, Office and App check counts start on.
 const DEFAULTS = Object.fromEntries(FEATURES.map(f => [f.key, !!(f.locked || f.on)]))
 const TAB_TO_FEATURE = Object.fromEntries(FEATURES.flatMap(f => (f.tabs || []).map(t => [t, f.key])))
 

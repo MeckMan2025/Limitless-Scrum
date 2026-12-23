@@ -3,7 +3,9 @@ import { taskLabel, activeProjects, boardProjects, inProject } from './lib/taskP
 import { completionFields, daysLate, latenessLabel, prettyDone } from './lib/taskDone'
 import { signoffSummary } from './lib/taskSignoff'
 import { onlyMyTeam, scopeQuery, stampStored, storedTeamScope, teamScope } from './lib/teamScope'
-import { lazyHeadersWith, lazyRestHeaders, restHeaders } from './lib/restHeaders'
+import { lazyHeadersWith, lazyRestHeaders, restHeaders, jsonHeaders } from './lib/restHeaders'
+import { screenOf } from './lib/analyticsScreens'
+import { deviceKind } from './lib/deviceKind'
 import { isTeamAssignee, teamLabel, boardsForSides, boardForSide, sideKeyForBoard, assigneeLabel, SIDES, sidesForTags, EVERYONE, UP_FOR_GRABS } from './lib/taskTeams'
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd'
 import { Plus, ChevronRight, CheckCircle, User, Calendar, Trash2, ArrowLeft, BookOpen } from 'lucide-react'
@@ -46,6 +48,7 @@ import DailyPulsePopup from './components/DailyPulsePopup'
 import TeamPulseDashboard from './components/TeamPulseDashboard'
 import { useAppSettings } from './hooks/useAppSettings'
 import SettingsView from './components/SettingsView'
+import AnalyticsView from './components/AnalyticsView'
 import TestingDashboard from './components/TestingDashboard'
 import MeetingRecapPopup from './components/MeetingRecapPopup'
 import { MeetingStatsView } from './components/MeetingRecorder'
@@ -385,7 +388,7 @@ function App() {
   const sessionTeam = teamNumber && String(teamNumber) !== HOME_TEAM_NUMBER ? String(teamNumber) : null
   // Derive team status directly from user email OR function_tags — never depends on async context timing
   const effectiveIsTeam = isTeam || !!(user?.email && /^team\d+@teams\.radical$/.test(user.email.toLowerCase())) || (functionTags && functionTags.includes('Team'))
-  const { canEditContent, canRequestContent, canReviewRequests, canDragAnyTask, canDragOwnTask, canManageUsers, tier, isGuest, hasLeadTag, isCofounder, canViewSpecialControls, canViewOutreachTabs, canViewFinanceTabs, canViewCommsTabs, canViewHardwareTabs, canViewSoftwareTabs, canReviewSuggestions, myTeamNumber} = usePermissions()
+  const { canEditContent, canRequestContent, canReviewRequests, canDragAnyTask, canDragOwnTask, canManageUsers, tier, isGuest, hasLeadTag, isCofounder, canViewSpecialControls, canViewOutreachTabs, canViewFinanceTabs, canViewCommsTabs, canViewHardwareTabs, canViewSoftwareTabs, canReviewSuggestions, canViewAppVisits, myTeamNumber} = usePermissions()
   // Dragging cards is off unless switched on in Settings (lib/boardDrag.js);
   // "Move to" in the task window works either way.
   const dragOn = useBoardDrag()
@@ -603,12 +606,25 @@ function App() {
   // profiles, so it stays slow and stops while the tab is hidden; coming back
   // pings straight away.
   // By account id, not name: two people can share a display name.
+  //
+  // Each beat also tells the server which screen is open and what kind of
+  // device this is, for Admins' Analytics (server/appSessions.js), while the
+  // App check counts switch is on. Not on the profile, which everyone receives.
+  // The tab and the switch are read at each beat, so changing either doesn't
+  // restart the beats.
+  const activeTabRef = useRef(activeTab)
+  useEffect(() => { activeTabRef.current = activeTab }, [activeTab])
   useEffect(() => {
     if (!username || !user?.id) return
     const filter = `id=eq.${encodeURIComponent(user.id)}`
     const ping = () => {
       if (document.visibilityState !== 'visible') return
       restUpdate('profiles', filter, { last_seen_at: new Date().toISOString() }).catch(() => {})
+      if (getFeatures().appVisits) {
+        fetch(`${REST_URL}/functions/v1/app-activity`, {
+          method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ screen: screenOf(activeTabRef.current), device: deviceKind() }),
+        }).catch(() => {})
+      }
     }
     ping() // immediate on login
     const interval = setInterval(ping, 30000)
@@ -1011,7 +1027,7 @@ function App() {
     // to delete, and removing it would only take away the one place that shows
     // everything at once.
     if (tabId === 'main' || tabs.find(t => t.id === tabId)?.readOnly) return
-    if (tabId === 'home' || tabId === 'boards' || tabId === 'ai-manual' || tabId === 'frc-scouting' || tabId === 'messages' || tabId === 'office' || tabId === 'tasks' || tabId === 'org-chart' || tabId === 'calendar' || tabId === 'attendance' || tabId.startsWith('logs') || tabId === 'user-management' || tabId === 'profile' || tabId === 'settings' || tabId === 'requests' || tabId === 'special-controls') return
+    if (tabId === 'home' || tabId === 'boards' || tabId === 'ai-manual' || tabId === 'frc-scouting' || tabId === 'messages' || tabId === 'office' || tabId === 'tasks' || tabId === 'org-chart' || tabId === 'calendar' || tabId === 'attendance' || tabId.startsWith('logs') || tabId === 'user-management' || tabId === 'profile' || tabId === 'settings' || tabId === 'analytics' || tabId === 'requests' || tabId === 'special-controls') return
     const board = tabs.find(t => t.id === tabId)
     const count = (tasksByTab[tabId] || []).length
     // Default boards come back empty on the next load — the app re-seeds them —
@@ -1749,6 +1765,11 @@ function App() {
         />
       ) : activeTab === 'settings' ? (
         <SettingsView onTabChange={setActiveTab} onAddBoard={handleAddTab} />
+      ) : activeTab === 'analytics' ? (
+        // Our Admins only (server/appVisits.js reportRefusal); the menu hides it from everyone else.
+        canViewAppVisits
+          ? <AnalyticsView />
+          : <p className="max-w-2xl mx-auto p-4 text-sm text-gray-300">Only Admins can see Analytics</p>
       ) : activeTab === 'role-spec' && import.meta.env.DEV ? (
         <RoleSpec />
       ) : activeTab === 'logs' || activeTab.startsWith('logs-') ? (

@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
-import { ScrollText,FolderKanban, ClipboardList, ChevronRight, ChevronsRight, ChevronsLeft, LineChart, CalendarCheck, Settings, User, LogOut, GitBranch, Calendar, Shield, Home, Gamepad2, MessageCircle, Lightbulb, UserCog, LayoutGrid, Construction, Sparkles, Briefcase } from 'lucide-react'
+import { ScrollText,FolderKanban, ClipboardList, ChevronRight, ChevronsRight, ChevronsLeft, LineChart, CalendarCheck, Settings, User, LogOut, GitBranch, Calendar, Shield, Home, Gamepad2, MessageCircle, Lightbulb, UserCog, LayoutGrid, Construction, Sparkles, Briefcase, Activity } from 'lucide-react'
 import { useUser } from '../contexts/UserContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { useFeatures } from '../lib/features'
@@ -25,11 +25,12 @@ import { useMessages } from '../contexts/MessagesContext'
 // If they can't all fit even so, the rail scrolls, with Boards kept in view.
 //
 // What's New, Profile, Settings, the Org Chart, User Management, Suggestions and Log out
-// used to be behind a three-dot menu. They are icons at the foot of the rail.
+// used to be behind a three-dot menu. They are icons at the foot of the rail,
+// with Analytics for Admins.
 
 const SYSTEM_TYPES = ['home', 'boards', 'ai-manual', 'frc-scouting', 'messages', 'office', 'tasks', 'org-chart', 'suggestions', 'calendar', 'attendance', 'logs', 'user-management', 'special-controls']
 // Every page that is not a board, so the Boards icon lights up only on boards.
-const NOT_BOARDS = ['home', 'boards', 'ai-manual', 'frc-scouting', 'messages', 'office', 'tasks', 'org-chart', 'suggestions', 'calendar', 'timeline', 'attendance', 'user-management', 'profile', 'settings', 'requests', 'special-controls', 'chat-all', 'chat-alliances', 'chat-leagues', 'role-spec', 'unfinished-tabs', 'log-reach', 'portfolio', 'budget-tracker', 'fundraising', 'financial-history', 'expense-requests', 'comms-announcements', 'content-studio', 'website-manager', 'marketing', 'hw-design', 'hw-fabrication', 'hw-assembly', 'hw-electrical', 'testing', 'design-matrix', 'sw-design', 'sw-programming', 'sw-io', 'bug-tracker']
+const NOT_BOARDS = ['home', 'boards', 'ai-manual', 'frc-scouting', 'messages', 'office', 'tasks', 'org-chart', 'suggestions', 'analytics', 'calendar', 'timeline', 'attendance', 'user-management', 'profile', 'settings', 'requests', 'special-controls', 'chat-all', 'chat-alliances', 'chat-leagues', 'role-spec', 'unfinished-tabs', 'log-reach', 'portfolio', 'budget-tracker', 'fundraising', 'financial-history', 'expense-requests', 'comms-announcements', 'content-studio', 'website-manager', 'marketing', 'hw-design', 'hw-fabrication', 'hw-assembly', 'hw-electrical', 'testing', 'design-matrix', 'sw-design', 'sw-programming', 'sw-io', 'bug-tracker']
 
 // How tall a row of the rail can be, largest first. The smallest can still be
 // tapped. The classes are written out in full so Tailwind finds them.
@@ -114,7 +115,7 @@ function wideOnlyHeight(el) {
 
 function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
   const { logout } = useUser()
-  const { canManageOwnTeam, teamFullAccess, isGuest, isCofounder, canViewSpecialControls } = usePermissions()
+  const { canManageOwnTeam, teamFullAccess, isGuest, isCofounder, canViewSpecialControls, canViewAppVisits } = usePermissions()
   // Optional features switched off in Settings have no icon here.
   const feat = useFeatures()
   const navPositions = useNavPositions()
@@ -487,6 +488,11 @@ function Sidebar({ tabs, activeTab, onTabChange, onlineUsers, isTeamAccount }) {
               ),
               suggestions: feat.suggestions && (
                 <Item rowSize={rowSize} wide={wide} icon={Lightbulb} label="Suggestions" iconClass="text-brand-silver-dark" active={activeTab === 'suggestions'} onClick={() => go('suggestions')} />
+              ),
+              // Analytics: our Admins only, while App check counts is on
+              // (server/appVisits.js reportRefusal).
+              analytics: feat.appVisits && canViewAppVisits && (
+                <Item rowSize={rowSize} wide={wide} icon={Activity} label="Analytics" active={activeTab === 'analytics'} onClick={() => go('analytics')} />
               ),
               // Local-only, like RoleSpec and Team Pulse — half-built pages
               // shouldn't be one tap away on the deployed site.

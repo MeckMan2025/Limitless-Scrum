@@ -156,7 +156,7 @@ export const PERMISSIONS = [
     positions: ADMIN, fixed: true, flags: ['canEditPermissions'] },
   { key: 'orgChart', group: 'Settings', name: 'Edit the Org Chart', desc: 'Add positions and groups, change the order and protect positions.',
     positions: ADMIN, fixed: true, flags: ['canEditOrgChart'] },
-  { key: 'appVisits', group: 'Settings', name: 'See app check counts', desc: 'How often each person opens the app.',
+  { key: 'appVisits', group: 'Settings', name: 'See Analytics', desc: 'The Analytics page: how the team uses the app.',
     positions: ADMIN, fixed: true, flags: ['canViewAppVisits'] },
 
   // ---- Suggestions

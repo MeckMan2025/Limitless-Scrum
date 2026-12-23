@@ -10,8 +10,9 @@
 //
 // Every table is open to everyone signed in, except direct_messages: who may
 // read and write those is decided in dm.js, and nowhere else. And
-// suggestion_plans, which is read-only here (planRules.js). And app_visits,
-// which nobody reads or writes here (appVisits.js). And office_items, the
+// suggestion_plans, which is read-only here (planRules.js). And app_visits and
+// app_sessions, which nobody reads or writes here (appVisits.js,
+// appSessions.js). And office_items, the
 // Office tab's photos and documents, each only for those it is shared with
 // (officeRules.js).
 
@@ -43,6 +44,7 @@ import { NOTICE_TABLES, guardNotices } from './noticeRules.js'
 import { PLAN_TABLE, RELEASE_TABLE, guardPlans } from './planRules.js'
 import { SCHEDULED, guardScheduled } from './scheduledRule.js'
 import { VISITS_TABLE, noteHeartbeat } from './appVisits.js'
+import { SESSIONS_TABLE } from './appSessions.js'
 
 const json = (status, body, headers = {}) => ({ status, body, headers })
 
@@ -105,6 +107,8 @@ export async function handleRest(method, path, query, body, req, claims) {
   if (!validTable(table)) return pgError(404, 'PGRST205', `Could not find the table 'public.${table}'`)
   // How often each person opens the app: not here, even for an Admin (functions.js app-visits).
   if (table === VISITS_TABLE) return pgError(403, '42501', "App checks can't be read or changed here")
+  // Nor each person's sessions (functions.js app-sessions).
+  if (table === SESSIONS_TABLE) return pgError(403, '42501', "Analytics can't be read or changed here")
   normalizeBody(table, body)
   const pref = parsePrefer(req.headers.prefer)
   if (pref.invalid) return pgError(400, 'PGRST102', 'Prefer: resolution must be merge-duplicates or ignore-duplicates, once')

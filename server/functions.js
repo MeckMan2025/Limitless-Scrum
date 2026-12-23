@@ -18,6 +18,7 @@ import { handlePlanAction, isApproverAccountOrEmail } from './planRules.js'
 import { handleNotify } from './notify.js'
 import { fireDue } from './scheduled.js'
 import { reportRefusal, visitReport, leaderboardRefusal, leaderboard, forgetVisits } from './appVisits.js'
+import { noteActivity, sessionReport, forgetSessions } from './appSessions.js'
 import { pollVoters } from './pollRules.js'
 import { pushTest } from './push.js'
 
@@ -200,6 +201,7 @@ async function adminDeleteUser(who, caller, body) {
     await purgeAttendance(old)
   }
   await forgetVisits(userId)
+  await forgetSessions(userId)
   return { status: 200, body: { success: true, email: user?.email ?? null } }
 }
 
@@ -225,6 +227,17 @@ export async function handleFunction(method, name, body, claims) {
   if (name === 'app-visits') {
     const refusal = await reportRefusal(claims)
     return refusal ? fail(403, refusal) : { status: 200, body: await visitReport() }
+  }
+  // The app's beat: which screen is open, on what kind of device (appSessions.js).
+  // The same answer whatever happened, and it never fails the app.
+  if (name === 'app-activity') {
+    await noteActivity(claims, body || {}).catch((e) => console.error('analytics: could not record:', e.message))
+    return { status: 204 }
+  }
+  // Each person's sessions of the last 30 days, for our Admins (appSessions.js).
+  if (name === 'app-sessions') {
+    const refusal = await reportRefusal(claims)
+    return refusal ? fail(403, refusal) : { status: 200, body: await sessionReport() }
   }
   // Who opened it most in the last 7 days, for our team's home page (appVisits.js).
   if (name === 'app-check-leaderboard') {

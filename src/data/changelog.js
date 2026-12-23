@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.24",
+    date: '2026-12-23',
+    items: [
+      "📊 User analytics improvements",
+    ],
+  },
+  {
     version: "1.9.23",
     date: '2026-12-23',
     items: [

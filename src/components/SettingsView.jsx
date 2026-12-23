@@ -17,7 +17,6 @@ import RoleDescriptionsEditor from './RoleDescriptionsEditor'
 import MessageGroupsEditor from './MessageGroupsEditor'
 import OrgChartEditor from './OrgChartEditor'
 import PositionPermissionsEditor from './PositionPermissionsEditor'
-import AppVisits from './AppVisits'
 import { isHomeTeamNumber } from '../data/team'
 import { NAV_ITEMS, NAV_FOOT_ITEMS, useNavPositions, hasPlaces, arrange, saveNavOrder, resetNavOrder } from '../lib/navOrder'
 
@@ -26,7 +25,7 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
   const features = useFeatures()
   // The switches are the whole team's, so leads flip them: ours, not a
   // visiting team's login (the server refuses those too: server/teamDocs.js).
-  const { canEditTeamSettings: canSwitch, canEditRoleDescriptions, canEditMessageGroups, canEditOrgChart, canEditPermissions, canViewAppVisits, myTeamNumber } = usePermissions()
+  const { canEditTeamSettings: canSwitch, canEditRoleDescriptions, canEditMessageGroups, canEditOrgChart, canEditPermissions, myTeamNumber } = usePermissions()
   // A switch that does nothing for a visiting team isn't shown to one.
   const visiting = !!myTeamNumber && !isHomeTeamNumber(myTeamNumber)
   const switches = FEATURES.filter(f => !(f.homeOnly && visiting))
@@ -146,8 +145,6 @@ export default function SettingsView({ onTabChange, onAddBoard }) {
     canEditPermissions && <PositionPermissionsEditor key="position-permissions" />,
     // Message groups: Admins, and any position they ticked (server/teamDocs.js)
     features.messages && canEditMessageGroups && <MessageGroupsEditor key="message-groups" />,
-    // App checks: our Admins only (server/appVisits.js)
-    features.appVisits && savingSwitch !== 'appVisits' && canViewAppVisits && <AppVisits key="app-checks" />,
   ].filter(Boolean)
 
   return (

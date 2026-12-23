@@ -33,6 +33,7 @@ export const NAV_FOOT_ITEMS = [
   { id: 'org-chart', label: 'Org Chart' },
   { id: 'user-management', label: 'User Management' },
   { id: 'suggestions', label: 'Suggestions' },
+  { id: 'analytics', label: 'Analytics' },
   { id: 'unfinished-tabs', label: 'Unfinished Tabs' },
   { id: 'whats-new', label: "What's New" },
   { id: 'profile', label: 'Profile' },

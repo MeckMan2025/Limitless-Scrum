@@ -33,6 +33,7 @@ import { withAudit, audited, purgeAudit } from './audit.js'
 import { seedPolls } from './pollRules.js'
 import { purgeTrash } from './taskTrash.js'
 import { purgeVisits } from './appVisits.js'
+import { purgeSessions } from './appSessions.js'
 import { handleStorage, openFile } from './storage.js'
 import { handleFunction } from './functions.js'
 import { attachRealtime } from './realtime.js'
@@ -211,8 +212,12 @@ setInterval(purge, 3 * 60 * 60 * 1000).unref()
 // The audit log keeps 90 days (audit.js): at startup, and daily.
 const purgeLog = () => purgeAudit().then((n) => { if (n) console.log(`Audit log: removed ${n} entr${n === 1 ? 'y' : 'ies'} over 90 days old`) }, (e) => console.error('Audit purge failed:', e.message))
 setInterval(purgeLog, 24 * 60 * 60 * 1000).unref()
-// App check counts are kept 30 days (appVisits.js): at startup, and daily.
-const purgeChecks = () => purgeVisits().then((n) => { if (n) console.log(`App checks: removed ${n} daily count(s) over 30 days old`) }, (e) => console.error('App checks purge failed:', e.message))
+// App check counts and Analytics' sessions are kept 30 days (appVisits.js,
+// appSessions.js): at startup, and daily. Each goes on if the other fails.
+const purgeChecks = () => Promise.all([
+  purgeVisits().then((n) => { if (n) console.log(`App checks: removed ${n} daily count(s) over 30 days old`) }, (e) => console.error('App checks purge failed:', e.message)),
+  purgeSessions().then((n) => { if (n) console.log(`Analytics: removed ${n} session(s) over 30 days old`) }, (e) => console.error('Analytics purge failed:', e.message)),
+])
 setInterval(purgeChecks, 24 * 60 * 60 * 1000).unref()
 
 // One step at a time, in order. A step that fails is logged and the next one

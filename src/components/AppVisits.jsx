@@ -2,9 +2,8 @@ import { useEffect, useState } from 'react'
 import { Activity, Download } from 'lucide-react'
 import { jsonHeaders } from '../lib/restHeaders'
 import { appCheckStats, appCheckCsv } from '../lib/appCheckStats'
-import SettingsSection from './SettingsSection'
 
-// Settings › App checks: how much of the team opens the app, and how many times
+// Analytics › App checks (AnalyticsView.jsx): how much of the team opens the app, and how many times
 // each person opened it on each of the last 7 days, with weekly and monthly
 // averages, also split into during and outside robotics. For Admins, while the App check counts switch is on. The server
 // counts and decides who may see it (server/appVisits.js); the team figures are
@@ -146,7 +145,11 @@ export default function AppVisits() {
   }
 
   return (
-    <SettingsSection icon={Activity} title="App checks">
+    <section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
+      <h3 className="font-semibold text-gray-700 flex items-center gap-2 mb-3">
+        <Activity size={16} className="shrink-0 text-brand-blue-ink" />
+        App checks
+      </h3>
       {canDownload && (
         <div className="mb-3 flex justify-end">
           <button onClick={download}
@@ -207,6 +210,6 @@ export default function AppVisits() {
           </ul>
         </>
       )}
-    </SettingsSection>
+    </section>
   )
 }

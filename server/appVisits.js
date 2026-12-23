@@ -8,9 +8,10 @@
 //
 // Kept: one row per person per day in app_visits ({ id, user_id, day, count,
 // robotics }), days on the team's calendar (Central time), for 30 days. Nothing
-// about which pages, where or on what device. Counted only while our team's
-// appVisits switch is on (src/lib/features.js), and only for our own team's
-// people, never a shared team login.
+// here about which screens or on what device: Analytics' sessions are kept in
+// appSessions.js. Counted while our team's appVisits switch is on
+// (src/lib/features.js), which it is unless saved as off, and only for our own
+// team's people, never a shared team login.
 //
 // robotics: how many of count were during a meeting or competition
 // (roboticsTime.js), decided as each check is counted; no clock times are kept.
@@ -60,7 +61,9 @@ async function teamDoc(id) {
   const rows = await readTable(pool, 'scouting_schedule', new URLSearchParams({ id: `eq.${id}` }))
   return rows.find((r) => r.id === id)?.data ?? {}
 }
-const switchedOn = async () => (await teamDoc('feature_switches')).appVisits === true
+// On unless saved as off, as in features.js: a team that never saved it counts.
+// Analytics' sessions (appSessions.js) follow the same switch.
+export const switchedOn = async () => (await teamDoc('feature_switches')).appVisits !== false
 
 // One heartbeat, saved. old: the person's profile as it was before it.
 // Returns whether it counted as a check. The database is only asked when
@@ -100,6 +103,16 @@ export async function noteHeartbeat(old, claims, now = Date.now()) {
 }
 
 // ---- the report --------------------------------------------------------------
+
+const isTeamLogin = (p) => (Array.isArray(p.function_tags) && p.function_tags.includes('Team')) || /^team\d+@teams\.radical$/i.test(p.email || '')
+// "Administrator" is an admin login, not a teammate, so it would skew the
+// team's averages.
+const isAdministrator = (p) => String(p.display_name ?? '').trim().toLowerCase() === 'administrator'
+// The people a report is about: our own team's profiles, without the team
+// logins and the "Administrator" account. Analytics' sessions use it too.
+export const reportProfiles = async () => (await readTable(pool, 'profiles'))
+  .filter((p) => keyOf(p.team_number) === null && !isTeamLogin(p) && !isAdministrator(p))
+export const nameOf = (p) => String(p.display_name ?? '').trim() || 'No name yet'
 
 // Why this caller may not see the report, or null. Same rule as
 // canViewAppVisits in src/hooks/usePermissions.js, plus the switch.
@@ -153,15 +166,10 @@ export async function visitReport(now = Date.now()) {
   const during = new Map(splitRows.map((r) => [r.id, r.robotics]))
   const outside = new Map(splitRows.map((r) => [r.id, r.count - r.robotics]))
 
-  const isTeamLogin = (p) => (Array.isArray(p.function_tags) && p.function_tags.includes('Team')) || /^team\d+@teams\.radical$/i.test(p.email || '')
-  // "Administrator" is an admin login, not a teammate, so it would skew the
-  // team's averages.
-  const isAdministrator = (p) => String(p.display_name ?? '').trim().toLowerCase() === 'administrator'
-  const people = (await readTable(pool, 'profiles'))
-    .filter((p) => keyOf(p.team_number) === null && !isTeamLogin(p) && !isAdministrator(p))
+  const people = (await reportProfiles())
     .map((p) => ({
       id: p.id,
-      name: String(p.display_name ?? '').trim() || 'No name yet',
+      name: nameOf(p),
       counts: days.map((d) => counts.get(`${p.id}:${d}`) ?? 0),
       week: average(p.id, days, weekDays),
       month: average(p.id, month, monthDays),
@@ -184,7 +192,7 @@ export async function leaderboardRefusal(claims) {
   const scope = await callerScope(claims)
   if (!scope || scope.team !== null || scope.teamLogin || scope.guest) return "Only our own team's members can see the app check leaderboard"
   const switches = await teamDoc('feature_switches')
-  if (switches.appVisits !== true) return 'App check counts are switched off'
+  if (switches.appVisits === false) return 'App check counts are switched off'
   return switches.checkLeaderboard === true ? null : 'The app check leaderboard is switched off'
 }
 

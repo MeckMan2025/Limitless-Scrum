@@ -352,10 +352,12 @@ const clearCounts = () => db.pool.query(`delete from rows where tbl = 'app_visit
 const setProfile = (who, fields) => db.pool.query(`update rows set data = data || $2::jsonb where tbl = 'profiles' and id = $1`, [who.id, JSON.stringify(fields)])
 const total = (counts) => Object.values(counts).reduce((a, b) => a + b, 0)
 
-test('app checks: nothing counts, and nobody sees a report, while the switch is off', async () => {
+test('app checks: nothing counts, and nobody sees a report, while the switch is saved as off', async () => {
   for (const k of ['PGHOST', 'PGPORT', 'PGUSER', 'PGDATABASE']) process.env[k] = h.env[k]
   db = await import('./db.js')
   visits = await import('./appVisits.js')
+  // Never saved, it is on (features.js); only saving it as off stops it.
+  assert.equal((await setSwitch(pm, false)).status, 201)
   assert.equal((await beat(other)).status, 200)
   assert.deepEqual(await countsOf(other), {})
   const r = await report(lead)
@@ -755,4 +757,182 @@ test('app check leaderboard: the last 7 days, most first, ties sharing a place, 
     for (const id of extras) await db.deleteRow(db.pool, 'profiles', id)
     for (const [id] of admins) await db.deleteRow(db.pool, 'profiles', id)
   }
+})
+
+// ---- Analytics' sessions (appSessions.js) ----
+// Like the app checks: over HTTP where the clock doesn't matter, otherwise
+// appSessions.js in this process, told what time it is.
+
+let sessions
+const DAY = 24 * 60 * MIN
+const iso = (ms) => new Date(ms).toISOString()
+const act = (who, now, screen = 'home', device = 'computer') => sessions.noteActivity(claimsOf(who), { screen, device }, now)
+const activity = (who, body) => h.api('POST', '/functions/v1/app-activity', { auth: who.token, body })
+const sessionReportOf = (who) => h.api('POST', '/functions/v1/app-sessions', { auth: who.token, body: {} })
+// One person's sessions as stored, oldest first.
+const sessionsOf = async (who) => (await db.pool.query(
+  `select data from rows where tbl = 'app_sessions' and data->>'user_id' = $1 order by data->>'started_at', id`, [who.id])).rows.map((r) => r.data)
+const allSessions = async () => (await db.pool.query(`select id, data from rows where tbl = 'app_sessions' order by id`)).rows
+const clearSessions = () => db.pool.query(`delete from rows where tbl = 'app_sessions'`)
+
+test('analytics: nobody reaches app_sessions directly, even an Admin', async () => {
+  sessions = await import('./appSessions.js')
+  await clearSessions()
+  assert.equal(await act(member, Date.parse('2026-08-03T17:00:00Z')), true)
+  const before = await allSessions()
+  assert.equal(before.length, 1)
+  const row = { ...before[0].data, screens: { home: 9999 } }
+  for (const who of [lead, pm, member, coach, visitor]) {
+    assert.equal((await h.rest(who.token, 'GET', '/app_sessions?select=*')).status, 403)
+    assert.equal((await h.rest(who.token, 'HEAD', '/app_sessions?select=*')).status, 403)
+    assert.equal((await h.rest(who.token, 'POST', '/app_sessions', { body: row, headers: { Prefer: 'resolution=merge-duplicates' } })).status, 403)
+    assert.equal((await h.rest(who.token, 'PATCH', `/app_sessions?user_id=eq.${member.id}`, { body: { screens: {} } })).status, 403)
+    assert.equal((await h.rest(who.token, 'DELETE', `/app_sessions?user_id=eq.${member.id}`)).status, 403)
+  }
+  assert.deepEqual(await allSessions(), before)
+})
+
+test('analytics: nothing is recorded while the switch is saved as off; never saved, it records', async () => {
+  await clearSessions()
+  const t = Date.parse('2026-08-04T17:00:00Z')
+  await saveDoc('feature_switches', { appVisits: false })
+  try {
+    assert.equal(await act(member, t), false)
+    assert.equal((await activity(member, { screen: 'home', device: 'phone' })).status, 204, 'the same answer either way')
+    assert.deepEqual(await allSessions(), [])
+
+    await db.pool.query(`delete from rows where tbl = 'scouting_schedule' and id = 'feature_switches'`)
+    assert.equal(await act(member, t), true)
+    assert.equal((await activity(member, { screen: 'home', device: 'phone' })).status, 204)
+    assert.deepEqual((await sessionsOf(member)).map((s) => s.device).sort(), ['computer', 'phone'])
+  } finally {
+    await saveDoc('feature_switches', { appVisits: true, checkLeaderboard: true })
+  }
+})
+
+test('analytics: never a team login, a visiting team or a guest; bad screens and devices are refused', async () => {
+  await clearSessions()
+  const t = Date.parse('2026-08-05T17:00:00Z')
+  assert.equal(await act(coach, t), false, "a visiting team's login")
+  assert.equal(await act(visitor, t), false, 'a visiting team')
+  const { rows } = await db.pool.query(`select id, data from rows where tbl = 'profiles' and id = any($1)`, [[member.id, coach.id]])
+  try {
+    await setProfile(coach, { function_tags: ['Team'], team_number: null })
+    assert.equal(await act(coach, t), false, 'a team login of ours')
+    await setProfile(member, { authority_tier: 'guest' })
+    assert.equal(await act(member, t), false, 'a guest')
+    await setProfile(member, { authority_tier: 'teammate', function_tags: ['Guest'] })
+    assert.equal(await act(member, t), false, 'a guest by tag')
+  } finally {
+    for (const r of rows) await db.pool.query(`update rows set data = $2 where tbl = 'profiles' and id = $1`, [r.id, r.data])
+  }
+
+  for (const [screen, device] of [['nope', 'phone'], ['home', 'toaster'], [undefined, 'phone'], ['home', undefined],
+    [{}, 'phone'], ['__proto__', 'phone'], ['home', 'constructor'], ['Home', 'phone'], ['home', 'Phone']]) {
+    assert.equal(await sessions.noteActivity(claimsOf(member), { screen, device }, t), false, `${JSON.stringify(screen)} ${JSON.stringify(device)}`)
+  }
+  assert.equal(await sessions.noteActivity(claimsOf(member), undefined, t), false, 'nothing sent')
+  // Over HTTP: refused quietly, with the usual answer.
+  assert.equal((await activity(member, { screen: 'nope', device: 'phone' })).status, 204)
+  assert.equal((await activity(member, null)).status, 204)
+  assert.equal((await h.api('POST', '/functions/v1/app-activity', { body: { screen: 'home', device: 'phone' } })).status, 401, 'signed out')
+  assert.deepEqual(await allSessions(), [])
+})
+
+test('analytics: screen time adds up, at most 90 seconds a beat; 30 minutes away starts a new session', async () => {
+  await clearSessions()
+  const t = Date.parse('2026-08-06T17:00:00Z')
+  const S = 1000
+  assert.equal(await act(member, t, 'home'), true)
+  assert.equal(await act(member, t + 30 * S, 'home'), true)
+  assert.equal(await act(member, t + 60 * S, 'boards'), true)
+  // Away a while, but less than 30 minutes: only 90 seconds count.
+  assert.equal(await act(member, t + 20 * MIN, 'boards'), true)
+  const [first] = await sessionsOf(member)
+  assert.deepEqual(first.screens, { home: 30, boards: 120 })
+  assert.deepEqual([first.device, first.started_at, first.last_at], ['computer', iso(t), iso(t + 20 * MIN)])
+
+  // 29 minutes after the last activity: the same session.
+  await act(member, t + 49 * MIN, 'settings')
+  assert.equal((await sessionsOf(member)).length, 1)
+  // 30 minutes after it: a new one.
+  await act(member, t + 79 * MIN, 'analytics')
+  const both = await sessionsOf(member)
+  assert.equal(both.length, 2)
+  assert.deepEqual(both[0].screens, { home: 30, boards: 120, settings: 90 })
+  assert.equal(both[0].last_at, iso(t + 49 * MIN))
+  assert.deepEqual(both[1], { id: both[1].id, user_id: member.id, device: 'computer', started_at: iso(t + 79 * MIN), last_at: iso(t + 79 * MIN), screens: { analytics: 0 } })
+})
+
+test('analytics: two devices at once are two sessions', async () => {
+  await clearSessions()
+  const t = Date.parse('2026-08-07T17:00:00Z')
+  await act(member, t, 'home', 'phone')
+  await act(member, t + 5 * 1000, 'calendar', 'computer')
+  await act(member, t + 30 * 1000, 'home', 'phone')
+  await act(member, t + 35 * 1000, 'calendar', 'computer')
+  assert.deepEqual((await sessionsOf(member)).map((s) => [s.device, s.screens]), [['phone', { home: 30 }], ['computer', { calendar: 30 }]])
+})
+
+test('analytics: the sessions report, by name, newest first, for our Admins only', async () => {
+  await clearSessions()
+  const t = Date.parse('2026-08-08T17:00:00Z')
+  await act(member, t, 'home', 'phone')
+  await act(member, t + 60 * 1000, 'boards', 'phone')
+  await act(member, t + 2 * 60 * MIN, 'messages', 'computer')
+  await act(pm, t, 'office', 'tablet')
+  // Kept for someone not in the report: still left out.
+  await db.putRow(db.pool, 'app_sessions', { id: 'visitor-session', user_id: visitor.id, device: 'phone', started_at: iso(t), last_at: iso(t), screens: { home: 0 } })
+
+  const r = await sessions.sessionReport(t + 3 * 60 * MIN)
+  const names = r.people.map((p) => p.name)
+  assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b)))
+  assert.ok(names.includes('Mo Member') && names.includes('Paula PM') && !names.includes('Val Visitor') && !names.includes('Casey Coach'))
+  const me = r.people.find((p) => p.id === member.id)
+  assert.deepEqual(me.sessions.map((s) => [s.device, s.started_at, s.seconds, s.screens]), [
+    ['computer', iso(t + 2 * 60 * MIN), 0, [{ screen: 'messages', seconds: 0 }]],
+    ['phone', iso(t), 60, [{ screen: 'boards', seconds: 60 }, { screen: 'home', seconds: 0 }]],
+  ], 'newest first, screens longest first')
+  assert.deepEqual(r.people.find((p) => p.id === lead.id).sessions, [], 'no sessions, still listed')
+  assert.ok((await sessions.sessionReport(t + 31 * DAY)).people.every((p) => p.sessions.length === 0), 'the last 30 days only')
+
+  await act(member, Date.now(), 'analytics', 'computer')
+  const ok = await sessionReportOf(lead)
+  assert.equal(ok.status, 200)
+  assert.ok(ok.body.people.find((p) => p.id === member.id).sessions.some((s) => s.screens.some((x) => x.screen === 'analytics')))
+  for (const [why, who] of [['a member', member], ['a Project Manager', pm], ['a Programming Lead', other], ['a team login', coach], ['a visiting team', visitor]]) {
+    const no = await sessionReportOf(who)
+    assert.equal(no.status, 403, why)
+    assert.equal(no.body.people, undefined, why)
+  }
+  assert.equal((await h.api('POST', '/functions/v1/app-sessions', { body: {} })).status, 401, 'signed out')
+
+  await saveDoc('feature_switches', { appVisits: false })
+  try {
+    const off = await sessionReportOf(lead)
+    assert.equal(off.status, 403)
+    assert.match(off.body.error, /switched off/)
+  } finally {
+    await saveDoc('feature_switches', { appVisits: true })
+  }
+})
+
+test('analytics: sessions over 30 days old are purged; a deleted account takes its sessions along', async () => {
+  await clearSessions()
+  const t = Date.parse('2026-09-01T17:00:00Z')
+  await act(member, t)
+  await act(pm, t + DAY)
+  assert.equal(await sessions.purgeSessions(t + 30 * DAY), 0, '30 days old stays')
+  assert.equal(await sessions.purgeSessions(t + 30 * DAY + 1), 1, 'older goes')
+  assert.deepEqual(await sessionsOf(member), [])
+  assert.equal((await sessionsOf(pm)).length, 1)
+
+  const leaving = await h.signup('leaving-sessions@example.org')
+  assert.equal((await selfInsert(leaving, 'Lee Leaving Again')).status, 201)
+  assert.equal(await act(leaving, t), true)
+  assert.equal((await activity(leaving, { screen: 'profile', device: 'phone' })).status, 204)
+  assert.equal((await sessionsOf(leaving)).length, 2)
+  assert.equal((await h.api('POST', '/functions/v1/admin-delete-user', { auth: lead.token, body: { userId: leaving.id } })).status, 200)
+  assert.deepEqual(await sessionsOf(leaving), [])
+  assert.equal((await sessionsOf(pm)).length, 1, "nobody else's")
 })
