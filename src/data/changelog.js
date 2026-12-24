@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.25",
+    date: '2026-12-24',
+    items: [
+      "📈 Analytics > Sessions now shows team-wide figures: average sessions per person, average session length, screen time, a 14-day graph of sessions, and which devices and screens the team uses most.",
+    ],
+  },
+  {
     version: "1.9.24",
     date: '2026-12-23',
     items: [
