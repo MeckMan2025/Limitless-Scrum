@@ -11,6 +11,13 @@
 
 export const CHANGELOG = [
   {
+    version: "1.9.26",
+    date: '2026-12-30',
+    items: [
+      "⏱️ Session times in Analytics now count only the time the app is actually on screen. The clock stops as soon as you switch away.",
+    ],
+  },
+  {
     version: "1.9.25",
     date: '2026-12-24',
     items: [

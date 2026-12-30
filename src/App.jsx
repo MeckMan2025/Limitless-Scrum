@@ -611,7 +611,8 @@ function App() {
   // device this is, for Admins' Analytics (server/appSessions.js), while the
   // App check counts switch is on. Not on the profile, which everyone receives.
   // The tab and the switch are read at each beat, so changing either doesn't
-  // restart the beats.
+  // restart the beats. When the app is hidden, one last beat (leaving) stops
+  // the clock there. It leaves last_seen_at alone, so presence is unaffected.
   const activeTabRef = useRef(activeTab)
   useEffect(() => { activeTabRef.current = activeTab }, [activeTab])
   useEffect(() => {
@@ -626,10 +627,23 @@ function App() {
         }).catch(() => {})
       }
     }
+    const leave = () => {
+      if (document.visibilityState !== 'hidden' || !getFeatures().appVisits) return
+      // keepalive: it still goes out when the tab is being closed.
+      fetch(`${REST_URL}/functions/v1/app-activity`, {
+        method: 'POST', keepalive: true, headers: jsonHeaders(),
+        body: JSON.stringify({ screen: screenOf(activeTabRef.current), device: deviceKind(), leaving: true }),
+      }).catch(() => {})
+    }
     ping() // immediate on login
     const interval = setInterval(ping, 30000)
     document.addEventListener('visibilitychange', ping)
-    return () => { clearInterval(interval); document.removeEventListener('visibilitychange', ping) }
+    document.addEventListener('visibilitychange', leave)
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', ping)
+      document.removeEventListener('visibilitychange', leave)
+    }
   }, [username, user?.id])
 
   // Calendar reminders are fired by the server every minute (server/scheduled.js).

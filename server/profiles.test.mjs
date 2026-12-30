@@ -861,7 +861,50 @@ test('analytics: screen time adds up, at most 90 seconds a beat; 30 minutes away
   assert.equal(both.length, 2)
   assert.deepEqual(both[0].screens, { home: 30, boards: 120, settings: 90 })
   assert.equal(both[0].last_at, iso(t + 49 * MIN))
-  assert.deepEqual(both[1], { id: both[1].id, user_id: member.id, device: 'computer', started_at: iso(t + 79 * MIN), last_at: iso(t + 79 * MIN), screens: { analytics: 0 } })
+  assert.deepEqual(both[1], { id: both[1].id, user_id: member.id, device: 'computer', started_at: iso(t + 79 * MIN), last_at: iso(t + 79 * MIN), screens: { analytics: 0 }, on_seconds: 0 })
+})
+
+test('analytics: the clock stops when the app is hidden, and hidden time counts nowhere', async () => {
+  await clearSessions()
+  const t = Date.parse('2026-08-06T17:00:00Z')
+  const S = 1000
+  const beat = (now, screen, leaving) => sessions.noteActivity(claimsOf(member), { screen, device: 'computer', leaving }, now)
+
+  assert.equal(await beat(t, 'home', true), false, 'leaving with no session open')
+  assert.deepEqual(await allSessions(), [])
+
+  await beat(t, 'home')
+  assert.equal(await beat(t + 20 * S, 'home', true), true)
+  let [s] = await sessionsOf(member)
+  assert.deepEqual([s.screens, s.on_seconds, s.away, s.last_at], [{ home: 20 }, 20, true, iso(t + 20 * S)])
+
+  // Back 25 minutes later: the same session, and none of the gap counts.
+  await beat(t + 25 * MIN, 'home')
+  ;[s] = await sessionsOf(member)
+  assert.deepEqual([s.screens, s.on_seconds, s.last_at], [{ home: 20 }, 20, iso(t + 25 * MIN)])
+  assert.ok(!('away' in s), 'no longer away')
+  await beat(t + 25 * MIN + 30 * S, 'boards')
+
+  // Only true is leaving; anything else is a normal beat.
+  let now = t + 25 * MIN + 30 * S
+  for (const leaving of [false, null, 'true', 1, {}]) {
+    now += 10 * S
+    assert.equal(await beat(now, 'boards', leaving), true)
+    ;[s] = await sessionsOf(member)
+    assert.ok(!('away' in s), JSON.stringify(leaving))
+  }
+  assert.deepEqual([s.screens, s.on_seconds], [{ home: 20, boards: 80 }, 100])
+
+  // The report's length is the time on screen, not start to end; a row from
+  // before on_seconds was kept works too.
+  await db.putRow(db.pool, 'app_sessions', { id: 'older-session', user_id: member.id, device: 'phone', started_at: iso(t - DAY), last_at: iso(t - DAY + 20 * MIN), screens: { home: 40, boards: 5 } })
+  const me = (await sessions.sessionReport(now)).people.find((p) => p.id === member.id)
+  assert.deepEqual(me.sessions.map((x) => x.seconds), [100, 45])
+
+  // Leaving over 30 minutes after the last activity starts nothing.
+  const before = await allSessions()
+  assert.equal(await beat(now + 30 * MIN, 'home', true), false)
+  assert.deepEqual(await allSessions(), before)
 })
 
 test('analytics: two devices at once are two sessions', async () => {

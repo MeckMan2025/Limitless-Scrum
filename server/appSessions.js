@@ -7,11 +7,14 @@
 // so a phone and a computer used at once are two sessions. While the app is on
 // screen it says every 30 seconds which screen is open and what kind of device
 // it is (App.jsx, functions.js app-activity). The time since the last of those,
-// at most MAX_STEP_MS, goes to that screen. So time with the app hidden counts
-// in a session's length but hardly in any screen's.
+// at most MAX_STEP_MS, goes to that screen. When the app is hidden it says so
+// at once (leaving), and the time until it is back goes to no screen. So
+// hidden time counts neither in a session's length nor in any screen's; if
+// that last word is lost, at most MAX_STEP_MS of it does.
 //
 // Kept: one row per session in app_sessions ({ id, user_id, device,
-// started_at, last_at, screens: { screenId: seconds } }), for 30 days.
+// started_at, last_at, screens: { screenId: seconds }, on_seconds: the total
+// of its screens, away: true while the app is hidden }), for 30 days.
 // Screens are src/lib/analyticsScreens.js, devices src/lib/deviceKind.js;
 // anything else is refused. Recorded only while the appVisits switch is on, and
 // only for our own team's people, never a shared team login or a guest.
@@ -35,16 +38,19 @@ const DAY = 24 * 60 * 60 * 1000
 const iso = (ms) => new Date(ms).toISOString()
 // The oldest started_at still kept.
 const keptSince = (now) => iso(now - KEEP_DAYS * DAY)
+// A session's time on screen: the total of its screens.
+const onScreen = (screens) => Object.values(screens || {}).reduce((sum, seconds) => sum + seconds, 0)
 
-// One beat of activity. Returns whether anything was recorded.
-export async function noteActivity(claims, { screen, device } = {}, now = Date.now()) {
+// One beat of activity; leaving: true is the last one, as the app is hidden.
+// Returns whether anything was recorded.
+export async function noteActivity(claims, { screen, device, leaving } = {}, now = Date.now()) {
   if (!SCREENS.includes(screen) || !DEVICES.includes(device)) return false
   if (!(await switchedOn())) return false
   const scope = await callerScope(claims)
   if (!scope || scope.team !== null || scope.teamLogin || scope.guest) return false
 
   const id = String(claims.sub)
-  await transaction(async (db) => {
+  return transaction(async (db) => {
     await lockTable(db, SESSIONS_TABLE)
     // Their latest session on this device. Times are ISO strings, which sort as times.
     const { rows } = await db.query(
@@ -55,22 +61,32 @@ export async function noteActivity(claims, { screen, device } = {}, now = Date.n
     const last = rows[0]?.data
     const since = now - Date.parse(last?.last_at ?? '')
     if (last && since < AWAY_MS) {
-      // Never backwards: a beat that arrives late adds nothing.
-      const step = Math.round(Math.min(Math.max(since, 0), MAX_STEP_MS) / 1000)
+      const { away, ...session } = last
+      // Never backwards: a beat that arrives late adds nothing. Nor does the
+      // first one back, since the app was hidden until then.
+      const step = away === true ? 0 : Math.round(Math.min(Math.max(since, 0), MAX_STEP_MS) / 1000)
       const screens = { ...(last.screens || {}) }
       screens[screen] = (screens[screen] ?? 0) + step
-      await putRow(db, SESSIONS_TABLE, { ...last, screens, last_at: since > 0 ? iso(now) : last.last_at })
+      await putRow(db, SESSIONS_TABLE, {
+        ...session,
+        screens,
+        on_seconds: onScreen(screens),
+        last_at: since > 0 ? iso(now) : last.last_at,
+        ...(leaving === true ? { away: true } : {}),
+      })
     } else {
-      await putRow(db, SESSIONS_TABLE, { id: randomUUID(), user_id: id, device, started_at: iso(now), last_at: iso(now), screens: { [screen]: 0 } })
+      // Leaving is no reason to start a session.
+      if (leaving === true) return false
+      await putRow(db, SESSIONS_TABLE, { id: randomUUID(), user_id: id, device, started_at: iso(now), last_at: iso(now), screens: { [screen]: 0 }, on_seconds: 0 })
     }
+    return true
   })
-  return true
 }
 
 // {
 //   people: [{ id, name, sessions: [{ id, device, started_at, last_at,
-//     seconds (start to last activity), screens: [{ screen, seconds }],
-//     longest first }], newest first }], by name
+//     seconds (on screen, the total of its screens), screens: [{ screen,
+//     seconds }], longest first }], newest first }], by name
 // }
 // Made from our team's profiles as they are now, as visitReport is: someone
 // with no sessions is there with none. The "Administrator" account and team
@@ -86,7 +102,8 @@ export async function sessionReport(now = Date.now()) {
       device: r.device,
       started_at: r.started_at,
       last_at: r.last_at,
-      seconds: Math.max(0, Math.round((Date.parse(r.last_at) - Date.parse(r.started_at)) / 1000)),
+      // From the screens, not on_seconds, which older rows don't have.
+      seconds: onScreen(r.screens),
       screens: Object.entries(r.screens || {})
         .map(([screen, seconds]) => ({ screen, seconds }))
         .sort((a, b) => b.seconds - a.seconds || a.screen.localeCompare(b.screen)),
